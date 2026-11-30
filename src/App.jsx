@@ -838,6 +838,7 @@ function FinanceVisualizerAppContent() {
   const pendingRecordsRef = useRef(new Set());
   const reloadDebounceRef = useRef(null);
   const activeFinanceReadRef = useRef(null);
+  const acceptedReadCacheRef = useRef(null);
   const [budgets, setBudgets] = useState(DEFAULT_BUDGETS);
   const [budgetTemplateSaveStatus, setBudgetTemplateSaveStatus] = useState("saved");
   const [customOptions, setCustomOptions] = useState(DEFAULT_CUSTOM_OPTIONS);
@@ -969,6 +970,7 @@ function FinanceVisualizerAppContent() {
   }, []);
 
   useEffect(() => {
+    acceptedReadCacheRef.current=null;
     if (user) {
       liveUserIdRef.current = user.id;
       setVerifiedDataOwnerId(null);
@@ -1026,7 +1028,7 @@ function FinanceVisualizerAppContent() {
       queueFinanceRefresh(reloadDebounceRef, {
         current:()=>liveUserIdRef.current===accountId,
         busy:()=>activeFinanceReadRef.current?.accountId===accountId,
-        refresh:()=>loadCloudData({ background: true }),
+        refresh:()=>loadCloudData({ background: true, incremental: true }),
       });
     };
     const channel = supabase.channel("finance-updates-" + accountId);
@@ -1111,7 +1113,7 @@ useEffect(() => {
   });
 }, [form.type, customOptions]);
 
-  async function loadCloudData({ background = false } = {}) {
+  async function loadCloudData({ background = false, incremental = false } = {}) {
     const accountId=user?.id;
     if(!accountId||!supabase)return;
     const requestId=++recordsLoadCounterRef.current;
@@ -1125,7 +1127,7 @@ useEffect(() => {
       const snapshot=await loadSnapshotAfterWriteStability(
         ()=>fetchFinanceSnapshot(supabase,accountId,(loaded,total,table)=>{
           if(isCurrent())setSyncProgress(table+": "+loaded+" / "+total);
-        }),
+        },{capture:isTestEnvironment,previous:isTestEnvironment&&incremental?acceptedReadCacheRef.current:null}),
         ()=>ledgerMutationEpochRef.current,isCurrent
       );
       if(!snapshot||!isCurrent())return;
@@ -1155,11 +1157,13 @@ useEffect(() => {
       setAccountChecks(validateAccountChecks(settingsRow?.account_checks || []));
       const version=settingsRow?Number(settingsRow.version||1):null;
       settingsVersionRef.current=version;setSettingsVersion(version);
+      acceptedReadCacheRef.current=snapshot.syncReadCache||null;
       setSyncStatus("Cloud synced — all records loaded");
       setVerifiedDataOwnerId(accountId);
       setSyncProgress("");setInitialDataReady(true);setDataLoading(false);
     }catch(error){
       if(!isCurrent())return;
+      acceptedReadCacheRef.current=null;
       // A failed background refresh means the cached figures may be stale.
       // Hide the dashboard rather than presenting previous totals as verified.
       setVerifiedDataOwnerId(null);setInitialDataReady(false);

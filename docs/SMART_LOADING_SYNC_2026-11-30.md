@@ -6,3 +6,8 @@ Base 863406bde59c8666b234d2b6ee6b23761254adc8. No production database, environme
 - Lazy-load comparison/savings popup content only when opened. Keep other launcher components and existing callbacks unchanged.
 - Synthetic tests cover queue behavior, owner switch, loading gate, preserved checks. No benchmark or real-device success may be claimed until measured.
 - Persistent cache, incremental sync and deeper rendering are separate next steps. Do not merge or promote this incomplete candidate.
+
+## Phase 2: TEST incremental read
+- Verified TEST trigger definitions for records, transfers, finance_claims, finance_claim_repayments: all accepted UPDATEs increment version; the other two row tables retain full reads because their equivalent trigger contract was not established.
+- Only automatic refreshes in TEST use a recent, accepted in-memory raw snapshot. Compare complete count-checked id/version/created_at/updated_at manifests, fetch changed rows twice, retain global cross-table verification and write-epoch check. Full fallback on missing IDs, rollback, unexpected/mass changes, errors and periodic five-minute limit. Cold start, explicit reload, and reconciliation remain full reads. No persistent cache is used as an authoritative delta source.
+- Synthetic byte comparison for 700/5k/10k added, not actual phone network timing. Updated one old structural assertion to include parallel settings/month requests; all existing full-pass checks retained.

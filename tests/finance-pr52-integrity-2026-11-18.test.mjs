@@ -121,7 +121,7 @@ test("PR52: financial UI explanations translate while saved keys and values rema
 
 test("PR52: full synced snapshot still demands two count-verified passes per owned table",()=>{
   const cloud=read("financeCloudService.js"),pagination=read("financeData.js");
-  assert.match(cloud,/\[recordRows,transferRows,activityRows,linkRows,claimRows,repaymentRows\] = await Promise\.all\(/);
+  assert.match(cloud,/\[recordRows,transferRows,activityRows,linkRows,claimRows,repaymentRows,settingsResult,monthsResult\] = await Promise\.all\(/);
   for(const name of ["records","transfers","finance_activities","finance_activity_links","finance_claims","finance_claim_repayments"])
     assert.match(cloud,new RegExp('loadEveryOwnedRow\\(client,"'+name+'"'));
   assert.match(cloud,/validateFinanceSnapshotRows\(recordRows,transferRows,settingsRow\)/);
