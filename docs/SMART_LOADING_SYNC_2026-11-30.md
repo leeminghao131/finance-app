@@ -1,0 +1,8 @@
+# Smart Loading & Sync — Phase 1 (TEST ONLY)
+Base 863406bde59c8666b234d2b6ee6b23761254adc8. No production database, environment, routing, financial writes, or migration changes.
+- Replace initial/auth verification white page with lightweight bilingual Cosmos skeleton, explicit retry/error and TEST marker.
+- Automatic focus/reconnect/realtime/periodic refreshes coalesce and wait for the active read. Keep a trailing refresh so no notification is discarded; explicit conflict reloads stay intact.
+- Parallelize owner-filtered settings and month requests with existing table scans, and with final revision verification. Existing two-pass reads, counts, IDs, versions, cross-table checks and mutation epoch remain unchanged.
+- Lazy-load comparison/savings popup content only when opened. Keep other launcher components and existing callbacks unchanged.
+- Synthetic tests cover queue behavior, owner switch, loading gate, preserved checks. No benchmark or real-device success may be claimed until measured.
+- Persistent cache, incremental sync and deeper rendering are separate next steps. Do not merge or promote this incomplete candidate.

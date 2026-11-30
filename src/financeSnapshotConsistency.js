@@ -23,22 +23,23 @@ export function financeRevisionSignature(rows) {
 export async function verifyFinanceSnapshotRevisions(
   client,userId,original,settingsRow,monthRows) {
   if(!userId)throw Error("Account identity required for cross-table snapshot check.");
-  const results=await Promise.all(TABLES.map(table=>
-    loadEveryOwnedRow(client,table,"id,version",userId)));
-  // Check every active/deleted ID and row version after ALL initial tables and
-  // settings were read. A changed/deleted/inserted row invalidates the snapshot.
+  const [results,settingsResult,monthsResult]=await Promise.all([
+    Promise.all(TABLES.map(table=>loadEveryOwnedRow(client,table,"id,version",userId))),
+    client.from("user_settings")
+      .select("category_budgets,custom_options,version,forecast_plans,opening_balances,savings_goals,saved_filters,recurring_bills,review_state,account_checks")
+      .eq("user_id",userId).maybeSingle(),
+    client.from("monthly_budgets")
+      .select("user_id,month,category_budgets,version,updated_at")
+      .eq("user_id",userId).order("month",{ascending:false}).limit(1000),
+  ]);
   for(let i=0;i<TABLES.length;i++){
     if(financeRevisionSignature(original[TABLES[i]])!==
        financeRevisionSignature(results[i]))return false;
   }
-  const {data:latestSettings,error:settingsError}=await client.from("user_settings")
-    .select("category_budgets,custom_options,version,forecast_plans,opening_balances,savings_goals,saved_filters,recurring_bills,review_state,account_checks")
-    .eq("user_id",userId).maybeSingle();
+  const {data:latestSettings,error:settingsError}=settingsResult;
   if(settingsError)throw settingsError;
   if(JSON.stringify(latestSettings||null)!==JSON.stringify(settingsRow||null))return false;
-  const {data:latestMonths,error:monthError}=await client.from("monthly_budgets")
-    .select("user_id,month,category_budgets,version,updated_at")
-    .eq("user_id",userId).order("month",{ascending:false}).limit(1000);
+  const {data:latestMonths,error:monthError}=monthsResult;
   if(monthError)throw monthError;
   if((latestMonths||[]).length===1000)
     throw Error("Monthly budget history reached the read cap; totals cannot be verified.");

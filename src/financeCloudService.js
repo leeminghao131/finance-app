@@ -12,7 +12,7 @@ async function readFinanceSnapshotOnce(client,userId,onProgress) {
   // Independent, read-only, owner-filtered table scans can overlap.
   // Each loader still paginates and count-verifies ALL rows; no cache, RLS or
   // partial result can ever be presented as a complete cloud snapshot.
-  const [recordRows,transferRows,activityRows,linkRows,claimRows,repaymentRows] = await Promise.all([
+  const [recordRows,transferRows,activityRows,linkRows,claimRows,repaymentRows,settingsResult,monthsResult] = await Promise.all([
     loadEveryOwnedRow(client,"records",
       "id,type,amount,category,method,note,date,created_at,updated_at,version,deleted_at,fx_currency,fx_amount,fx_rate,fx_rate_date,fx_provider",
       userId,onProgress),
@@ -31,14 +31,16 @@ async function readFinanceSnapshotOnce(client,userId,onProgress) {
     loadEveryOwnedRow(client,"finance_claim_repayments",
       "id,user_id,claim_id,client_request_id,amount,method,received_on,note,voided_at,version,created_at,updated_at",
       userId,onProgress),
+    client.from("user_settings")
+      .select("category_budgets,custom_options,version,forecast_plans,opening_balances,savings_goals,saved_filters,recurring_bills,review_state,account_checks")
+      .eq("user_id",userId).maybeSingle(),
+    client.from("monthly_budgets")
+      .select("user_id,month,category_budgets,version,updated_at")
+      .eq("user_id",userId).order("month",{ascending:false}).limit(1000),
   ]);
-  const {data:settingsRow,error:settingsError}=await client.from("user_settings")
-    .select("category_budgets,custom_options,version,forecast_plans,opening_balances,savings_goals,saved_filters,recurring_bills,review_state,account_checks")
-    .eq("user_id",userId).maybeSingle();
+  const {data:settingsRow,error:settingsError}=settingsResult;
   if(settingsError)throw settingsError;
-  const {data:savedMonths,error:monthError}=await client.from("monthly_budgets")
-    .select("user_id,month,category_budgets,version,updated_at")
-    .eq("user_id",userId).order("month",{ascending:false}).limit(1000);
+  const {data:savedMonths,error:monthError}=monthsResult;
   if(monthError)throw monthError;
   if((savedMonths||[]).length===1000)
     throw new Error("Monthly budget history reached the read cap; refusing incomplete data.");

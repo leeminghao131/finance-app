@@ -3,8 +3,8 @@ import React,{useEffect,useLayoutEffect,useRef,useState} from "react";
 import FinanceWrapped from "./FinanceWrapped.jsx";
 import FinanceActivityPanel from "./FinanceActivityPanel.jsx";
 import FinanceScenarioSimulator from "./FinanceScenarioSimulator.jsx";
-import FinanceMonthComparison from "./FinanceMonthComparison.jsx";
-import FinanceSavingsGoals from "./FinanceSavingsGoals.jsx";
+const FinanceMonthComparison = React.lazy(() => import("./FinanceMonthComparison.jsx"));
+const FinanceSavingsGoals = React.lazy(() => import("./FinanceSavingsGoals.jsx"));
 import FinanceOverlay from "./FinanceOverlay.jsx";
 import FinanceDataToolsLauncher from "./FinanceDataToolsLauncher.jsx";
 import FinanceClaimTracker from "./FinanceClaimTracker.jsx";
@@ -24,7 +24,7 @@ function DockCardPopup({title,icon,children,disabled=false,widthClass="max-w-5xl
     </button>
     <FinanceOverlay open={open} title={title} onClose={()=>setOpen(false)}
       triggerRef={triggerRef} widthClass={widthClass}>
-      {children}
+      <React.Suspense fallback={<p role="status">{title} …</p>}>{children}</React.Suspense>
     </FinanceOverlay>
   </>;
 }

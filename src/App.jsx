@@ -60,6 +60,8 @@ const FinanceCsvImportPanel = React.lazy(() => import("./FinanceCsvImportPanel.j
 const FinanceExcelExportPanel = React.lazy(() => import("./FinanceExcelExportPanel.jsx"));
 import { normalizeRecord, normalizeTransfer, toRecordPayload } from "./financeRecords.js";
 import { fetchFinanceSnapshot } from "./financeCloudService.js";
+import FinanceLoadingScreen from "./FinanceLoadingScreen.jsx";
+import { queueFinanceRefresh, cancelFinanceRefresh } from "./financeRefreshQueue.js";
 import {loadSnapshotAfterWriteStability} from "./financeSnapshotReadGuard.js";
 import { getRecordRequestId, confirmRecordRequest, getTransferRequestId, confirmTransferRequest, assertRecoveredRecordMatchesPayload, assertRecoveredTransferMatchesPayload } from "./financeSaveIdempotency.js";
 import {isCurrentFinanceOwner,matchesOpenedVersion,removeRowById,upsertUniqueVersionedRow,replaceExistingVersionedRow,hasNewerVersion} from "./financeMutationSafety.js";
@@ -835,6 +837,7 @@ function FinanceVisualizerAppContent() {
   const confirmedCustomOptionsRef = useRef(DEFAULT_CUSTOM_OPTIONS);
   const pendingRecordsRef = useRef(new Set());
   const reloadDebounceRef = useRef(null);
+  const activeFinanceReadRef = useRef(null);
   const [budgets, setBudgets] = useState(DEFAULT_BUDGETS);
   const [budgetTemplateSaveStatus, setBudgetTemplateSaveStatus] = useState("saved");
   const [customOptions, setCustomOptions] = useState(DEFAULT_CUSTOM_OPTIONS);
@@ -1006,7 +1009,7 @@ function FinanceVisualizerAppContent() {
     }
     return () => {
       recordsLoadCounterRef.current += 1;
-      clearTimeout(reloadDebounceRef.current);
+      cancelFinanceRefresh(reloadDebounceRef);
       clearTimeout(budgetSaveTimerRef.current);
       clearTimeout(undoTimeoutRef.current);
       clearTimeout(undoTransferTimeoutRef.current);
@@ -1020,10 +1023,11 @@ function FinanceVisualizerAppContent() {
     const accountId = user.id;
     const scheduleRefresh = () => {
       if (liveUserIdRef.current !== accountId) return;
-      clearTimeout(reloadDebounceRef.current);
-      reloadDebounceRef.current = setTimeout(() => {
-        if (liveUserIdRef.current === accountId) loadCloudData({ background: true });
-      }, 350);
+      queueFinanceRefresh(reloadDebounceRef, {
+        current:()=>liveUserIdRef.current===accountId,
+        busy:()=>activeFinanceReadRef.current?.accountId===accountId,
+        refresh:()=>loadCloudData({ background: true }),
+      });
     };
     const channel = supabase.channel("finance-updates-" + accountId);
     for (const table of ["records", "transfers", "user_settings", "monthly_budgets", "finance_activities", "finance_activity_links", "finance_claims", "finance_claim_repayments"]) {
@@ -1047,7 +1051,7 @@ function FinanceVisualizerAppContent() {
       if (!document.hidden && navigator.onLine) scheduleRefresh();
     }, 120000);
     return () => {
-      clearTimeout(reloadDebounceRef.current);
+      cancelFinanceRefresh(reloadDebounceRef);
       window.clearInterval(interval);
       window.removeEventListener("focus", onFocus);
       window.removeEventListener("online", onOnline);
@@ -1111,6 +1115,8 @@ useEffect(() => {
     const accountId=user?.id;
     if(!accountId||!supabase)return;
     const requestId=++recordsLoadCounterRef.current;
+    const activeRead={accountId,requestId};
+    activeFinanceReadRef.current=activeRead;
     const isCurrent=()=>requestId===recordsLoadCounterRef.current&&liveUserIdRef.current===accountId;
     if(!background)setInitialDataReady(false);
     setDataLoading(true);setSyncProgress("");
@@ -1159,6 +1165,8 @@ useEffect(() => {
       setVerifiedDataOwnerId(null);setInitialDataReady(false);
       setSyncStatus("Cloud sync failed: "+(error.message||"unknown error")+". Totals hidden until cloud data is verified.");
       setSyncProgress("");setDataLoading(false);
+    }finally{
+      if(activeFinanceReadRef.current===activeRead)activeFinanceReadRef.current=null;
     }
   }
 
@@ -2521,25 +2529,16 @@ async function addRecord(e) {
   }
 
   if (authLoading) {
-    return <div className="flex min-h-screen items-center justify-center bg-slate-50 text-slate-600">Loading...</div>;
+    return <FinanceLoadingScreen phase="auth" />;
   }
 
   if (!session) {
     return <AuthScreen />;
   }
   if (!initialDataReady || verifiedDataOwnerId!==user?.id) {
-    return (
-      <div className="flex min-h-screen items-center justify-center bg-slate-50 p-5 text-slate-900">
-        <div className="w-full max-w-lg rounded-3xl bg-white p-7 shadow-sm ring-1 ring-slate-200">
-          <h1 className="text-xl font-bold">Verifying your finance records</h1>
-          <p className="mt-3 text-sm text-slate-600">{syncStatus || "Loading..."}</p>
-          {syncProgress && <p className="mt-2 text-sm font-semibold text-blue-700">{syncProgress}</p>}
-          
-          <button onClick={() => loadCloudData()} className="mt-5 rounded-xl bg-slate-900 px-4 py-2 text-sm font-bold text-white">Retry loading</button>
-          <button onClick={signOut} className="ml-3 rounded-xl border border-slate-200 px-4 py-2 text-sm">Sign out</button>
-        </div>
-      </div>
-    );
+    return <FinanceLoadingScreen phase={dataLoading?"loading":"waiting"}
+      status={syncStatus} progress={syncProgress} onRetry={()=>loadCloudData()} onSignOut={signOut}
+      isTestEnvironment={isTestEnvironment}/>;
   }
 const balanceAlertLimitLabel = "RM" + Number(balanceLimit || 1500).toLocaleString("en-MY", { maximumFractionDigits: 2 });
 const addRecordTheme =
@@ -2669,9 +2668,10 @@ return (
               onClose={() => setExportOpen(false)}/>}
           </React.Suspense>
         </FinanceOverlay>
-        <div className="rounded-2xl bg-white px-4 py-3 text-sm text-slate-600 ring-1 ring-slate-200">
-          Signed in as <b data-i18n-ignore>{user?.email}</b> · {dataLoading ? "Syncing..." : syncStatus || "Cloud ready"}
-          {syncProgress && <span className="ml-2 font-semibold text-blue-700">{syncProgress}</span>}
+        <div className="mh-sync-strip" role="status" aria-live="polite" data-syncing={dataLoading?"true":"false"}>
+          <span className="mh-sync-indicator" aria-hidden="true"/>
+          <span>{dataLoading ? (isChinese?"正在后台同步 · 当前显示上次已验证数据":"Syncing · last verified data shown") : syncStatus || (isChinese?"云端就绪":"Cloud ready")}</span>
+          <span className="mh-sync-account" data-i18n-ignore>{user?.email}</span>
         </div>
         {isTestEnvironment && (
           <div className="rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-900">
