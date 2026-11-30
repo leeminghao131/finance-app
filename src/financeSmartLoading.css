@@ -25,3 +25,10 @@
 @keyframes mh-load-spin{to{transform:rotate(360deg)}}
 @keyframes mh-load-pulse{50%{opacity:.55}}
 @media(prefers-reduced-motion:reduce){.mh-load-orbit,.mh-load-bar,.mh-sync-indicator{animation:none!important}}
+
+.mh-cache-toggle{border:1px solid #a98954;background:#213b4b;color:#f1d6a7;padding:5px 9px;border-radius:7px;font-size:11px}.mh-cache-toggle:disabled{opacity:.55}
+.mh-readonly-notice{color:#ffcf80;font-size:13px;line-height:1.5}
+.mh-readonly-amount{display:block;color:#f0d8b0;font-size:clamp(20px,4vw,32px);font-weight:700;margin:7px 0}
+.mh-readonly-row{display:flex;justify-content:space-between;gap:10px;padding:9px 0;border-top:1px solid #395260;font-size:13px;overflow-wrap:anywhere}
+/* Preserve all rows and editing state; skip painting offscreen mobile cards. */
+@supports (content-visibility:auto){@media(max-width:767px){.mh-mobile-records .mh-record-card{content-visibility:auto;contain-intrinsic-size:auto 145px}}}

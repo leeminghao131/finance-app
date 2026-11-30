@@ -61,6 +61,7 @@ const FinanceExcelExportPanel = React.lazy(() => import("./FinanceExcelExportPan
 import { normalizeRecord, normalizeTransfer, toRecordPayload } from "./financeRecords.js";
 import { fetchFinanceSnapshot } from "./financeCloudService.js";
 import FinanceLoadingScreen from "./FinanceLoadingScreen.jsx";
+import {useFinanceReadOnlyCache} from "./useFinanceReadOnlyCache.js";
 import { queueFinanceRefresh, cancelFinanceRefresh } from "./financeRefreshQueue.js";
 import {loadSnapshotAfterWriteStability} from "./financeSnapshotReadGuard.js";
 import { getRecordRequestId, confirmRecordRequest, getTransferRequestId, confirmTransferRequest, assertRecoveredRecordMatchesPayload, assertRecoveredTransferMatchesPayload } from "./financeSaveIdempotency.js";
@@ -825,6 +826,7 @@ function FinanceVisualizerAppContent() {
   const ledgerMutationEpochRef=useRef(0);
   const markLedgerWriteConfirmed=()=>{ledgerMutationEpochRef.current+=1;};
   const liveUserIdRef = useRef(null);
+  const readOnlyCache=useFinanceReadOnlyCache({enabled:isTestEnvironment,client:supabase,owner:user?.id,liveOwner:liveUserIdRef});
   const undoTimeoutRef = useRef(null);
   const undoTransferTimeoutRef = useRef(null);
   const pendingTransfersRef = useRef(new Set());
@@ -1158,6 +1160,7 @@ useEffect(() => {
       const version=settingsRow?Number(settingsRow.version||1):null;
       settingsVersionRef.current=version;setSettingsVersion(version);
       acceptedReadCacheRef.current=snapshot.syncReadCache||null;
+      readOnlyCache.accept(accountId,snapshot,today());
       setSyncStatus("Cloud synced — all records loaded");
       setVerifiedDataOwnerId(accountId);
       setSyncProgress("");setInitialDataReady(true);setDataLoading(false);
@@ -2529,6 +2532,7 @@ async function addRecord(e) {
   }
 
   async function signOut() {
+    readOnlyCache.forget(user?.id);
     await supabase.auth.signOut();
   }
 
@@ -2542,7 +2546,7 @@ async function addRecord(e) {
   if (!initialDataReady || verifiedDataOwnerId!==user?.id) {
     return <FinanceLoadingScreen phase={dataLoading?"loading":"waiting"}
       status={syncStatus} progress={syncProgress} onRetry={()=>loadCloudData()} onSignOut={signOut}
-      isTestEnvironment={isTestEnvironment}/>;
+      isTestEnvironment={isTestEnvironment} cached={readOnlyCache.view}/>;
   }
 const balanceAlertLimitLabel = "RM" + Number(balanceLimit || 1500).toLocaleString("en-MY", { maximumFractionDigits: 2 });
 const addRecordTheme =
@@ -2676,6 +2680,8 @@ return (
           <span className="mh-sync-indicator" aria-hidden="true"/>
           <span>{dataLoading ? (isChinese?"正在后台同步 · 当前显示上次已验证数据":"Syncing · last verified data shown") : syncStatus || (isChinese?"云端就绪":"Cloud ready")}</span>
           <span className="mh-sync-account" data-i18n-ignore>{user?.email}</span>
+          {isTestEnvironment&&<button type="button" disabled={dataLoading||readOnlyCache.busy} onClick={readOnlyCache.toggle} className="mh-cache-toggle">{readOnlyCache.optedIn?(isChinese?"清除本地快照":"Clear local snapshot"):(isChinese?"启用本地快照（私人设备）":"Enable local snapshot (private device)")}</button>}
+          {readOnlyCache.notice&&<span role="status">{readOnlyCache.notice}</span>}
         </div>
         {isTestEnvironment && (
           <div className="rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-900">
