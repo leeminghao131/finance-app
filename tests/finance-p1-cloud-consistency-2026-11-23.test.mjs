@@ -64,7 +64,7 @@ test("P1 cloud snapshot only applies a complete cross-table revision-verified re
   assert.match(cloud,/error\.financeSnapshotDrift=true/);
   assert.match(cloud,/for\(let attempt=0;attempt<2;attempt\+\+\)/);
   assert.match(cloud,/Totals are withheld/);
-  assert.match(cloud,/return \{records,deletedRecords,transfers,deletedTransfers,/);
+  assert.match(cloud,/const snapshot=\{records,deletedRecords,transfers,deletedTransfers,/);
   assert.doesNotMatch(check,/\.insert\(|\.update\(|\.upsert\(|\.delete\(|\.rpc\(|service_role/);
   assert.match(check,/loadEveryOwnedRow\(client,table,"id,version",userId\)/);
   assert.match(cloud,/validateFinanceSnapshotRows\(recordRows,transferRows,settingsRow\)/);
