@@ -1,4 +1,5 @@
 import React from "react";
+import FinanceInteractivePlanet from "./FinanceInteractivePlanet.jsx";
 import {useFinanceLanguage} from "./FinanceLanguageLayer.jsx";
 import "./financeCosmicLoadingScreen.css";
 
@@ -10,9 +11,9 @@ const STARS=Array.from({length:75},(_,i)=>({
   size:i%17===0?2:1,
   opacity:.2+(i%7)*.09,
 }));
-function OrbitalArt(){
-  return <div className="mh-planet-system" aria-hidden="true">
-    <svg className="mh-planet-orbits" viewBox="0 0 300 300" focusable="false">
+function OrbitalArt({paused,zh}){
+  return <div className="mh-planet-system">
+    <svg className="mh-planet-orbits" viewBox="0 0 300 300" focusable="false" aria-hidden="true">
       <circle cx="150" cy="150" r="143" stroke="#577b8e" fill="none" strokeWidth=".5" strokeDasharray="1 8"/>
       <circle cx="150" cy="150" r="130" stroke="#a38b61" fill="none" strokeWidth=".4" strokeDasharray="40 90 4 10"/>
       <path d="M150 3v12M150 285v12M3 150h12M285 150h12" stroke="#bda477" strokeWidth=".7"/>
@@ -27,8 +28,8 @@ function OrbitalArt(){
         <path d="M36 150h9M255 150h9M150 36v9M150 255v9" stroke="#d5bc8a" strokeWidth="1"/>
       </g>
     </svg>
-    <div className="mh-planet-globe">
-      <svg className="mh-planet-map" viewBox="0 0 600 300" preserveAspectRatio="none" focusable="false">
+    <FinanceInteractivePlanet paused={paused} zh={zh}>
+      <svg className="mh-planet-map" viewBox="0 0 600 300" preserveAspectRatio="none" focusable="false" aria-hidden="true">
         <defs>
           <linearGradient id="mh-launch-ocean" x1="0" y1="0" x2=".4" y2="1">
             <stop stopColor="#92b4b7"/><stop offset=".28" stopColor="#396d7e"/><stop offset=".65" stopColor="#163e51"/><stop offset="1" stopColor="#467f88"/>
@@ -58,10 +59,10 @@ function OrbitalArt(){
         </defs>
         <rect width="600" height="300" fill="url(#mh-launch-worldmap)"/>
       </svg>
-      <div className="mh-planet-shade"/>
-    </div>
-    <div className="mh-planet-atmosphere"/>
-    <svg className="mh-planet-orbits" viewBox="0 0 300 300" focusable="false">
+      <div className="mh-planet-shade" aria-hidden="true"/>
+    </FinanceInteractivePlanet>
+    <div className="mh-planet-atmosphere" aria-hidden="true"/>
+    <svg className="mh-planet-orbits" viewBox="0 0 300 300" focusable="false" aria-hidden="true">
       <g transform="rotate(-24 150 150)" fill="none">
         <path d="M12 150A138 48 0 0 0 288 150" stroke="#624d34" strokeWidth="6"/>
         <path d="M12 150A138 48 0 0 0 288 150" stroke="#bf9c65" strokeWidth="3"/>
@@ -89,7 +90,7 @@ export default function FinanceCosmicLoadingScreen({phase="auth",status="",progr
     <div className="mh-planet-frame" aria-hidden="true"><i/><i/><i/><i/></div>
     <header className="mh-planet-brand" data-i18n-ignore>MH FINANCE<small>PERSONAL UNIVERSE</small></header>
     {isTestEnvironment&&<p className="mh-planet-test">{t("测试环境 · 仅限虚构记录","TEST MODE · Fictional records only")}</p>}
-    <OrbitalArt/>
+    <OrbitalArt paused={failure} zh={zh}/>
     <section className="mh-planet-copy" role="status" aria-live="polite">
       <h1 data-i18n-ignore>{failure?t("连接中断","CONNECTION INTERRUPTED"):waiting?t("等待安全验证","AWAITING VERIFICATION"):t("正在进入你的财务宇宙","ENTERING YOUR UNIVERSE")}</h1>
       <p data-i18n-ignore>{failure?t("云端验证未完成，请重试。","Cloud verification failed. Please retry."):phase==="auth"?t("正在确认登录身份","Checking your session"):waiting?t("尚未完成账本验证","Ledger not yet verified"):t("正在安全同步账本","Verifying your financial records securely")}</p>
