@@ -73,7 +73,9 @@ test("P2 #12: explicit forecast words win over balance/account/cash, normal bala
   assert.equal(answerFinanceQuestion("bank balances",ctx,false).action,"accounts");
 });
 
-test("P2 #15: reserved custom category labels are legitimate data, not JS object properties",()=>{
+test("P2 #15: reserved custom category labels are legitimate data, not JS object properties",(t)=>{
+  // These synthetic fixtures belong to November 2026; keep the test clock in that month.
+  t.mock.timers.enable({apis:["Date"],now:new Date("2026-11-23T04:00:00.000Z")});
   const ctx={ready:true,records:[
     {id:"a",date:"2026-11-20",type:"expense",category:"__proto__",method:"BANK",amount:50,note:""},
     {id:"b",date:"2026-11-21",type:"expense",category:"constructor",method:"BANK",amount:80,note:""},

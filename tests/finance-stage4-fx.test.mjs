@@ -67,7 +67,9 @@ test("Stage4 optional FX CSV uses dated automatic rate, leaves original MYR CSV 
   assert.equal((await resolveImportedFxRows(preview,async()=>{throw Error("offline")}))[0].invalid,true);
 });
 
-test("Stage4 read-only assistant answers only from complete MYR records and refuses incomplete cloud",()=>{
+test("Stage4 read-only assistant answers only from complete MYR records and refuses incomplete cloud",(t)=>{
+  // These synthetic fixtures belong to November 2026; keep the test clock in that month.
+  t.mock.timers.enable({apis:["Date"],now:new Date("2026-11-23T04:00:00.000Z")});
   const records=[{id:1,date:"2026-11-03",type:"income",amount:3000,category:"Salary"},
     {id:2,date:"2026-11-05",type:"expense",amount:40,category:"饮食"},
     {id:3,date:"2026-11-06",type:"expense",amount:20,category:"交通",fx_currency:"JPY",fx_amount:"700"},
