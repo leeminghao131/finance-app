@@ -1,0 +1,40 @@
+/* Scoped to the standalone loading screen. No dashboard styles or business logic. */
+.mh-planet-launch{position:relative;isolation:isolate;min-height:100vh;min-height:100dvh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:32px 20px 24px;overflow:hidden;color:#e1c49a;background:radial-gradient(ellipse at 50% 44%,#163143 0%,#0a1726 32%,#040a14 68%,#02050c 100%);font-family:system-ui,sans-serif;text-align:center}
+.mh-planet-launch>*:not(.mh-planet-stars):not(.mh-planet-frame){position:relative;z-index:1}
+.mh-planet-stars,.mh-planet-frame{position:absolute;inset:0;pointer-events:none}
+.mh-planet-stars i{position:absolute;border-radius:50%;background:#d8ebff}
+.mh-planet-frame i{position:absolute;width:25px;height:25px;border-color:#ad8b5255;border-style:solid}
+.mh-planet-frame i:nth-child(1){left:15px;top:15px;border-width:1px 0 0 1px}
+.mh-planet-frame i:nth-child(2){right:15px;top:15px;border-width:1px 1px 0 0}
+.mh-planet-frame i:nth-child(3){left:15px;bottom:15px;border-width:0 0 1px 1px}
+.mh-planet-frame i:nth-child(4){right:15px;bottom:15px;border-width:0 1px 1px 0}
+.mh-planet-brand{font-family:Georgia,serif;letter-spacing:6px;font-size:14px;color:#c7af88;margin-bottom:8px}
+.mh-planet-brand small{display:block;font:9px system-ui;letter-spacing:4px;margin-top:9px;color:#91a9ba}
+.mh-planet-test{color:#ffcf80;font-size:12px;margin:0}
+.mh-planet-system{width:min(330px,83vw,42vh);aspect-ratio:1;position:relative;flex:none}
+.mh-planet-orbits{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.mh-planet-globe{position:absolute;left:24%;top:24%;width:52%;aspect-ratio:1;border-radius:50%;overflow:hidden;background:#153c4c;box-shadow:0 0 36px #306c8b45}
+.mh-planet-map{position:absolute;left:0;top:0;width:200%;height:100%;animation:mh-planet-surface 20s linear infinite}
+.mh-planet-shade{position:absolute;inset:0;border-radius:50%;background:radial-gradient(circle at 29% 24%,#a2d5d821 0%,transparent 38%),radial-gradient(ellipse at 23% 24%,transparent 15%,#02091240 52%,#01050dd9 85%);box-shadow:inset 2px 1px 5px #b7e8ec70,inset -13px -11px 26px #0009}
+.mh-planet-atmosphere{position:absolute;left:23%;top:23%;width:54%;aspect-ratio:1;border:1px solid #91b8ba50;border-radius:50%;box-shadow:0 0 19px #8ed9e31c}
+.mh-planet-ticks,.mh-planet-satellite{transform-origin:150px 150px;animation:mh-planet-orbit 38s linear infinite}
+.mh-planet-satellite{animation-duration:12s}
+.mh-planet-satellite--outer{animation-duration:22s;animation-direction:reverse}
+.mh-planet-copy{max-width:600px}
+.mh-planet-copy h1{font-family:Georgia,serif;font-size:clamp(15px,4vw,21px);font-weight:400;letter-spacing:2.5px;color:#e7cea5;margin:0}
+.mh-planet-copy p{font-size:12px;color:#9cb0bd;letter-spacing:1px;margin:12px 0 0}
+.mh-planet-state{display:flex;justify-content:center;align-items:center;gap:8px;font-size:10px;letter-spacing:2px;color:#9cb0bd;margin-top:16px}
+.mh-planet-state i{width:6px;height:6px;border-radius:50%;background:#bca277}
+.mh-planet-actions{display:flex;justify-content:center;flex-wrap:wrap;gap:10px;margin-top:5px}
+.mh-planet-actions button{border:1px solid #92794f;background:#162939;color:#e7cba1;padding:8px 16px;border-radius:6px;font:12px system-ui;cursor:pointer}
+.mh-planet-actions button:focus-visible,.mh-planet-diagnostics summary:focus-visible{outline:2px solid #e7cba1;outline-offset:3px}
+.mh-planet-diagnostics{font-size:11px;color:#9cb0bd;max-width:min(540px,100%);overflow-wrap:anywhere}
+.mh-planet-diagnostics summary{cursor:pointer}
+.mh-planet-diagnostics p{margin:5px 0}
+.mh-planet-launch[data-paused=true] .mh-planet-map,.mh-planet-launch[data-paused=true] .mh-planet-ticks,.mh-planet-launch[data-paused=true] .mh-planet-satellite{animation-play-state:paused}
+.mh-planet-launch[data-paused=true] .mh-planet-system{opacity:.65}
+.mh-planet-launch[data-paused=true] .mh-planet-state i{background:#d19162}
+@keyframes mh-planet-surface{to{transform:translateX(-50%)}}
+@keyframes mh-planet-orbit{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.mh-planet-map,.mh-planet-ticks,.mh-planet-satellite{animation:none}}
+@media(max-height:480px) and (orientation:landscape){.mh-planet-launch{padding:12px 18px;gap:6px}.mh-planet-system{width:min(210px,35vh)}.mh-planet-brand{margin-bottom:0}}

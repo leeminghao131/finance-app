@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import FinanceCosmicLoadingScreen from "./FinanceCosmicLoadingScreen.jsx";
 import { supabase, hasSupabaseEnv, isTestEnvironment } from "./supabaseClient";
 import { parseEditedAmount } from "./financeData";
 import { localDateMY, localMonthMY, localYearMY, shiftCalendarDay, calendarDaysRange, previousCalendarDays, calendarMonthDays, requireCalendarDate } from "./financeCalendar";
@@ -2521,25 +2522,16 @@ async function addRecord(e) {
   }
 
   if (authLoading) {
-    return <div className="flex min-h-screen items-center justify-center bg-slate-50 text-slate-600">Loading...</div>;
+    return <FinanceCosmicLoadingScreen phase="auth" />;
   }
 
   if (!session) {
     return <AuthScreen />;
   }
   if (!initialDataReady || verifiedDataOwnerId!==user?.id) {
-    return (
-      <div className="flex min-h-screen items-center justify-center bg-slate-50 p-5 text-slate-900">
-        <div className="w-full max-w-lg rounded-3xl bg-white p-7 shadow-sm ring-1 ring-slate-200">
-          <h1 className="text-xl font-bold">Verifying your finance records</h1>
-          <p className="mt-3 text-sm text-slate-600">{syncStatus || "Loading..."}</p>
-          {syncProgress && <p className="mt-2 text-sm font-semibold text-blue-700">{syncProgress}</p>}
-          
-          <button onClick={() => loadCloudData()} className="mt-5 rounded-xl bg-slate-900 px-4 py-2 text-sm font-bold text-white">Retry loading</button>
-          <button onClick={signOut} className="ml-3 rounded-xl border border-slate-200 px-4 py-2 text-sm">Sign out</button>
-        </div>
-      </div>
-    );
+    return <FinanceCosmicLoadingScreen phase={dataLoading?"loading":"waiting"}
+      status={syncStatus} progress={syncProgress} onRetry={()=>loadCloudData()}
+      onSignOut={signOut} isTestEnvironment={isTestEnvironment}/>;
   }
 const balanceAlertLimitLabel = "RM" + Number(balanceLimit || 1500).toLocaleString("en-MY", { maximumFractionDigits: 2 });
 const addRecordTheme =
