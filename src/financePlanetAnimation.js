@@ -64,6 +64,10 @@ export function mountPlanetAnimation(canvas,{window:win,document:doc,onReady=()=
         if(ready){slow=elapsed>SLOW_FRAME_MS?slow+1:0;if(slow>=SLOW_FRAME_LIMIT){fallback();return;}}
         dirty=false;lastPaint=time;
         if(!ready){ready=true;onReady(true);}
+      }else if(automatic()&&lastPaint===null){
+        // After release, visibility resume or motion setting change, establish
+        // the next spin clock without changing the orientation on this frame.
+        lastPaint=time;
       }
       schedule();
     }catch{fallback();}

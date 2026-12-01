@@ -59,6 +59,9 @@ test("renderer paints progressively, supports drag/release, hides and fully disp
   h.tick();h.tick();assert.notDeepEqual(h.latest(),dragged);
   h.doc.hidden=true;h.doc.emit("visibilitychange");assert.equal(h.tasks.size,0);
   h.doc.hidden=false;h.doc.emit("visibilitychange");assert.equal(h.tasks.size,1);
+  const hiddenFrame=h.latest();h.tick();h.tick();assert.notDeepEqual(h.latest(),hiddenFrame);
+  c.setPaused(true);assert.equal(h.tasks.size,0);
+  const pausedFrame=h.latest();c.setPaused(false);h.tick();h.tick();assert.notDeepEqual(h.latest(),pausedFrame);
   c.dispose();assert.equal(h.tasks.size,0);assert.equal(h.canvas.m.size,0);assert.equal(h.doc.m.size,0);assert.equal(h.motion.m.size,0);
   const count=h.paints();h.tick();assert.equal(h.paints(),count);
 });
