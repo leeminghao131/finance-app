@@ -1,4 +1,4 @@
-name: MH Finance Stage 1 encrypted backup and isolated restore
+name: MH Finance current encrypted backup and isolated restore
 
 on:
   push:
@@ -83,6 +83,40 @@ jobs:
           work_dir=$(mktemp -d "$RUNNER_TEMP/mh-finance-prod-XXXXXXXX")
           trap 'rm -rf "$work_dir"' EXIT
           cd "$work_dir"
+          # Current read-only baseline, kept ONLY inside the encrypted archive.
+          # A change during export aborts the backup rather than claiming consistency.
+          command -v psql >/dev/null || { echo '::error::PostgreSQL client unavailable.'; exit 1; }
+          cat > fingerprint.sql <<'SQL'
+          SELECT
+          (SELECT count(*) FROM public.records),
+          (SELECT encode(sha256(convert_to(coalesce(jsonb_agg(to_jsonb(r) ORDER BY id),'[]'::jsonb)::text,'UTF8')),'hex') FROM public.records r),
+          (SELECT count(*) FROM public.transfers),
+          (SELECT encode(sha256(convert_to(coalesce(jsonb_agg(to_jsonb(r) ORDER BY id),'[]'::jsonb)::text,'UTF8')),'hex') FROM public.transfers r),
+          (SELECT count(*) FROM public.user_settings),
+          (SELECT encode(sha256(convert_to(coalesce(jsonb_agg(to_jsonb(r) ORDER BY user_id),'[]'::jsonb)::text,'UTF8')),'hex') FROM public.user_settings r),
+          (SELECT count(*) FROM public.monthly_budgets),
+          (SELECT encode(sha256(convert_to(coalesce(jsonb_agg(to_jsonb(r) ORDER BY user_id,month),'[]'::jsonb)::text,'UTF8')),'hex') FROM public.monthly_budgets r),
+          (SELECT count(*) FROM public.finance_import_items),
+          (SELECT encode(sha256(convert_to(coalesce(jsonb_agg(to_jsonb(r) ORDER BY id),'[]'::jsonb)::text,'UTF8')),'hex') FROM public.finance_import_items r),
+          (SELECT count(*) FROM public.finance_activities),
+          (SELECT encode(sha256(convert_to(coalesce(jsonb_agg(to_jsonb(r) ORDER BY id),'[]'::jsonb)::text,'UTF8')),'hex') FROM public.finance_activities r),
+          (SELECT count(*) FROM public.finance_activity_links),
+          (SELECT encode(sha256(convert_to(coalesce(jsonb_agg(to_jsonb(r) ORDER BY id),'[]'::jsonb)::text,'UTF8')),'hex') FROM public.finance_activity_links r),
+          (SELECT count(*) FROM public.finance_claims),
+          (SELECT encode(sha256(convert_to(coalesce(jsonb_agg(to_jsonb(r) ORDER BY id),'[]'::jsonb)::text,'UTF8')),'hex') FROM public.finance_claims r),
+          (SELECT count(*) FROM public.finance_claim_repayments),
+          (SELECT encode(sha256(convert_to(coalesce(jsonb_agg(to_jsonb(r) ORDER BY id),'[]'::jsonb)::text,'UTF8')),'hex') FROM public.finance_claim_repayments r),
+          (SELECT count(*) FROM auth.users),
+          (SELECT encode(sha256(convert_to(coalesce(jsonb_agg(jsonb_build_array(u.id,u.created_at) ORDER BY u.id),'[]'::jsonb)::text,'UTF8')),'hex') FROM auth.users u),
+          (SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relkind='r' AND c.relrowsecurity),
+          (SELECT count(*) FROM pg_policies WHERE schemaname='public'),
+          (SELECT count(*) FROM pg_policies WHERE schemaname='public' AND tablename IN ('records','transfers','user_settings'));
+          SQL
+          fingerprint() {
+            PGOPTIONS='-c default_transaction_read_only=on -c timezone=UTC' psql "$SAFE_PROD_DB_URL" -X -qAt -v ON_ERROR_STOP=1 -f fingerprint.sql 2>/dev/null
+          }
+          fingerprint > baseline.txt
+          test -s baseline.txt
           echo 'Exporting production roles, schema, and data to runner temporary storage (no database writes).'
           supabase db dump --db-url "$SAFE_PROD_DB_URL" -f roles.sql --role-only
           supabase db dump --db-url "$SAFE_PROD_DB_URL" -f schema.sql
@@ -99,9 +133,15 @@ jobs:
               if re.search(pattern, sql) is None:
                   raise SystemExit(f'Expected {schema}.{table} data section missing; refusing backup artifact.')
           PY
-          sha256sum roles.sql schema.sql data.sql > manifest.sha256
+          fingerprint > after.txt
+          if ! cmp -s baseline.txt after.txt; then
+            echo '::error::Production ledger or policy fingerprint changed during export. No backup published.'
+            exit 1
+          fi
+          echo '::notice::Production baseline unchanged during export.'
+          sha256sum roles.sql schema.sql data.sql baseline.txt > manifest.sha256
           printf 'source_project=hlkciowyusbhwcwjzfsr\ncreated_utc=%s\nmethod=supabase-cli-roles-schema-data\nrestoration_status=NOT_YET_VERIFIED\n' "$(date -u +%FT%TZ)" > metadata.txt
-          tar -czf plaintext.tar.gz roles.sql schema.sql data.sql manifest.sha256 metadata.txt
+          tar -czf plaintext.tar.gz roles.sql schema.sql data.sql baseline.txt manifest.sha256 metadata.txt
           output="$RUNNER_TEMP/mh-finance-production-$(date -u +%Y%m%dT%H%M%SZ).tar.gz.gpg"
           printf %s "$GPG_PASSPHRASE" | gpg --batch --yes --pinentry-mode loopback --passphrase-fd 0 \
             --symmetric --cipher-algo AES256 --s2k-digest-algo SHA512 --s2k-mode 3 \
@@ -160,11 +200,11 @@ jobs:
           WORK="$work" python3 - <<'PY'
           import os, tarfile
           path = os.path.join(os.environ["WORK"], "bundle.tar.gz")
-          expected = {'roles.sql','schema.sql','data.sql','manifest.sha256','metadata.txt'}
+          expected = {'roles.sql','schema.sql','data.sql','baseline.txt','manifest.sha256','metadata.txt'}
           with tarfile.open(path,'r:gz') as t:
               members=t.getmembers()
               if {m.name for m in members} != expected:
-                  raise SystemExit('Archive contents do not match the five expected files.')
+                  raise SystemExit('Archive contents do not match the six expected files.')
               if any(not m.isfile() or m.size > 50_000_000 for m in members):
                   raise SystemExit('Unsafe archive member type or size.')
               t.extractall(os.environ['WORK'],filter='data')
@@ -348,14 +388,14 @@ jobs:
             exit 1
           fi
 
-      - name: Verify Stage 1 restore against full read-only Production baseline
+      - name: Verify isolated restore against encrypted current Production baseline
         shell: bash
         run: |
           set -euo pipefail
           container="$LOCAL_RESTORE_DB_CONTAINER"
-          # Exact 9-table counts and complete row digests captured read-only after Stage 1.
-          # Compare only in memory, never print ledger rows, hashes or credentials.
-          expected='688|ef4b247a24dfe0225936620c34e8a7abb93358ce50b29b31a66b411210eb11a6|58|d52c412fd6c895e89181d64ab8ab50a96f1851fa7b7b4833569681202fabb0f4|2|033f45cb72173cdd6c7e1723551a55b46ffb4ffee215d61206c7cf2a3920881f|0|4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945|0|4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945|0|4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945|0|4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945|0|4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945|0|4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945|2|23798a6b91f216928918efb56b359f9993941842b261ab24c27e498bc1e80876|9|30|12'
+          # Read the current fingerprint from the verified encrypted archive.
+          expected=$(cat "$RUNNER_TEMP/mh-finance-isolated-restore/baseline.txt")
+          test -n "$expected"
           if ! actual=$(docker exec "$container" psql -X -qAt -v ON_ERROR_STOP=1 -U postgres -d postgres -c "SET TIME ZONE 'UTC'" -c "
             SELECT
               (SELECT count(*) FROM public.records),
@@ -382,11 +422,11 @@ jobs:
               (SELECT count(*) FROM pg_policies WHERE schemaname='public'),
               (SELECT count(*) FROM pg_policies WHERE schemaname='public' AND tablename IN ('records','transfers','user_settings'))
           " 2>/dev/null); then
-            echo '::error::Stage 1 restore query failed; no production writes.'
+            echo '::error::Restore verification query failed; no production writes.'
             exit 1
           fi
           if [[ "$actual" != "$expected" ]]; then
-            echo '::error::Stage 1 backup baseline mismatch; do not proceed to Stage 2.'
+            echo '::error::Restored backup does not match the current baseline; do not release.'
             exit 1
           fi
           for table in records transfers user_settings monthly_budgets finance_import_items finance_activities finance_activity_links finance_claims finance_claim_repayments; do
@@ -396,7 +436,7 @@ jobs:
               exit 1
             fi
           done
-          echo '::notice::All nine business table counts and full SHA-256 fingerprints, account identity fingerprint, 30 policies, 12 legacy policies and no-owner RLS match the Stage 1 baseline.'
+          echo '::notice::All nine business table counts and full SHA-256 fingerprints, account identity fingerprint, policy counts and no-owner RLS match the current encrypted baseline.'
           echo '::notice::External Auth/email settings, storage objects and live sessions are not covered by this database verification.'
 
       - name: Cleanup disposable unencrypted data
@@ -408,3 +448,5 @@ jobs:
             docker rm -f "$LOCAL_RESTORE_DB_CONTAINER" >/dev/null 2>&1 || true
           fi
           echo '::notice::Temporary plaintext and local container cleanup attempted; no restored database artifact uploaded.'
+
+# 2026-12-01: owner authorized UI-only release; fresh encrypted read-only backup and isolated restoration required. No production schema or data changes.
