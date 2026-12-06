@@ -7,6 +7,7 @@ import {claimCashMovements,claimCashSenUntil,withClaimMethodBalances} from "./fi
 import {projectV3Splits,applyV3MerchantCash} from "./financeV3LedgerProjection.js";
 import {replayV3DebtEvents,summarizeV3Debts,projectV3DebtNotifications} from "./financeV3DebtProjection.js";
 import {v3Uuid} from "./financeV3Contacts.js";
+import {projectV3DebtStates} from "./financeV3DebtState.js";
 const safe=(n,label)=>{if(!Number.isSafeInteger(n))throw Error(label+" exceeds integer precision");return n===0?0:n;};
 const sum=(rows,get)=>rows.reduce((s,r)=>safe(s+get(r),"Ledger total"),0);
 const idKey=(type,id)=>type+":"+encodeURIComponent(String(id));
@@ -72,7 +73,9 @@ export function buildV3ReadModel({snapshot,ownerId,asOfDate,accountMethods,openi
  for(const k of ["records","deletedRecords","transfers","deletedTransfers","activities","activityLinks","claims","repayments","monthRows"])if(!Array.isArray(legacy[k]))throw Error("Incomplete legacy snapshot");
  if(!Array.isArray(accountMethods)||!openingBalances||typeof openingBalances!=="object"||Array.isArray(openingBalances))throw Error("Complete account configuration required");
  const projection=projectV3Splits(snapshot.splits,{ownerId,asOfDate,activities:legacy.activities});
- const debt=replayV3DebtEvents(projection.obligations,snapshot.debtEvents,{ownerId,asOfDate});
+ const rawDebt=replayV3DebtEvents(projection.obligations,snapshot.debtEvents,{ownerId,asOfDate});
+ const notificationState=snapshot.notificationAuthority===1?projectV3DebtStates(rawDebt.obligations,snapshot.debtStates,ownerId):null;
+ const debt=notificationState?{...rawDebt,obligations:notificationState.obligations}:rawDebt;
  const debtSummary=summarizeV3Debts(debt.obligations,{ownerId,asOfDate});
  const personalEntries=[...readLegacyPersonal(legacy,ownerId,asOfDate),...projection.personalEntries];
  const first=personalEntries.reduce((earliest,e)=>e.date<earliest?e.date:earliest,asOfDate);
@@ -92,7 +95,7 @@ export function buildV3ReadModel({snapshot,ownerId,asOfDate,accountMethods,openi
  if(sum(accounts,a=>cents(a.balance))!==totalBalanceMinor)throw Error("Account and aggregate cash totals disagree");
  const splitExpense=sum(projection.personalEntries,e=>e.minor);
  if(safe(-merchantCashMinor-settlementCashMinor,"Split actual outflow")!==safe(splitExpense+debtSummary.receivableMinor-debtSummary.payableMinor,"Split conservation"))throw Error("Split/debt conservation failure");
- const notifications=projectV3DebtNotifications(debt.obligations,{ownerId,asOfDate,readRevisions});
+ const notifications=projectV3DebtNotifications(debt.obligations,{ownerId,asOfDate,readRevisions:notificationState?.readRevisions??readRevisions});
  return {ownerId,asOfDate,personalEntries,personal,accounts,totalBalanceMinor,merchantCashMinor,settlementCashMinor,claimCashMinor,
   splitTransactions:projection.transactions,debt, debtSummary,notifications};
 }
