@@ -30,7 +30,7 @@ $$;
 revoke all on function public.finance_v3_record_state(public.records),public.finance_v3_transfer_state(public.transfers) from public,anon,authenticated;
 grant execute on function public.finance_v3_record_state(public.records),public.finance_v3_transfer_state(public.transfers) to authenticated;
 create function public.finance_v3_guard_legacy_operation() returns trigger
-language plpgsql security invoker set search_path='' as $
+language plpgsql security invoker set search_path='' as $$
 <<legacy_write>>
 declare own uuid:=auth.uid();p jsonb:=new.payload;v jsonb;kind text;source text;act text;eid text;expected bigint;minor bigint;day date;typ text;
  cat text;method text;fmethod text;tmethod text;note text;aid uuid;av bigint;active_id uuid;activity_mode text;
