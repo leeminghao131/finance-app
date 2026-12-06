@@ -4,7 +4,7 @@ import {webcrypto} from "node:crypto";
 import {FINANCE_TEST_PROJECT_URL,FINANCE_PRODUCTION_PROJECT_URL} from "../src/financeSupabaseTarget.js";
 import {createV3Contact} from "../src/financeV3Contacts.js";
 import {buildV3SplitCreateCommand,fingerprintV3Command} from "../src/financeV3SplitCommand.js";
-import {createV3SplitTest,validateV3SavedSplit,loadV3SplitsTest} from "../src/financeV3SplitService.js";
+import {createV3SplitTest,validateV3SavedSplit,loadV3SplitsTest,submitV3FrozenSplitCommandTest} from "../src/financeV3SplitService.js";
 const u=n=>"00000000-0000-4000-8000-"+String(n).padStart(12,"0");
 const owner=u(1),other=u(2),friend=u(3),payment=u(4),split=u(5),op=u(6),stamp="2026-12-06T00:00:00.000Z";
 const draft=()=>({ownerId:owner,operationId:op,splitId:split,date:"2026-12-05",currency:"MYR",category:"饮食",note:"晚餐 🍜",totalMinor:10001,participantIds:["self",friend],rule:{mode:"equal"},payments:[{id:payment,payerId:"self",methodId:"BANK",minor:10001}],funding:[{paymentId:payment,participantId:friend,minor:5001},{paymentId:payment,participantId:"self",minor:5000}]});
@@ -46,4 +46,15 @@ test("V3 split snapshot uses complete owner-filtered reads; empty valid snapshot
  assert.equal((await loadV3SplitsTest(mock({rows:[row]}).client,a)).length,1);
  assert.deepEqual(await loadV3SplitsTest(mock().client,a),[]);
  await assert.rejects(()=>loadV3SplitsTest(mock({rows:[{...row,computed:{}}]}).client,a),/Incomplete/);
+});
+
+test("V3 lost ACK replay preserves original command after contact or settings changes; modified intent rejected",async()=>{
+ const {command,receipt}=await make(),m=mock({receipt});
+ const frozen={target:"test",ownerId:owner,command,expectedFingerprint:receipt.fingerprint,cryptoProvider:webcrypto};
+ assert.equal((await submitV3FrozenSplitCommandTest(m.client,frozen)).splitId,split);
+ assert.equal((await submitV3FrozenSplitCommandTest(m.client,frozen)).operationId,op);
+ assert.deepEqual(m.calls[0],m.calls[1]);
+ const tampered={...command,payload:{...command.payload,note:"Changed after first save"}};
+ await assert.rejects(()=>submitV3FrozenSplitCommandTest(m.client,{...frozen,command:tampered}),/fingerprint mismatch/);
+ assert.equal(m.calls.length,2);
 });
