@@ -46,8 +46,19 @@ begin
  begin perform public.finance_v3_append_debt_event(d);exception when others then if sqlerrm not like '%Cross-Activity%' then raise;end if;failed:=true;end;
  if not failed then raise exception 'Unconfirmed cross-Activity settlement accepted';end if;
  perform public.finance_v3_append_debt_event(d||'{"allowCrossActivity":true}');
+ -- Existing ordinary Expense stays a separate authority; manual association
+ -- to the finished trip must not rewrite its actual date or amount.
+ insert into public.records(id,user_id,type,amount,category,method,note,date)
+ values(9007199254740993,own::uuid,'expense',50,'饮食','BANK','Synthetic ordinary prepayment','2026-12-01');
+ insert into public.finance_activity_links(user_id,activity_id,record_id)
+ values(own::uuid,aid::uuid,9007199254740993);
+ insert into public.transfers(id,user_id,from_method,to_method,amount,note,date)
+ values('d7000000-0000-4000-8000-000000000061',own::uuid,'BANK','TNG',100,'Synthetic transfer','2026-12-02');
+ insert into public.monthly_budgets(user_id,month,category_budgets)
+ values(own::uuid,'2026-12','{"饮食":"600"}');
  s:=public.finance_v3_snapshot(own::uuid);
- if s->>'ownerId'<>own or (s->'counts'->>'activities')::int<>2 or (s->'counts'->>'splits')::int<>3 or (s->'counts'->>'debtEvents')::int<>1 or (s->'counts'->>'activityOperations')::int<>6 or (s->'counts'->>'records')::int<>0 then raise exception 'Atomic snapshot counts wrong: %',s->'counts';end if;
+ if s->>'ownerId'<>own or (s->'counts'->>'activities')::int<>2 or (s->'counts'->>'splits')::int<>3 or (s->'counts'->>'debtEvents')::int<>1 or (s->'counts'->>'activityOperations')::int<>6 or (s->'counts'->>'records')::int<>1 or (s->'counts'->>'activityLinks')::int<>1 or (s->'counts'->>'transfers')::int<>1 or (s->'counts'->>'monthRows')::int<>1 then raise exception 'Atomic snapshot counts wrong: %',s->'counts';end if;
+ if s->'sources'->'records'->0->'id' is distinct from '"9007199254740993"'::jsonb or s->'sources'->'activityLinks'->0->'record_id' is distinct from '"9007199254740993"'::jsonb or s->'sources'->'records'->0->>'date'<>'2026-12-01' or (s->'sources'->'records'->0->>'amount')::numeric<>50 or s->'sources'->'transfers'->0->>'id'<>'d7000000-0000-4000-8000-000000000061' then raise exception 'Legacy wire identity/date/amount changed';end if;
  if not exists(select 1 from jsonb_array_elements(s->'sources'->'activities') x where x->>'id'=aid and x->>'status'='finished' and x->>'started_on'='2026-12-04') then raise exception 'Snapshot lost Activity identity';end if;
 end $$;
 select set_config('request.jwt.claim.sub','d7000000-0000-4000-8000-000000000002',true);
