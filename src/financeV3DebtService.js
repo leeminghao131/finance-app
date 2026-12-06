@@ -39,7 +39,7 @@ export function validateV3DebtEventEnvelope(event,ownerId){
  for(const a of event.allocations){
   if(!exactKeys(a,["debtKey","minor","expectedVersion"])||typeof a.debtKey!=="string")throw Error("Invalid allocation shape");
   const parts=a.debtKey.split(":");
-  if(parts.length!==5||parts[0]!=="split"||parts[2]!=="debt"||parts[3]!==event.contactId||!["receivable","payable"].includes(parts[4])||seen.has(a.debtKey))throw Error("Invalid or duplicate debt key");
+  if(parts.length!==5||!["split","refund"].includes(parts[0])||parts[2]!=="debt"||parts[3]!==event.contactId||!["receivable","payable"].includes(parts[4])||seen.has(a.debtKey))throw Error("Invalid or duplicate debt key");
   v3Uuid(parts[1],"source split ID");seen.add(a.debtKey);
   positive(a.minor,"allocated amount");positive(a.expectedVersion,"debt version");
  }
@@ -62,7 +62,7 @@ export async function loadV3DebtEventsTest(client,{target,ownerId,onProgress}){
 export function buildV3DebtEvent(draft,{snapshot,ownerId,asOfDate}){
  if(snapshot?.ownerId!==ownerId||snapshot.asOfDate!==asOfDate||!Array.isArray(snapshot.splits)||!Array.isArray(snapshot.debtEvents)||draft?.ownerId!==ownerId)throw Error("Complete owner settlement snapshot required");
  const e=validateV3DebtEventEnvelope({...draft,sequence:snapshot.debtEvents.length+1},ownerId);
- const projection=projectV3Splits(snapshot.splits,{ownerId,asOfDate,activities:snapshot.legacy?.activities??[]});
+ const projection=projectV3Splits(snapshot.splits,{ownerId,asOfDate,activities:snapshot.legacy?.activities??[],refunds:snapshot.refunds??[]});
  replayV3DebtEvents(projection.obligations,[...snapshot.debtEvents,e],{ownerId,asOfDate});
  return e;
 }
