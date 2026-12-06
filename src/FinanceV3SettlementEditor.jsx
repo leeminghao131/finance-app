@@ -24,7 +24,7 @@ export default function FinanceV3SettlementEditor({snapshot,methods,onSubmit,dis
  async function submit(){
   if(!onSubmit||disabled||busy||!preview)return;
   const event=pending.current??preview;pending.current=event;setBusy(true);setError("");
-  try{await onSubmit(event);pending.current=null;setPreview(null);setAmounts({});setReverse("");setError(t("已保存并核对云端账本。","Saved and verified against cloud ledger."));}
+  try{const result=await onSubmit(event);pending.current=null;setPreview(null);setAmounts({});setReverse("");setError(result?.status==="pending"?t("已加密保存，等待同步。","Encrypted locally, awaiting sync."):t("已保存并核对云端账本。","Saved and verified against cloud ledger."));}
   catch(e){setError(e.message||String(e));}
   finally{setBusy(false);}
  }
