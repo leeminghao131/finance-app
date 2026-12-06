@@ -94,8 +94,8 @@ export function buildV3ReadModel({snapshot,ownerId,asOfDate,accountMethods,openi
  const totalBalanceMinor=[cents(openingTotal(openingBalances)),legacyIncome,-legacyExpense,claimCashMinor,merchantCashMinor,settlementCashMinor].reduce((s,n)=>safe(s+n,"Cash balance"),0);
  if(sum(accounts,a=>cents(a.balance))!==totalBalanceMinor)throw Error("Account and aggregate cash totals disagree");
  const splitExpense=sum(projection.personalEntries,e=>e.minor)+sum(debt.personalEntries,e=>e.kind==="expense"?e.minor:-e.minor);
- if(safe(-merchantCashMinor-settlementCashMinor,"Split actual outflow")!==safe(splitExpense+debtSummary.receivableMinor-debtSummary.payableMinor,"Split conservation"))throw Error("Split/debt conservation failure");
+ if(safe(-merchantCashMinor-settlementCashMinor,"Split actual outflow")!==safe(splitExpense+debtSummary.receivableMinor-debtSummary.payableMinor-debt.fxGainMinor,"Split conservation"))throw Error("Split/debt conservation failure");
  const notifications=projectV3DebtNotifications(debt.obligations,{ownerId,asOfDate,readRevisions:notificationState?.readRevisions??readRevisions});
- return {ownerId,asOfDate,personalEntries,personal,accounts,totalBalanceMinor,merchantCashMinor,settlementCashMinor,claimCashMinor,
+ return {ownerId,asOfDate,personalEntries,personal,accounts,totalBalanceMinor,merchantCashMinor,settlementCashMinor,claimCashMinor,settlementFxGainMinor:debt.fxGainMinor,
   splitTransactions:projection.transactions,refundTransactions:projection.refundTransactions,fxConfirmationTransactions:projection.fxConfirmationTransactions,estimatedOwnerMinor:sum(projection.transactions,r=>r.estimatedOwnerMinor??0),hasEstimatedFx:projection.transactions.some(r=>r.estimated),debt, debtSummary,notifications};
 }
