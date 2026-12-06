@@ -15,6 +15,7 @@ import {replayV3DebtEvents} from "./financeV3DebtProjection.js";
 import {validateV3DebtEventEnvelope} from "./financeV3DebtService.js";
 import {fingerprintV3Command,verifyV3CreateReceipt} from "./financeV3SplitCommand.js";
 import {verifyV3FxSplitPayload} from "./financeV3FxSplit.js";
+import {validateV3SplitChange,verifyV3SplitChangeReceipt} from "./financeV3SplitChange.js";
 import {validateV3SplitMove,verifyV3SplitMoveReceipt} from "./financeV3SplitMove.js";
 import {validateV3FxConfirmation,verifyV3FxConfirmationReceipt,verifyV3FxConfirmationHistory,computeV3FxConfirmation,v3FxIntentContext} from "./financeV3FxConfirmation.js";
 import {validateV3WalletCommand,verifyV3WalletReceipt,projectV3Wallet,reconcileV3WalletSplitFunding} from "./financeV3Wallet.js";
@@ -33,11 +34,12 @@ function verifySnapshot(s,ownerId){
  requireCalendarDate(s.asOfDate);
  for(const k of ["records","deletedRecords","transfers","deletedTransfers","activities","activityLinks","claims","repayments","monthRows"])if(!Array.isArray(s.legacy[k]))throw Error("Incomplete confirmed legacy snapshot");
  if(!Object.hasOwn(s.legacy,"settingsRow"))throw Error("Incomplete confirmed settings snapshot");
- const projection=projectV3Splits(s.splits,{ownerId,asOfDate:s.asOfDate,activities:s.legacy.activities,refunds:s.refunds??[],fxConfirmations:s.fxConfirmations??[],splitMoves:s.splitMoves??[],debtEvents:s.debtEvents});
+ const projection=projectV3Splits(s.splits,{ownerId,asOfDate:s.asOfDate,activities:s.legacy.activities,refunds:s.refunds??[],fxConfirmations:s.fxConfirmations??[],splitMoves:s.splitMoves??[],debtEvents:s.debtEvents,splitChanges:s.splitChanges??[],debtStates:s.debtStates??[],receipts:s.receipts??[]});
  const debt=replayV3DebtEvents(projection.obligations,s.debtEvents,{ownerId,asOfDate:s.asOfDate});
  if(s.receiptAuthority===1)validateV3Receipts(s.receipts,{ownerId,records:s.legacy.records,deletedRecords:s.legacy.deletedRecords,splits:s.splits});
  else if(s.receiptAuthority!==undefined)throw Error("Unknown receipt authority");
  const ops=new Map();
+ if(s.splitChangeAuthority===1){for(const r of s.splitChanges){const v=verifyV3SplitChangeReceipt(r.payload,r,ownerId);if(ops.has(v.operationId))throw Error("Duplicate split correction");ops.set(v.operationId,{kind:v.payload.kind,intent:v.payload,entityId:v.splitId,version:v.version});}}else if(s.splitChangeAuthority!==undefined||s.splitChanges?.length)throw Error("Unknown split correction authority");
  if(s.walletAuthority===1){for(const r of reconcileV3WalletSplitFunding(projectV3Wallet(s.walletEvents,{ownerId,asOfDate:s.asOfDate,activities:s.legacy.activities}),s.splits,s.refunds??[],s.debtEvents).events){if(ops.has(r.operationId))throw Error("Duplicate wallet operation");ops.set(r.operationId,{kind:r.payload.kind,intent:r.payload,entityId:r.payload.currency,computed:r.computed});}}
  else if(s.walletAuthority!==undefined||s.walletEvents?.length||s.splits.some(r=>r.payload?.walletFunding))throw Error("Unknown wallet authority");
  if(s.splitMoveAuthority===1){for(const r of s.splitMoves){const v=verifyV3SplitMoveReceipt(r.payload,r,ownerId);if(ops.has(v.operationId))throw Error("Duplicate split move operation");ops.set(v.operationId,{kind:"split.relink",intent:v.payload,entityId:v.splitId,version:v.version,debtSequence:v.debtSequence});}}
@@ -104,6 +106,8 @@ function validateOperation(op,ownerId){
   if(p.kind!==op.kind||p.operationId!==op.id||op.fingerprint!==null)throw Error("Invalid frozen Activity intent");
  }else if(op.kind.startsWith("wallet.")){
   const p=validateV3WalletCommand(op.intent,ownerId);if(p.kind!==op.kind||p.operationId!==op.id||op.fingerprint!==null)throw Error("Invalid frozen wallet intent");
+ }else if(["split.void","split.restore","split.replace"].includes(op.kind)){
+  if(validateV3SplitChange(op.intent,ownerId).operationId!==op.id||op.kind!==op.intent.kind||op.fingerprint!==null)throw Error("Invalid frozen split correction");
  }else if(op.kind==="split.relink"){
   if(validateV3SplitMove(op.intent,ownerId).operationId!==op.id||op.fingerprint!==null)throw Error("Invalid frozen split move intent");
  }else if(op.kind==="fx.confirm"){
@@ -131,6 +135,7 @@ function validateOperation(op,ownerId){
   if(op.kind==="debt.append"&&(op.receipt.id!==op.intent.id||op.receipt.sequence!==op.intent.sequence||!same(op.receipt.payload,op.intent)))throw Error("Unverified stored debt receipt");
   if(["activity.plan","activity.transition","activity.edit"].includes(op.kind)&&(op.receipt.activityId!==op.intent.activityId||Number(op.receipt.result?.version)!==op.intent.expectedVersion+1||!same(op.receipt.payload,op.intent)))throw Error("Unverified stored Activity receipt");
   if(op.kind.startsWith("wallet."))verifyV3WalletReceipt(op.intent,op.receipt,ownerId);
+  if(["split.void","split.restore","split.replace"].includes(op.kind))verifyV3SplitChangeReceipt(op.intent,op.receipt,ownerId);
   if(op.kind==="split.relink")verifyV3SplitMoveReceipt(op.intent,op.receipt,ownerId);
   if(op.kind==="fx.confirm"&&(op.receipt.confirmationId!==op.intent.confirmationId||op.receipt.version!==1||!same(op.receipt.payload,op.intent)))throw Error("Unverified stored FX confirmation receipt");
   if(op.kind==="refund.create")verifyV3RefundReceipt(op.intent,op.receipt,ownerId);
@@ -147,10 +152,11 @@ export function validateV3OfflineJournal(journal,ownerId){
  if(journal.operations.filter(o=>o.status==="syncing").length>1)throw Error("Multiple in-flight owner operations");
  for(const op of journal.operations){
   validateOperation(op,ownerId);
-  const entity=op.kind==="split.create"?"split:"+op.intent.splitId:op.kind==="debt.append"?"debt:"+op.intent.id:op.kind.startsWith("activity.")?"activity:"+op.intent.activityId+":"+op.intent.expectedVersion:op.kind.startsWith("wallet.")?"wallet:"+op.intent.currency+":"+op.intent.expectedVersion:op.kind==="split.relink"?"split-move:"+op.intent.splitId+":"+op.intent.expectedVersion:op.kind==="fx.confirm"?"fx:"+op.intent.splitId+":"+op.intent.paymentId:op.kind==="refund.create"?"refund:"+op.intent.splitId+":"+op.intent.expectedVersion:V3_LEGACY_KINDS.includes(op.kind)?op.kind.split(".")[0]+":"+(op.intent.entityId??op.id)+":"+op.intent.expectedVersion:V3_SETTINGS_KINDS.includes(op.kind)?"settings:"+(op.intent.month??"global")+":"+op.intent.expectedVersion:"reminder:"+op.intent.debtKey+":"+op.intent.expectedVersion;
+  const entity=op.kind==="split.create"?"split:"+op.intent.splitId:op.kind==="debt.append"?"debt:"+op.intent.id:op.kind.startsWith("activity.")?"activity:"+op.intent.activityId+":"+op.intent.expectedVersion:op.kind.startsWith("wallet.")?"wallet:"+op.intent.currency+":"+op.intent.expectedVersion:["split.void","split.restore","split.replace"].includes(op.kind)?"split-change:"+op.intent.splitId+":"+op.intent.expectedVersion:op.kind==="split.relink"?"split-move:"+op.intent.splitId+":"+op.intent.expectedVersion:op.kind==="fx.confirm"?"fx:"+op.intent.splitId+":"+op.intent.paymentId:op.kind==="refund.create"?"refund:"+op.intent.splitId+":"+op.intent.expectedVersion:V3_LEGACY_KINDS.includes(op.kind)?op.kind.split(".")[0]+":"+(op.intent.entityId??op.id)+":"+op.intent.expectedVersion:V3_SETTINGS_KINDS.includes(op.kind)?"settings:"+(op.intent.month??"global")+":"+op.intent.expectedVersion:"reminder:"+op.intent.debtKey+":"+op.intent.expectedVersion;
   if(seen.has(op.id)||(op.status!=="abandoned"&&entities.has(entity)))throw Error("Duplicate offline operation or entity");
   for(const id of op.dependencies)if(!seen.has(id)&&!confirmed.has(id))throw Error("Missing or forward dependency");
   if(op.kind.startsWith("wallet.")&&journal.confirmedSnapshot.walletAuthority!==1)throw Error("Missing confirmed wallet authority");
+  if(["split.void","split.restore","split.replace"].includes(op.kind)&&journal.confirmedSnapshot.splitChangeAuthority!==1)throw Error("Missing split correction authority");
   if(op.kind==="split.relink"&&journal.confirmedSnapshot.splitMoveAuthority!==1)throw Error("Missing confirmed split move authority");
   if(op.kind==="fx.confirm"){const snapshot=journal.confirmedSnapshot;if(snapshot.fxConfirmationAuthority!==1)throw Error("Missing confirmed FX authority");const context=v3FxIntentContext(snapshot,op.intent);computeV3FxConfirmation(op.intent,context.splits.find(s=>s.id===op.intent.splitId),context.asOfDate);if(op.status==="synced")verifyV3FxConfirmationReceipt(op.intent,op.receipt,context);}
   if(op.status==="synced"&&op.kind.startsWith("activity."))verifyV3ActivityReceipt(op.intent,op.receipt,{ownerId,contacts:journal.confirmedSnapshot.contacts});
@@ -164,7 +170,7 @@ export function validateV3OfflineJournal(journal,ownerId){
  canonical(journal);
  return journal;
 }
-function authorityOnly(s){return structuredClone({ownerId:s.ownerId,asOfDate:s.asOfDate,legacy:s.legacy,splits:s.splits,debtEvents:s.debtEvents,...(s.authoritySchema===1?{authoritySchema:1,contacts:s.contacts,activityOperations:s.activityOperations,...(s.notificationAuthority===1?{notificationAuthority:1,debtStates:s.debtStates}:{}),...(s.receiptAuthority===1?{receiptAuthority:1,receipts:s.receipts}:{}),...(s.settingsAuthority===1?{settingsAuthority:1,settingsOperations:s.settingsOperations}:{}),...(s.legacyOperationAuthority===1?{legacyOperationAuthority:1,legacyOperations:s.legacyOperations}:{}),...(s.refundAuthority===1?{refundAuthority:1,refunds:s.refunds}:{}),...(s.fxConfirmationAuthority===1?{fxConfirmationAuthority:1,fxConfirmations:s.fxConfirmations}:{}),...(s.splitMoveAuthority===1?{splitMoveAuthority:1,splitMoves:s.splitMoves}:{}),...(s.walletAuthority===1?{walletAuthority:1,walletEvents:s.walletEvents}:{})}:{})});}
+function authorityOnly(s){return structuredClone({ownerId:s.ownerId,asOfDate:s.asOfDate,legacy:s.legacy,splits:s.splits,debtEvents:s.debtEvents,...(s.authoritySchema===1?{authoritySchema:1,contacts:s.contacts,activityOperations:s.activityOperations,...(s.notificationAuthority===1?{notificationAuthority:1,debtStates:s.debtStates}:{}),...(s.receiptAuthority===1?{receiptAuthority:1,receipts:s.receipts}:{}),...(s.settingsAuthority===1?{settingsAuthority:1,settingsOperations:s.settingsOperations}:{}),...(s.legacyOperationAuthority===1?{legacyOperationAuthority:1,legacyOperations:s.legacyOperations}:{}),...(s.refundAuthority===1?{refundAuthority:1,refunds:s.refunds}:{}),...(s.fxConfirmationAuthority===1?{fxConfirmationAuthority:1,fxConfirmations:s.fxConfirmations}:{}),...(s.splitChangeAuthority===1?{splitChangeAuthority:1,splitChanges:s.splitChanges}:{}),...(s.splitMoveAuthority===1?{splitMoveAuthority:1,splitMoves:s.splitMoves}:{}),...(s.walletAuthority===1?{walletAuthority:1,walletEvents:s.walletEvents}:{})}:{})});}
 export function createV3OfflineJournal({ownerId,confirmedSnapshot}){
  return validateV3OfflineJournal({schema:1,ownerId,confirmedSnapshot:authorityOnly(confirmedSnapshot),operations:[],lastSyncAt:null},ownerId);
 }
@@ -213,6 +219,7 @@ export async function confirmV3OfflineOperation(journal,{id,leaseId,receipt,cryp
   if(verified.fingerprint!==op.fingerprint)throw Error("Frozen split receipt mismatch");
  }else if(op.kind.startsWith("activity."))verifyV3ActivityReceipt(op.intent,r,{ownerId:j.ownerId,contacts:j.confirmedSnapshot.contacts});
  else if(op.kind.startsWith("wallet."))verifyV3WalletReceipt(op.intent,r,j.ownerId);
+ else if(["split.void","split.restore","split.replace"].includes(op.kind))verifyV3SplitChangeReceipt(op.intent,r,j.ownerId);
  else if(op.kind==="split.relink")verifyV3SplitMoveReceipt(op.intent,r,j.ownerId);
  else if(op.kind==="fx.confirm")verifyV3FxConfirmationReceipt(op.intent,r,v3FxIntentContext(j.confirmedSnapshot,op.intent));
  else if(op.kind==="refund.create")verifyV3RefundReceipt(op.intent,r,j.ownerId);
@@ -258,6 +265,7 @@ export function reconcileV3OfflineSnapshot(journal,confirmedSnapshot,{syncedAt=n
  for(const [id,prior] of old){const found=next.get(id);if(!found||!same(found,prior))throw Error("Confirmed immutable history regressed");}
  verifyReceiptProgress(j.confirmedSnapshot,confirmedSnapshot);
  if(j.confirmedSnapshot.walletAuthority===1&&confirmedSnapshot.walletAuthority!==1)throw Error("Confirmed wallet authority cannot regress");
+ if(j.confirmedSnapshot.splitChangeAuthority===1&&confirmedSnapshot.splitChangeAuthority!==1)throw Error("Confirmed split correction authority cannot regress");
  if(j.confirmedSnapshot.splitMoveAuthority===1&&confirmedSnapshot.splitMoveAuthority!==1)throw Error("Confirmed split move authority cannot regress");
  if(j.confirmedSnapshot.fxConfirmationAuthority===1&&confirmedSnapshot.fxConfirmationAuthority!==1)throw Error("Confirmed FX confirmation authority cannot regress");
  if(j.confirmedSnapshot.refundAuthority===1&&confirmedSnapshot.refundAuthority!==1)throw Error("Confirmed refund authority cannot regress");
@@ -288,6 +296,7 @@ export function assertV3OfflineJournalTransition(before,after){
  for(const [id,row] of old)if(!next.has(id)||!same(next.get(id),row))throw Error("Confirmed immutable history regressed");
  verifyReceiptProgress(before.confirmedSnapshot,after.confirmedSnapshot);
  if(before.confirmedSnapshot.walletAuthority===1&&after.confirmedSnapshot.walletAuthority!==1)throw Error("Confirmed wallet authority cannot regress");
+ if(before.confirmedSnapshot.splitChangeAuthority===1&&after.confirmedSnapshot.splitChangeAuthority!==1)throw Error("Confirmed split correction authority cannot regress");
  if(before.confirmedSnapshot.splitMoveAuthority===1&&after.confirmedSnapshot.splitMoveAuthority!==1)throw Error("Confirmed split move authority cannot regress");
  if(before.confirmedSnapshot.fxConfirmationAuthority===1&&after.confirmedSnapshot.fxConfirmationAuthority!==1)throw Error("Confirmed FX confirmation authority cannot regress");
  if(before.confirmedSnapshot.refundAuthority===1&&after.confirmedSnapshot.refundAuthority!==1)throw Error("Confirmed refund authority cannot regress");
