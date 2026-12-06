@@ -76,3 +76,16 @@ export async function submitV3WalletTest(client,{target,ownerId,command}){
  async function verify(){if(target!=="test"||client?.supabaseUrl!==FINANCE_TEST_PROJECT_URL)throw Error("Foreign cash operations are TEST only");const {data,error}=await client.auth.getUser();if(error)throw error;if(data?.user?.id!==ownerId)throw Error("Foreign cash owner mismatch");}
  await verify();const {data,error}=await client.rpc("finance_v3_apply_wallet",{p_payload:p});if(error)throw error;const receipt=verifyV3WalletReceipt(p,data,ownerId);await verify();return receipt;
 }
+
+// Atomic split wallet spend is a physical asset debit, not a second expense.
+export function reconcileV3WalletSplitFunding(wallet,splits){
+ const linked=new Set();let linkedBookMinor=0;
+ const byId=new Map(wallet.events.map(e=>[e.operationId,e]));
+ for(const s of splits){
+  const p=s.payload,w=p.walletFunding;if(!w)continue;
+  const e=byId.get(w.paymentId),pay=p.fx?.payments.find(x=>x.id===w.paymentId),cost=p.payments.find(x=>x.id===w.paymentId);
+  if(!e||!pay||!cost||linked.has(e.operationId)||e.operationId===s.operationId||e.ownerId!==s.ownerId||e.payload.kind!=="wallet.spend"||e.payload.expectedVersion!==w.expectedVersion||e.payload.currency!==p.fx.currency||e.payload.foreignMinor!==pay.minor||e.payload.date!==p.date||e.payload.category!==p.category||e.payload.note!=="Linked split: "+s.id||e.payload.activityMode!=="exclude"||e.computed.bookCostReleasedMinor!==cost.minor||e.computed.personalExpenseMinor!==cost.minor)throw Error("Missing or mismatched atomic split wallet funding");
+  linked.add(e.operationId);linkedBookMinor+=cost.minor;if(!Number.isSafeInteger(linkedBookMinor))throw Error("Linked wallet total exceeds precision");
+ }
+ return {...wallet,linkedSplitPaymentIds:[...linked],linkedBookMinor,personalEntries:wallet.personalEntries.filter(e=>!linked.has(e.sourceId)),expenseMinor:wallet.expenseMinor-linkedBookMinor};
+}
