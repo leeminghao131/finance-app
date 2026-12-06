@@ -13,7 +13,7 @@ export default function FinanceV3TransactionSearch({ctx,first,last,onSelect}){
   try{return {rows:v3SearchTransactions(ctx,{from:first,to:last,keyword:query,sourceType,type,methods:method?[method]:[],categories:category?[category]:[],activityId:activity==="all"?undefined:activity==="ordinary"?null:activity,min,max,sort})};}
   catch(e){return {error:e.message,rows:[]};}
  },[ctx,first,last,query,sourceType,type,method,category,activity,min,max,sort]);
- const methods=ctx.model.accounts.map(a=>a.method),categories=[...new Set([...ctx.model.personalEntries.map(r=>r.category),...ctx.model.splitTransactions.map(r=>r.category)])];
+ const methods=[...new Set([...ctx.model.accounts.map(a=>a.method),...ctx.model.wallet.wallets.map(w=>w.currency+" CASH")])],categories=[...new Set([...ctx.model.personalEntries.map(r=>r.category),...ctx.model.splitTransactions.map(r=>r.category)])];
  const pages=Math.max(1,Math.ceil(results.rows.length/PAGE)),current=Math.min(page,pages-1);
  function edit(set,v){set(v);setPage(0);}
  return <div className="space-y-3 rounded-2xl border bg-white p-4">
