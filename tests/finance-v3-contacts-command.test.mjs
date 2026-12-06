@@ -50,7 +50,7 @@ test("V3 command: fail closed on owner/category/payment method, archive, FX and 
  assert.throws(()=>buildV3SplitCreateCommand({...d,category:"Unknown"},c),/category/);
  assert.throws(()=>buildV3SplitCreateCommand(d,{...c,methodIds:[]}),/payment method/);
  assert.throws(()=>buildV3SplitCreateCommand({...d,payments:[d.payments[0],{...d.payments[1],methodId:"BANK"}]},c),/owner accounts/);
- assert.throws(()=>buildV3SplitCreateCommand({...d,currency:"CNY"},c),/not implemented/);
+ assert.throws(()=>buildV3SplitCreateCommand({...d,currency:"CNY"},c),/complete FX evidence/);
  assert.throws(()=>buildV3SplitCreateCommand({...d,activityId:uid(9)},c),/not implemented/);
  assert.throws(()=>buildV3SplitCreateCommand({...d,date:"2026-12-07"},c),/Future/);
  assert.throws(()=>buildV3SplitCreateCommand({...d,date:"2026-02-30"},c),/Invalid calendar/);
