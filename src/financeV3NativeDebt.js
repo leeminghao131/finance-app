@@ -26,3 +26,33 @@ export function v3NativeFxAdjustment(event,original=event){
  const sign=event.kind==="reverse"?-1:1,principal=original.allocations[0].minor,actual=Math.abs(original.cashMinor),dir=original.direction==="receivable"?1:-1;
  return {sourceType:"settlement-fx",sourceId:event.id,originalEventId:original.id,key:"settlement-fx:"+event.id,ownerId:event.ownerId,contactId:original.contactId,date:event.date,kind:event.kind==="reverse"?"reversal":"settlement",currency:n.currency,foreignMinor:n.foreignMinor*sign,rate:"",principalMinor:principal*sign,actualMyrMinor:actual*sign,gainMinor:dir*(actual-principal)*sign,direction:original.direction,method:original.method,allocations:original.allocations.map(a=>({debtKey:a.debtKey,minor:a.minor*sign}))};
 }
+
+// Read-only planning foundation for explicit multi-debt native settlements and
+// same-currency offsets. This does NOT authorize an event or a database write.
+// Each debt retains its own weighted MYR book release and frozen revision.
+export function planV3NativeAllocations({obligations,allocations,ownerId,contactId,currency,date,kind,direction=null,actualMyrMinor=0,allowCrossActivity=false}){
+ if(!Array.isArray(obligations)||!Array.isArray(allocations)||!allocations.length||allocations.length>2000||!ownerId||!contactId||!Object.hasOwn(V3_FX_DIGITS,currency)||typeof date!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(date)||!["settlement","offset"].includes(kind)||typeof allowCrossActivity!=="boolean")throw Error("Explicit native allocation scope required");
+ if(kind==="settlement"?(!["receivable","payable"].includes(direction)||!positive(actualMyrMinor)):(direction!==null||actualMyrMinor!==0))throw Error("Invalid native settlement cash or direction");
+ const byKey=new Map();
+ for(const d of obligations){if(typeof d?.key!=="string"||byKey.has(d.key)||d.ownerId!==ownerId)throw Error("Unverified obligation identity or owner");byKey.set(d.key,d);}
+ const seen=new Set(),scopes=new Set(),rows=[];
+ for(const a of allocations){
+  if(!exact(a,["debtKey","foreignMinor","expectedVersion"])||seen.has(a.debtKey))throw Error("Explicit unique native allocations required");
+  seen.add(a.debtKey);
+  const d=byKey.get(a.debtKey);
+  if(!d||d.cancelled||d.contactId!==contactId||d.currency!=="MYR"||d.native?.currency!==currency||d.date>date||d.native.agreedOn>date||!["receivable","payable"].includes(d.direction)||!(d.activityId===null||typeof d.activityId==="string")||!positive(d.native.outstandingMinor)||!positive(d.native.originalMinor)||d.native.outstandingMinor>d.native.originalMinor||!positive(d.outstandingMinor)||!positive(d.originalMinor)||d.outstandingMinor>d.originalMinor)throw Error("Debt outside native owner/contact/currency/date scope");
+  if(!positive(a.expectedVersion)||a.expectedVersion!==d.version)throw Error("Debt version conflict");
+  if(kind==="settlement"&&d.direction!==direction)throw Error("Mixed native settlement direction");
+  scopes.add(d.activityId);
+  const minor=v3NativeBookRelease(d,a.foreignMinor);
+  rows.push({debtKey:d.key,foreignMinor:a.foreignMinor,minor,expectedVersion:d.version,direction:d.direction,activityId:d.activityId,remainingForeignMinor:d.native.outstandingMinor-a.foreignMinor,remainingMyrMinor:d.outstandingMinor-minor});
+ }
+ if(scopes.size>1&&!allowCrossActivity)throw Error("Cross-Activity confirmation required");
+ const sum=(dir,field)=>{const n=rows.filter(r=>r.direction===dir).reduce((s,r)=>s+BigInt(r[field]),0n);if(n>BigInt(MAX))throw Error("Native allocation total exceeds precision");return Number(n);};
+ const receiveForeignMinor=sum("receivable","foreignMinor"),payForeignMinor=sum("payable","foreignMinor"),receiveBookMinor=sum("receivable","minor"),payBookMinor=sum("payable","minor");
+ if(kind==="offset"&&(receiveForeignMinor===0||receiveForeignMinor!==payForeignMinor))throw Error("Native offset requires equal opposite nominal amounts");
+ const cashMinor=kind==="offset"?0:(direction==="receivable"?actualMyrMinor:-actualMyrMinor);
+ // Cash received minus released receivable plus released payable equals
+ // realized gain/loss. Offset can have nonzero book FX result without cash.
+ return {kind,currency,rows,receiveForeignMinor,payForeignMinor,receiveBookMinor,payBookMinor,cashMinor,gainMinor:cashMinor-receiveBookMinor+payBookMinor};
+}
