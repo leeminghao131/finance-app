@@ -15,7 +15,7 @@ export const v3Money=n=>{if(!Number.isSafeInteger(n))throw Error("Invalid report
 export function hasV3FinancialAuthority(snapshot){
  if(snapshot?.authoritySchema!==1||!Array.isArray(snapshot.splits)||!Array.isArray(snapshot.debtEvents)||!Array.isArray(snapshot.legacy?.activities)||!Array.isArray(snapshot.activityOperations))throw Error("Complete V3 authority required");
  // Legacy readers cannot show planned Activity or additional V3 financial data.
- return (snapshot.refunds?.length??0)>0||snapshot.splits.length>0||snapshot.debtEvents.length>0||snapshot.activityOperations.length>0||snapshot.legacy.activities.some(a=>a.status==="planned"||a.plannedMonth!==null&&a.plannedMonth!==undefined);
+ return (snapshot.walletEvents?.length??0)>0||(snapshot.refunds?.length??0)>0||snapshot.splits.length>0||snapshot.debtEvents.length>0||snapshot.activityOperations.length>0||snapshot.legacy.activities.some(a=>a.status==="planned"||a.plannedMonth!==null&&a.plannedMonth!==undefined);
 }
 const baseMethods=["TNG","CASH","BANK","GRAB PAY"];
 // Matches existing App balance aliases. No rewrite of original stored keys.
@@ -41,7 +41,7 @@ export function deriveV3ReportContext(snapshot){
   for(const [leg,method,minor] of [["out",r.fromMethod,-amount],["in",r.toMethod,amount]])cash.push({key:"transfer:"+r.id+":"+leg,sourceType:"transfer",sourceId:String(r.id),date:r.date,method:v3AccountMethod(method),minor,kind:"transfer-"+leg});
  }
  for(const r of claimCashMovements(legacy.claims,legacy.repayments).filter(r=>r.date<=asOfDate))cash.push({key:r.id,sourceType:"claim",sourceId:r.id,date:r.date,method:v3AccountMethod(r.method),minor:r.sen,kind:r.kind});
- for(const r of [...projection.cashMovements,...model.debt.cashMovements])cash.push({...r,method:v3AccountMethod(r.method)});
+ for(const r of [...projection.cashMovements,...model.debt.cashMovements,...model.wallet.cashMovements])cash.push({...r,method:v3AccountMethod(r.method)});
  if(new Set(cash.map(x=>x.key)).size!==cash.length||cash.some(x=>!x.method||!Number.isSafeInteger(x.minor)))throw Error("Invalid or duplicate cash movement");
  const openingMinor=cents(openingTotal(settings.opening_balances??{}));
  if(add(openingMinor,sum(cash,x=>x.minor))!==model.totalBalanceMinor)throw Error("Cash history disagrees with accounts");
@@ -64,7 +64,7 @@ export function buildV3PeriodReport(ctx,{first,last}){
  let running=before;
  const daily=[...days.values()].sort((a,b)=>compare(a.date,b.date)).map(r=>({...r,balanceMinor:running=add(running,r.cashMinor)}));
  const end=add(before,sum(movements,r=>r.minor));
- return {first,last,personal,entries,movements,daily,openingMinor:before,closingMinor:end,cashDeltaMinor:end-before,settlementFxGainMinor:sum((ctx.model.debt.fxAdjustments??[]).filter(inRange),r=>r.gainMinor)};
+ return {first,last,personal,entries,movements,daily,openingMinor:before,closingMinor:end,cashDeltaMinor:end-before,settlementFxGainMinor:sum((ctx.model.debt.fxAdjustments??[]).filter(inRange),r=>r.gainMinor),walletFxGainMinor:sum(ctx.model.wallet.events.filter(e=>inRange(e.payload)),e=>e.computed.realizedFxDeltaMinor)};
 }
 export function buildV3ActivityReport(ctx,activityId){
  v3Uuid(activityId,"Activity ID");
@@ -76,7 +76,7 @@ export function buildV3ActivityReport(ctx,activityId){
  const splitTransactions=ctx.model.splitTransactions.filter(r=>r.activityId===activityId);
  const refundTransactions=(ctx.model.refundTransactions??[]).filter(r=>r.activityId===activityId);
  const fxConfirmationTransactions=(ctx.model.fxConfirmationTransactions??[]).filter(r=>r.activityId===activityId);
- const ordinary=entries.filter(r=>r.sourceType==="record");
+ const ordinary=entries.filter(r=>r.sourceType==="record"||r.sourceType==="wallet");
  const obligations=ctx.model.debt.obligations.filter(r=>r.activityId===activityId);
  const first=entries.reduce((d,e)=>e.date<d?e.date:d,ctx.model.asOfDate);
  const personal=summarizeV3PersonalEntries(entries,{ownerId:ctx.model.ownerId,first,last:ctx.model.asOfDate});
@@ -185,9 +185,9 @@ export function v3PersonalReportTable(ctx,{first,last,zh=false}){
  const t=(cn,en)=>zh?cn:en,period=buildV3PeriodReport(ctx,{first,last});
  return [[t("个人收支报告","Personal income and expense report")],
   [t("日期范围","Date range"),first,last],[t("数据截至","Data through"),ctx.model.asOfDate],[t("外币成本状态","FX cost status"),ctx.model.hasEstimatedFx?t("含暂估成本","Includes estimated costs"):t("无待确认外币成本","No estimated FX cost")],
-  [t("收入 MYR","Income MYR"),period.personal.incomeMinor/100,t("个人消费 MYR","Personal expense MYR"),period.personal.expenseMinor/100],[t("独立结算汇兑损益 MYR","Separate settlement FX gain/loss MYR"),period.settlementFxGainMinor/100],[],
+  [t("收入 MYR","Income MYR"),period.personal.incomeMinor/100,t("个人消费 MYR","Personal expense MYR"),period.personal.expenseMinor/100],[t("独立结算汇兑损益 MYR","Separate settlement FX gain/loss MYR"),period.settlementFxGainMinor/100],[t("外币现金兑换损益 MYR","Foreign cash exchange gain/loss MYR"),period.walletFxGainMinor/100],[],
   [t("日期","Date"),t("来源","Source"),t("类型","Kind"),t("分类","Category"),t("个人金额 MYR","Personal amount MYR"),t("原币","Original currency"),t("成本状态","Cost status")],
-  ...period.entries.map(r=>[r.date,r.sourceType,r.kind,r.category,r.minor/100,r.foreignCurrency??"",r.estimated?"estimated":r.sourceType==="fx-confirmation"?"actual-adjustment":""])];
+  ...period.entries.map(r=>[r.date,r.sourceType,r.kind,r.category,r.minor/100,r.foreignCurrency??"",r.estimated?"estimated":r.sourceType==="fx-confirmation"?"actual-adjustment":r.sourceType==="wallet"?"book-cost":""]),[],[t("外币现金操作","Foreign cash operations"),t("日期","Date"),t("币种","Currency"),t("原币金额","Original amount"),t("MYR 现金变化","MYR cash change"),t("剩余账面成本 MYR","Remaining book cost MYR"),t("汇兑损益 MYR","FX gain/loss MYR")],...ctx.model.wallet.events.filter(e=>e.payload.date>=first&&e.payload.date<=last).map(e=>[e.payload.kind,e.payload.date,e.payload.currency,e.payload.foreignMinor/10**V3_FX_DIGITS[e.payload.currency],e.computed.myrCashDeltaMinor/100,e.computed.after.costMinor/100,e.computed.realizedFxDeltaMinor/100])];
 }
 export function v3ActivityReportTable(ctx,{activityId,first,last,zh=false}){
  const t=(cn,en)=>zh?cn:en,inRange=range(ctx,{first,last}),all=buildV3ActivityReport(ctx,activityId);
