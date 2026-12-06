@@ -534,3 +534,26 @@ test("MYR split edit, recycle bin and restore preserve immutable history and rec
  j=await confirmV3OfflineOperation(claim.journal,{id:e.p.operationId,leaseId:id(986),receipt:e.ack,cryptoProvider:webcrypto});
  j=reconcileV3OfflineSnapshot(j,next);assert.equal(inspectV3OfflineQueue(j).hasUnconfirmed,false);
 });
+
+import {deriveV3Dashboard} from "../src/financeV3Dashboard.js";
+test("Unified dashboard filters personal totals but never changes cash, natural-month budget or forecast",()=>{
+ const s=foreignRefundStart(),prior=deriveV3ReportContext(s);
+ const month=deriveV3Dashboard(s),all=deriveV3Dashboard(s,{all:true}),day=deriveV3Dashboard(s,{first:asOfDate,last:asOfDate});
+ assert.equal(month.period.first,"2026-12-01");assert.equal(all.period.first,date);
+ assert.equal(all.period.personal.expenseMinor,prior.model.personal.expenseMinor);
+ assert.equal(all.period.personal.expenseMinor,2800);
+ assert.equal(day.period.personal.expenseMinor,0);
+ for(const d of [month,all,day]){
+  assert.equal(d.ctx.model.totalBalanceMinor,prior.model.totalBalanceMinor);
+  assert.deepEqual(d.budget,month.budget);assert.deepEqual(d.forecast,month.forecast);
+  assert.equal(d.today.date,asOfDate);assert.equal(d.today.count,0);
+ }
+ assert.equal(all.topCategories[0].category,"饮食");assert.equal(all.topCategories[0].minor,2800);
+ assert.throws(()=>deriveV3Dashboard(s,{first:asOfDate,last:"2026-12-07"}),/Invalid confirmed report range/);
+});
+test("Wallet-only unified dashboard shows actual book assets without inventing income or expense",()=>{
+ const s=fundedWallet(),d=deriveV3Dashboard(s,{all:true}),m=d.ctx.model;
+ assert.equal(m.totalBalanceMinor,76000);assert.equal(m.wallet.bookCostMinor,124000);assert.equal(m.totalAssetBookMinor,200000);
+ assert.equal(d.period.personal.incomeMinor,0);assert.equal(d.period.personal.expenseMinor,0);
+ assert.equal(d.today.count,0);assert.equal(d.budget.expenseMinor,0);
+});
