@@ -12,7 +12,7 @@ const btn="min-h-11 rounded-xl border border-slate-300 bg-white px-3 py-2 text-s
 const input="min-h-11 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900";
 function Amount({name,n}){return <div className="min-w-0 rounded-xl bg-slate-50 p-3"><p className="text-xs text-slate-600">{name}</p><p className="break-all text-lg font-bold text-slate-900">{n===null?"—":v3Money(n)}</p></div>;}
 function Rows({headers,rows}){return <div className="max-w-full overflow-x-auto"><table className="w-full border-collapse text-left text-sm"><thead><tr>{headers.map((h,i)=><th key={i} className="border-b px-2 py-2 text-xs text-slate-500">{h}</th>)}</tr></thead><tbody>{rows.map((r,i)=><tr key={i}>{r.map((v,j)=><td key={j} className="border-b border-slate-100 px-2 py-2 align-top break-words" data-i18n-ignore>{v}</td>)}</tr>)}</tbody></table></div>;}
-export default function FinanceV3ReviewPanel({snapshot,onCreateContact,onChangeContact,disabled=false,initialTab="overview",selectedDebtKey=null,debtOpenRequest=0,guarded=false,ownerIsCurrent=()=>false,onChangeDebtState,receiptActions,balanceLimit=1500}){
+export default function FinanceV3ReviewPanel({snapshot,onCreateContact,onChangeContact,disabled=false,initialTab="overview",selectedDebtKey=null,debtOpenRequest=0,guarded=false,ownerIsCurrent=()=>false,onChangeDebtState,receiptActions,balanceLimit=1500,onSettingsSubmit,settingsDisabled=true}){
  const {language}=useFinanceLanguage(),zh=language==="zh",t=(cn,en)=>zh?cn:en;
  const [tab,setTab]=useState(initialTab),[from,setFrom]=useState(snapshot.asOfDate.slice(0,7)+"-01"),[to,setTo]=useState(snapshot.asOfDate);
  const [search,setSearch]=useState(""),[showArchived,setShowArchived]=useState(false),[name,setName]=useState(""),[editId,setEditId]=useState(null),[editName,setEditName]=useState("");
@@ -79,7 +79,7 @@ export default function FinanceV3ReviewPanel({snapshot,onCreateContact,onChangeC
     <h4 className="font-semibold">{t("每日财务变化","Daily financial changes")}</h4><Rows headers={[t("日期","Date"),t("收入","Income"),t("消费","Expense"),t("真实现金变化","Cash change"),t("余额","Balance")]} rows={period.daily.map(r=>[r.date,v3Money(r.incomeMinor),v3Money(r.expenseMinor),v3Money(r.cashMinor),v3Money(r.balanceMinor)])}/></div>}
   </>}
   {tab==="overview"&&period&&<React.Suspense fallback={<p role="status">Loading...</p>}><FinanceV3PeriodCharts ctx={ctx} period={period} balanceLimit={balanceLimit}/></React.Suspense>}
-  {tab==="analytics"&&<React.Suspense fallback={<p role="status">Loading...</p>}><FinanceV3AnalyticsPanel ctx={ctx}/></React.Suspense>}
+  {tab==="analytics"&&<React.Suspense fallback={<p role="status">Loading...</p>}><FinanceV3AnalyticsPanel ctx={ctx} onSettingsSubmit={onSettingsSubmit} settingsDisabled={settingsDisabled}/></React.Suspense>}
   {tab==="search"&&period&&<React.Suspense fallback={<p role="status">Loading...</p>}><FinanceV3TransactionSearch ctx={ctx} first={from} last={to} onSelect={r=>{setTab("records");setDetail(r.sourceType==="split"?r.sourceId:null);}}/></React.Suspense>}
   {tab==="records"&&period&&<div className={card}>
    <h3 className="font-bold">{t("普通交易","Ordinary transactions")}</h3><Rows headers={[t("日期","Date"),t("类型","Type"),t("分类","Category"),t("账户","Method"),t("金额","Amount")]} rows={period.entries.filter(r=>r.sourceType==="record").map(r=>[r.date,r.kind,r.category,r.method,v3Money(r.minor)])}/>
