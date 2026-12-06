@@ -1141,7 +1141,9 @@ useEffect(() => {
           // A device with an existing encrypted journal must re-enter the
           // isolated workspace even if a pending split has not reached cloud.
           const {createV3IndexedDBVaultStore}=await import("./financeV3OfflineVault.js");
-          const hasLocalVault=(await createV3IndexedDBVaultStore(globalThis.indexedDB).read(accountId))!==null;
+          const localStore=createV3IndexedDBVaultStore(globalThis.indexedDB);
+          let hasLocalVault;
+          try{hasLocalVault=(await localStore.read(accountId))!==null;}finally{await localStore.close();}
           return {legacy:v3.legacy,v3,hasLocalVault};
         },
         ()=>ledgerMutationEpochRef.current,isCurrent
