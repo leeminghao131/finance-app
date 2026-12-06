@@ -1,3 +1,4 @@
+import {activeV3Splits} from "./financeV3SplitChange.js";
 // Association changes are independent immutable metadata; the original split
 // payload, fingerprint, payment and debt IDs never change.
 import {v3Uuid} from "./financeV3Contacts.js";
@@ -51,7 +52,7 @@ export function canV3MoveSplit(snapshot,splitId){
 }
 export function buildV3SplitMove({snapshot,operationId,splitId,activityId}){
  if(snapshot?.splitMoveAuthority!==1)throw Error("Complete split Activity move authority required");
- if(!canV3MoveSplit(snapshot,splitId))throw Error("Split with settlement history cannot yet be moved");
+ if(!activeV3Splits(snapshot).some(s=>s.id===splitId)||!canV3MoveSplit(snapshot,splitId))throw Error("Split with settlement history cannot yet be moved");
  const states=projectV3SplitMoves(snapshot.splitMoves,{...snapshot,activities:snapshot.legacy.activities});
  const state=states.get(splitId),a=snapshot.legacy.activities.find(a=>a.id===activityId);
  if(!state||activityId!==null&&!a)throw Error("Unknown split or Activity");
