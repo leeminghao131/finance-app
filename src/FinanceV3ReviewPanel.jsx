@@ -3,12 +3,13 @@ import {useFinanceLanguage} from "./FinanceLanguageLayer.jsx";
 import {deriveV3ReportContext,buildV3PeriodReport,buildV3ActivityReport,buildV3ContactSettlementReport,v3ContactReportTable,v3PersonalReportTable,v3ActivityReportTable,v3Money} from "./financeV3Reports.js";
 import {searchV3Contacts} from "./financeV3Contacts.js";
 import {previewV3Split} from "./financeV3SplitCore.js";
+const FinanceV3ReceiptPanel=React.lazy(()=>import("./FinanceV3ReceiptPanel.jsx"));
 const card="min-w-0 space-y-3 rounded-2xl border border-slate-200 bg-white p-4";
 const btn="min-h-11 rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-bold text-slate-800 disabled:opacity-40";
 const input="min-h-11 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900";
 function Amount({name,n}){return <div className="min-w-0 rounded-xl bg-slate-50 p-3"><p className="text-xs text-slate-600">{name}</p><p className="break-all text-lg font-bold text-slate-900">{n===null?"—":v3Money(n)}</p></div>;}
 function Rows({headers,rows}){return <div className="max-w-full overflow-x-auto"><table className="w-full border-collapse text-left text-sm"><thead><tr>{headers.map((h,i)=><th key={i} className="border-b px-2 py-2 text-xs text-slate-500">{h}</th>)}</tr></thead><tbody>{rows.map((r,i)=><tr key={i}>{r.map((v,j)=><td key={j} className="border-b border-slate-100 px-2 py-2 align-top break-words" data-i18n-ignore>{v}</td>)}</tr>)}</tbody></table></div>;}
-export default function FinanceV3ReviewPanel({snapshot,onCreateContact,onChangeContact,disabled=false,initialTab="overview",selectedDebtKey=null,debtOpenRequest=0,guarded=false,ownerIsCurrent=()=>false,onChangeDebtState}){
+export default function FinanceV3ReviewPanel({snapshot,onCreateContact,onChangeContact,disabled=false,initialTab="overview",selectedDebtKey=null,debtOpenRequest=0,guarded=false,ownerIsCurrent=()=>false,onChangeDebtState,receiptActions}){
  const {language}=useFinanceLanguage(),zh=language==="zh",t=(cn,en)=>zh?cn:en;
  const [tab,setTab]=useState(initialTab),[from,setFrom]=useState(snapshot.asOfDate.slice(0,7)+"-01"),[to,setTo]=useState(snapshot.asOfDate);
  const [search,setSearch]=useState(""),[showArchived,setShowArchived]=useState(false),[name,setName]=useState(""),[editId,setEditId]=useState(null),[editName,setEditName]=useState("");
@@ -57,7 +58,7 @@ export default function FinanceV3ReviewPanel({snapshot,onCreateContact,onChangeC
  return <div className="space-y-4 text-slate-900">
   {guarded&&<div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">{t("内部保护模式：已存在 V3 权威资料。旧版统计和写入入口暂时隐藏，以免遗漏分账、债务或 Planned Activity。此界面不是完整验收版。","Internal protection mode: V3 authorities exist. Legacy totals and writers are withheld to prevent omission of splits, debts or Planned Activities. This is not the acceptance build.")}</div>}
   <div className="flex flex-wrap gap-2" role="group" aria-label={t("V3 财务视图","V3 finance views")}>{[
-   ["overview",t("总览","Overview")],["records",t("交易明细","Transactions")],["activities",t("活动","Activities")],["debts",t("债务中心","Debt Center")],["contacts",t("联系人","Contacts")],["reports",t("结算报告","Reports")]
+   ["overview",t("总览","Overview")],["records",t("交易明细","Transactions")],["activities",t("活动","Activities")],["debts",t("债务中心","Debt Center")],["contacts",t("联系人","Contacts")],["reports",t("结算报告","Reports")],...(snapshot.receiptAuthority===1?[["receipts",t("收据","Receipts")]]:[])
   ].map(([k,v])=><button type="button" key={k} className={btn+(tab===k?" ring-2 ring-blue-500":"")} aria-pressed={tab===k} onClick={()=>{setTab(k);setMessage("");}}>{v}</button>)}</div>
   <p className="text-xs text-slate-500">{t("已核对云端快照日期：","Confirmed snapshot date: ")}{m.asOfDate}</p>
   {["overview","records","reports"].includes(tab)&&<div className="grid grid-cols-2 gap-2">
@@ -119,6 +120,7 @@ export default function FinanceV3ReviewPanel({snapshot,onCreateContact,onChangeC
     <button type="button" className={btn} disabled={disabled||busy||!onChangeContact} onClick={()=>contactAction(()=>onChangeContact(c,c.archivedAt?"restore":"archive"))}>{c.archivedAt?t("恢复","Restore"):t("归档","Archive")}</button>
    </div>)}
   </div>}
+  {snapshot.receiptAuthority===1&&<div hidden={tab!=="receipts"}><React.Suspense fallback={<p role="status">Loading...</p>}><FinanceV3ReceiptPanel snapshot={snapshot} actions={receiptActions} disabled={disabled||tab!=="receipts"} ownerIsCurrent={ownerIsCurrent}/></React.Suspense></div>}
   {tab==="reports"&&<div className={card}><h3 className="font-bold">{t("财务报告","Finance reports")}</h3><p className="text-xs text-slate-600">{t("仅包含指定联系人的相关债务和结算，不导出工资、账户余额或其他联系人的资料。","Includes only the selected contact's related debts and settlements. Excludes salary, account balances and other contacts.")}</p>
    <select className={input} value={reportKind} onChange={e=>{setReportKind(e.target.value);setReport(null);}}>{[["contact",t("联系人结算","Contact settlement")],["activity",t("活动结算","Activity settlement")],["personal",t("个人收支","Personal finances")]].map(([k,v])=><option key={k} value={k}>{v}</option>)}</select>
    {reportKind==="contact"&&<select className={input} value={contactId} onChange={e=>{setContactId(e.target.value);setReport(null);}}><option value="">{t("选择联系人","Choose contact")}</option>{snapshot.contacts.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select>}
