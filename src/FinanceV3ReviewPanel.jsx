@@ -1,4 +1,4 @@
-import React,{useMemo,useState} from "react";
+import React,{useMemo,useRef,useState} from "react";
 import {useFinanceLanguage} from "./FinanceLanguageLayer.jsx";
 import {deriveV3ReportContext,buildV3PeriodReport,buildV3ActivityReport,buildV3ContactSettlementReport,v3ContactReportTable,v3Money} from "./financeV3Reports.js";
 import {searchV3Contacts} from "./financeV3Contacts.js";
@@ -8,36 +8,40 @@ const btn="min-h-11 rounded-xl border border-slate-300 bg-white px-3 py-2 text-s
 const input="min-h-11 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900";
 function Amount({name,n}){return <div className="min-w-0 rounded-xl bg-slate-50 p-3"><p className="text-xs text-slate-600">{name}</p><p className="break-all text-lg font-bold text-slate-900">{n===null?"—":v3Money(n)}</p></div>;}
 function Rows({headers,rows}){return <div className="max-w-full overflow-x-auto"><table className="w-full border-collapse text-left text-sm"><thead><tr>{headers.map((h,i)=><th key={i} className="border-b px-2 py-2 text-xs text-slate-500">{h}</th>)}</tr></thead><tbody>{rows.map((r,i)=><tr key={i}>{r.map((v,j)=><td key={j} className="border-b border-slate-100 px-2 py-2 align-top break-words" data-i18n-ignore>{v}</td>)}</tr>)}</tbody></table></div>;}
-export default function FinanceV3ReviewPanel({snapshot,onCreateContact,onChangeContact,disabled=false,initialTab="overview",selectedDebtKey=null,guarded=false}){
+export default function FinanceV3ReviewPanel({snapshot,onCreateContact,onChangeContact,disabled=false,initialTab="overview",selectedDebtKey=null,guarded=false,ownerIsCurrent=()=>false}){
  const {language}=useFinanceLanguage(),zh=language==="zh",t=(cn,en)=>zh?cn:en;
  const [tab,setTab]=useState(initialTab),[from,setFrom]=useState(snapshot.asOfDate.slice(0,7)+"-01"),[to,setTo]=useState(snapshot.asOfDate);
  const [search,setSearch]=useState(""),[showArchived,setShowArchived]=useState(false),[name,setName]=useState(""),[editId,setEditId]=useState(null),[editName,setEditName]=useState("");
  const [activityId,setActivityId]=useState(""),[contactId,setContactId]=useState(""),[debtFilter,setDebtFilter]=useState("open"),[detail,setDetail]=useState(null),[report,setReport]=useState(null);
  const [busy,setBusy]=useState(false),[message,setMessage]=useState("");
+ const snapshotRef=useRef(snapshot);snapshotRef.current=snapshot;
+ const reportRows=report?.snapshot===snapshot&&report.zh===zh?report.rows:null;
  const result=useMemo(()=>{try{return {ctx:deriveV3ReportContext(snapshot)};}catch(e){return {error:e.message};}},[snapshot]);
  if(result.error)return <p role="alert" className="rounded-xl bg-red-50 p-4 text-red-900">{t("财务核对失败，已隐藏金额：","Financial verification failed; amounts withheld: ")}{result.error}</p>;
  const ctx=result.ctx,m=ctx.model,activities=snapshot.legacy.activities;
  const label=id=>id==="self"?t("我","Me"):ctx.names.get(id)||t("未知联系人","Unknown contact");
  let period=null,periodError="";
  try{period=buildV3PeriodReport(ctx,{first:from,last:to});}catch(e){periodError=e.message;}
- const selectedActivity=activityId?buildV3ActivityReport(ctx,activityId):null;
+ const selectedActivity=activityId&&activities.some(a=>a.id===activityId)?buildV3ActivityReport(ctx,activityId):null;
  const visibleContacts=searchV3Contacts(snapshot.contacts,snapshot.ownerId,search,{includeArchived:showArchived});
  const debts=m.debt.obligations.filter(d=>debtFilter==="all"||(debtFilter==="open"&&d.outstandingMinor>0)||(debtFilter==="closed"&&d.outstandingMinor===0)||(debtFilter==="receivable"&&d.outstandingMinor>0&&d.direction==="receivable")||(debtFilter==="payable"&&d.outstandingMinor>0&&d.direction==="payable")||(debtFilter==="overdue"&&d.outstandingMinor>0&&d.dueDate&&d.dueDate<m.asOfDate));
  function changeRange(set,value){set(value);setReport(null);}
  async function contactAction(fn){
-  if(disabled||busy||!fn)return;
+  if(disabled||busy||!fn||!ownerIsCurrent())return;
   setBusy(true);setMessage("");
   try{await fn();setMessage(t("已保存并重新核对。","Saved and refreshed."));setName("");setEditId(null);}
   catch(e){setMessage(e.message||String(e));}finally{setBusy(false);}
  }
  function generate(){
-  try{setReport(v3ContactReportTable(buildV3ContactSettlementReport(ctx,{contactId,first:from,last:to}),{zh}));setMessage("");}catch(e){setReport(null);setMessage(e.message);}
+  try{setReport({snapshot,zh,rows:v3ContactReportTable(buildV3ContactSettlementReport(ctx,{contactId,first:from,last:to}),{zh})});setMessage("");}catch(e){setReport(null);setMessage(e.message);}
  }
  async function exportReport(format){
-  if(!report||busy||disabled)return;
+  if(!reportRows||busy||disabled||!ownerIsCurrent())return;
+  const guard=()=>ownerIsCurrent()&&snapshotRef.current===snapshot;
   setBusy(true);setMessage("");
   try{const f=await import("./financeV3ReportExport.js"),n="MH_Contact_Settlement_"+m.asOfDate;
-   await ({csv:f.downloadV3Csv,xlsx:f.downloadV3Excel,png:f.downloadV3Images,pdf:f.downloadV3Pdf}[format])(report,n);
+   if(!guard())throw Error("Snapshot changed before export");
+   await ({csv:f.downloadV3Csv,xlsx:f.downloadV3Excel,png:f.downloadV3Images,pdf:f.downloadV3Pdf}[format])(reportRows,n,guard);
    setMessage(t("已发起本地文件下载。","Local file download initiated."));
   }catch(e){setMessage(e.message);}finally{setBusy(false);}
  }
@@ -107,7 +111,7 @@ export default function FinanceV3ReviewPanel({snapshot,onCreateContact,onChangeC
   {tab==="reports"&&<div className={card}><h3 className="font-bold">{t("联系人结算报告","Contact settlement report")}</h3><p className="text-xs text-slate-600">{t("仅包含指定联系人的相关债务和结算，不导出工资、账户余额或其他联系人的资料。","Includes only the selected contact's related debts and settlements. Excludes salary, account balances and other contacts.")}</p>
    <select className={input} value={contactId} onChange={e=>{setContactId(e.target.value);setReport(null);}}><option value="">{t("选择联系人","Choose contact")}</option>{snapshot.contacts.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select>
    <button type="button" className={btn} disabled={!contactId||!!periodError||disabled} onClick={generate}>{t("预览报告","Preview report")}</button>
-   {report&&<><Rows headers={[]} rows={report}/><div className="flex flex-wrap gap-2">{["png","pdf","xlsx","csv"].map(f=><button key={f} type="button" className={btn} disabled={busy||disabled} onClick={()=>exportReport(f)}>{f.toUpperCase()}</button>)}</div></>}
+   {reportRows&&<><Rows headers={[]} rows={reportRows}/><div className="flex flex-wrap gap-2">{["png","pdf","xlsx","csv"].map(f=><button key={f} type="button" className={btn} disabled={busy||disabled} onClick={()=>exportReport(f)}>{f.toUpperCase()}</button>)}</div></>}
   </div>}
   {message&&<p role="status" className="rounded-xl bg-slate-50 p-3 text-sm">{message}</p>}
  </div>;
