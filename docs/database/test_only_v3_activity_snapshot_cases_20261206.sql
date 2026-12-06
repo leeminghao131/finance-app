@@ -14,7 +14,7 @@ select set_config('request.jwt.claims','{"sub":"d7000000-0000-4000-8000-00000000
 do $$
 declare own text:='d7000000-0000-4000-8000-000000000001'; friend text:='d7000000-0000-4000-8000-000000000003';
  aid text:='d7000000-0000-4000-8000-000000000010'; otheraid text:='d7000000-0000-4000-8000-000000000011';
- p jsonb; r jsonb; transition jsonb; split jsonb; other_split jsonb; s jsonb; d jsonb; failed boolean; reminder jsonb; reminder_receipt jsonb; dk text;
+ p jsonb; r jsonb; transition jsonb; split jsonb; other_split jsonb; s jsonb; d jsonb; failed boolean; reminder jsonb; reminder_receipt jsonb; dk text; attachment jsonb; attachment_id uuid:='d7000000-0000-4000-8000-000000000080';
 begin
  perform public.finance_v3_create_contact(own::uuid,friend::uuid,'Synthetic contact');
  p:=jsonb_build_object('ownerId',own,'operationId','d7000000-0000-4000-8000-000000000020','activityId',aid,'expectedVersion',0,'kind','activity.plan','title','Synthetic Trip','budgetMinor',300000,'plannedMonth','2027-06','plannedOn',null,'defaultCurrency','CNY','contactIds',jsonb_build_array(friend));
@@ -66,8 +66,19 @@ begin
  values('d7000000-0000-4000-8000-000000000061',own::uuid,'BANK','TNG',100,'Synthetic transfer','2026-12-02');
  insert into public.monthly_budgets(user_id,month,category_budgets)
  values(own::uuid,'2026-12','{"饮食":"600"}');
+ attachment:=public.finance_v3_reserve_receipt(own::uuid,attachment_id,'record','9007199254740993',repeat('a',64),512);
+ if attachment->>'status'<>'pending' or attachment->>'object_path'<>own||'/'||attachment_id::text||'/receipt.jpg' then raise exception 'Invalid receipt reservation';end if;
+ if public.finance_v3_reserve_receipt(own::uuid,attachment_id,'record','9007199254740993',repeat('a',64),512) is distinct from attachment then raise exception 'Receipt reservation retry failed';end if;
+ begin perform public.finance_v3_reserve_receipt(own::uuid,attachment_id,'record','9007199254740993',repeat('b',64),512);raise exception 'Receipt overwrite allowed';exception when unique_violation then null;end;
+ begin perform public.finance_v3_reserve_receipt(own::uuid,'d7000000-0000-4000-8000-000000000081','record','9007199254740992',repeat('a',64),512);raise exception 'Missing receipt source allowed';exception when insufficient_privilege then null;end;
+ failed:=false;
+ begin perform public.finance_v3_transition_receipt(own::uuid,attachment_id,1,'ready');exception when others then if sqlerrm not like '%Receipt object missing%' then raise;end if;failed:=true;end;
+ if not failed then raise exception 'Receipt without storage object marked ready';end if;
+ attachment:=public.finance_v3_transition_receipt(own::uuid,attachment_id,1,'archived');
+ if attachment->>'status'<>'archived' or attachment->>'version'<>'2' then raise exception 'Receipt archive failed';end if;
+ if (select amount from public.records where id=9007199254740993)<>50 then raise exception 'Receipt changed financial amount';end if;
  s:=public.finance_v3_snapshot(own::uuid);
- if s->>'ownerId'<>own or (s->'counts'->>'activities')::int<>2 or (s->'counts'->>'splits')::int<>3 or (s->'counts'->>'debtEvents')::int<>1 or (s->'counts'->>'activityOperations')::int<>6 or (s->'counts'->>'debtStates')::int<>2 or (s->'counts'->>'records')::int<>1 or (s->'counts'->>'activityLinks')::int<>1 or (s->'counts'->>'transfers')::int<>1 or (s->'counts'->>'monthRows')::int<>1 then raise exception 'Atomic snapshot counts wrong: %',s->'counts';end if;
+ if s->>'ownerId'<>own or (s->'counts'->>'activities')::int<>2 or (s->'counts'->>'splits')::int<>3 or (s->'counts'->>'debtEvents')::int<>1 or (s->'counts'->>'activityOperations')::int<>6 or (s->'counts'->>'debtStates')::int<>2 or (s->'counts'->>'receipts')::int<>1 or (s->'counts'->>'records')::int<>1 or (s->'counts'->>'activityLinks')::int<>1 or (s->'counts'->>'transfers')::int<>1 or (s->'counts'->>'monthRows')::int<>1 then raise exception 'Atomic snapshot counts wrong: %',s->'counts';end if;
  if s->'sources'->'records'->0->'id' is distinct from '"9007199254740993"'::jsonb or s->'sources'->'activityLinks'->0->'record_id' is distinct from '"9007199254740993"'::jsonb or s->'sources'->'records'->0->>'date'<>'2026-12-01' or (s->'sources'->'records'->0->>'amount')::numeric<>50 or s->'sources'->'transfers'->0->>'id'<>'d7000000-0000-4000-8000-000000000061' then raise exception 'Legacy wire identity/date/amount changed';end if;
  if not exists(select 1 from jsonb_array_elements(s->'sources'->'activities') x where x->>'id'=aid and x->>'status'='finished' and x->>'started_on'='2026-12-04') then raise exception 'Snapshot lost Activity identity';end if;
 end $$;
@@ -76,10 +87,12 @@ select set_config('request.jwt.claims','{"sub":"d7000000-0000-4000-8000-00000000
 do $$ declare s jsonb;begin
  s:=public.finance_v3_snapshot('d7000000-0000-4000-8000-000000000002');
  if exists(select 1 from jsonb_each_text(s->'counts') e where e.value::int<>0) then raise exception 'Cross owner snapshot read';end if;
+ begin perform public.finance_v3_reserve_receipt('d7000000-0000-4000-8000-000000000002','d7000000-0000-4000-8000-000000000082','record','9007199254740993',repeat('a',64),512);raise exception 'Cross owner receipt source accepted';exception when insufficient_privilege then null;end;
+ begin perform public.finance_v3_transition_receipt('d7000000-0000-4000-8000-000000000002','d7000000-0000-4000-8000-000000000080',2,'archived');raise exception 'Cross owner receipt change accepted';exception when insufficient_privilege then null;end;
  begin perform public.finance_v3_apply_debt_state('{"ownerId":"d7000000-0000-4000-8000-000000000001","operationId":"d7000000-0000-4000-8000-000000000071"}');raise exception 'Cross owner reminder write accepted';exception when insufficient_privilege then null;end;
  begin perform public.finance_v3_snapshot('d7000000-0000-4000-8000-000000000001');raise exception 'Wrong owner snapshot allowed';exception when insufficient_privilege then null;end;
  begin perform public.finance_v3_apply_activity_operation('{"ownerId":"d7000000-0000-4000-8000-000000000001","operationId":"d7000000-0000-4000-8000-000000000020"}');raise exception 'Wrong owner operation allowed';exception when insufficient_privilege then null;end;
 end $$;
 reset role;
-select 'Planned prepayment, unique active, transitions, auto/exclude, stale version, finished debt, cross-scope confirmation, exact retries, reminder version/state/financial independence and atomic owner snapshot passed' as result;
+select 'Planned prepayment, unique active, transitions, auto/exclude, stale version, finished debt, cross-scope confirmation, exact retries, reminder independence, private receipt reservation/archiving/isolation and atomic owner snapshot passed' as result;
 rollback;
