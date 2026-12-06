@@ -86,7 +86,7 @@ export function projectV3Refunds(refunds,{ownerId,asOfDate,splits,activities,ass
   transactions.push({...source,key:"refund:"+r.refundId,category:origin.payload.category,note:p.note,billMinor:-p.totalMinor,personalExpenseMinor:c.personalExpenseMinor,merchantPaidMinor:-c.cashMinor,recipientId:p.recipientId,method:p.method,version:r.version,receivableMinor:c.receivableMinor,payableMinor:c.payableMinor});
   if(c.personalExpenseMinor)personalEntries.push({...source,key:"refund:"+r.refundId+":expense",kind:"expense",minor:c.personalExpenseMinor,category:origin.payload.category,note:p.note});
   if(c.cashMinor)cashMovements.push({...source,key:"refund:"+r.refundId+":cash",kind:"merchant-refund",minor:c.cashMinor,method:p.method});
-  for(const d of c.obligations)obligations.push({...source,key:"refund:"+r.refundId+":debt:"+d.contactId+":"+d.direction,contactId:d.contactId,direction:d.direction,originalMinor:d.minor,outstandingMinor:d.minor,dueDate:null});
+  for(const d of c.obligations)obligations.push({...source,key:"refund:"+r.refundId+":debt:"+d.contactId+":"+d.direction,contactId:d.contactId,direction:d.direction,originalMinor:d.minor,outstandingMinor:d.minor,associationVersion:associations?.get(p.splitId)?.version??1,dueDate:null});
  }
  return {transactions,personalEntries,cashMovements,obligations};
 }
