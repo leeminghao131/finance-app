@@ -4,7 +4,7 @@ insert into auth.users(id,aud,role,email,created_at,updated_at) values
 ('d7000000-0000-4000-8000-000000000001','authenticated','authenticated','v3-activity-a@example.invalid',now(),now()),
 ('d7000000-0000-4000-8000-000000000002','authenticated','authenticated','v3-activity-b@example.invalid',now(),now());
 do $$ begin
- if has_function_privilege('anon','public.finance_v3_snapshot(uuid)','EXECUTE') or has_function_privilege('anon','public.finance_v3_apply_activity_operation(jsonb)','EXECUTE') or
+ if has_function_privilege('anon','public.finance_v3_apply_debt_state(jsonb)','EXECUTE') or has_table_privilege('authenticated','public.finance_v3_debt_state_events','UPDATE') or has_table_privilege('authenticated','public.finance_v3_debt_state_events','DELETE') or has_function_privilege('anon','public.finance_v3_snapshot(uuid)','EXECUTE') or has_function_privilege('anon','public.finance_v3_apply_activity_operation(jsonb)','EXECUTE') or
  has_table_privilege('authenticated','public.finance_v3_activity_operations','UPDATE') or has_table_privilege('authenticated','public.finance_v3_activity_operations','DELETE') or
  has_column_privilege('authenticated','public.finance_v3_activity_operations','result','INSERT') then raise exception 'Unsafe V3 grants';end if;
 end $$;
@@ -14,7 +14,7 @@ select set_config('request.jwt.claims','{"sub":"d7000000-0000-4000-8000-00000000
 do $$
 declare own text:='d7000000-0000-4000-8000-000000000001'; friend text:='d7000000-0000-4000-8000-000000000003';
  aid text:='d7000000-0000-4000-8000-000000000010'; otheraid text:='d7000000-0000-4000-8000-000000000011';
- p jsonb; r jsonb; transition jsonb; split jsonb; other_split jsonb; s jsonb; d jsonb; failed boolean;
+ p jsonb; r jsonb; transition jsonb; split jsonb; other_split jsonb; s jsonb; d jsonb; failed boolean; reminder jsonb; reminder_receipt jsonb; dk text;
 begin
  perform public.finance_v3_create_contact(own::uuid,friend::uuid,'Synthetic contact');
  p:=jsonb_build_object('ownerId',own,'operationId','d7000000-0000-4000-8000-000000000020','activityId',aid,'expectedVersion',0,'kind','activity.plan','title','Synthetic Trip','budgetMinor',300000,'plannedMonth','2027-06','plannedOn',null,'defaultCurrency','CNY','contactIds',jsonb_build_array(friend));
@@ -46,6 +46,16 @@ begin
  begin perform public.finance_v3_append_debt_event(d);exception when others then if sqlerrm not like '%Cross-Activity%' then raise;end if;failed:=true;end;
  if not failed then raise exception 'Unconfirmed cross-Activity settlement accepted';end if;
  perform public.finance_v3_append_debt_event(d||'{"allowCrossActivity":true}');
+ -- Reminder metadata changes only due/read state; original cash and debt remain immutable.
+ dk:='split:'||(other_split->>'splitId')||':debt:'||friend||':receivable';
+ reminder:=jsonb_build_object('ownerId',own,'operationId','d7000000-0000-4000-8000-000000000071','kind','debt.state','debtKey',dk,'expectedVersion',0,'dueDate','2026-12-05','readRevision','[2,10000,5000,"2026-12-05",true]');
+ reminder_receipt:=public.finance_v3_apply_debt_state(reminder);
+ if reminder_receipt->>'version'<>'1' or public.finance_v3_apply_debt_state(reminder) is distinct from reminder_receipt then raise exception 'Reminder lost ACK replay failed';end if;
+ begin perform public.finance_v3_apply_debt_state(reminder||'{"readRevision":null}');raise exception 'Conflicting reminder replay accepted';exception when unique_violation then null;end;
+ begin perform public.finance_v3_apply_debt_state(reminder||jsonb_build_object('operationId','d7000000-0000-4000-8000-000000000072'));raise exception 'Stale reminder accepted';exception when serialization_failure then null;end;
+ perform public.finance_v3_apply_debt_state(reminder||jsonb_build_object('operationId','d7000000-0000-4000-8000-000000000073','expectedVersion',1,'dueDate',null));
+ if public.finance_v3_apply_debt_state(reminder) is distinct from reminder_receipt then raise exception 'Historical reminder receipt changed';end if;
+ if (select count(*) from public.finance_v3_debt_events)<>1 or (select sum((payload->>'cashMinor')::bigint) from public.finance_v3_debt_events)<>15000 then raise exception 'Reminder changed financial authority';end if;
  -- Existing ordinary Expense stays a separate authority; manual association
  -- to the finished trip must not rewrite its actual date or amount.
  insert into public.records(id,user_id,type,amount,category,method,note,date)
@@ -57,7 +67,7 @@ begin
  insert into public.monthly_budgets(user_id,month,category_budgets)
  values(own::uuid,'2026-12','{"饮食":"600"}');
  s:=public.finance_v3_snapshot(own::uuid);
- if s->>'ownerId'<>own or (s->'counts'->>'activities')::int<>2 or (s->'counts'->>'splits')::int<>3 or (s->'counts'->>'debtEvents')::int<>1 or (s->'counts'->>'activityOperations')::int<>6 or (s->'counts'->>'records')::int<>1 or (s->'counts'->>'activityLinks')::int<>1 or (s->'counts'->>'transfers')::int<>1 or (s->'counts'->>'monthRows')::int<>1 then raise exception 'Atomic snapshot counts wrong: %',s->'counts';end if;
+ if s->>'ownerId'<>own or (s->'counts'->>'activities')::int<>2 or (s->'counts'->>'splits')::int<>3 or (s->'counts'->>'debtEvents')::int<>1 or (s->'counts'->>'activityOperations')::int<>6 or (s->'counts'->>'debtStates')::int<>2 or (s->'counts'->>'records')::int<>1 or (s->'counts'->>'activityLinks')::int<>1 or (s->'counts'->>'transfers')::int<>1 or (s->'counts'->>'monthRows')::int<>1 then raise exception 'Atomic snapshot counts wrong: %',s->'counts';end if;
  if s->'sources'->'records'->0->'id' is distinct from '"9007199254740993"'::jsonb or s->'sources'->'activityLinks'->0->'record_id' is distinct from '"9007199254740993"'::jsonb or s->'sources'->'records'->0->>'date'<>'2026-12-01' or (s->'sources'->'records'->0->>'amount')::numeric<>50 or s->'sources'->'transfers'->0->>'id'<>'d7000000-0000-4000-8000-000000000061' then raise exception 'Legacy wire identity/date/amount changed';end if;
  if not exists(select 1 from jsonb_array_elements(s->'sources'->'activities') x where x->>'id'=aid and x->>'status'='finished' and x->>'started_on'='2026-12-04') then raise exception 'Snapshot lost Activity identity';end if;
 end $$;
@@ -66,9 +76,10 @@ select set_config('request.jwt.claims','{"sub":"d7000000-0000-4000-8000-00000000
 do $$ declare s jsonb;begin
  s:=public.finance_v3_snapshot('d7000000-0000-4000-8000-000000000002');
  if exists(select 1 from jsonb_each_text(s->'counts') e where e.value::int<>0) then raise exception 'Cross owner snapshot read';end if;
+ begin perform public.finance_v3_apply_debt_state('{"ownerId":"d7000000-0000-4000-8000-000000000001","operationId":"d7000000-0000-4000-8000-000000000071"}');raise exception 'Cross owner reminder write accepted';exception when insufficient_privilege then null;end;
  begin perform public.finance_v3_snapshot('d7000000-0000-4000-8000-000000000001');raise exception 'Wrong owner snapshot allowed';exception when insufficient_privilege then null;end;
  begin perform public.finance_v3_apply_activity_operation('{"ownerId":"d7000000-0000-4000-8000-000000000001","operationId":"d7000000-0000-4000-8000-000000000020"}');raise exception 'Wrong owner operation allowed';exception when insufficient_privilege then null;end;
 end $$;
 reset role;
-select 'Planned prepayment, unique active, transitions, auto/exclude, stale version, finished debt, cross-scope confirmation, exact retries and atomic owner snapshot passed' as result;
+select 'Planned prepayment, unique active, transitions, auto/exclude, stale version, finished debt, cross-scope confirmation, exact retries, reminder version/state/financial independence and atomic owner snapshot passed' as result;
 rollback;
