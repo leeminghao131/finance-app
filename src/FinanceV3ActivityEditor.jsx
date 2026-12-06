@@ -25,7 +25,7 @@ export default function FinanceV3ActivityEditor({snapshot,onSubmit,disabled=fals
  async function submit(){
   if(disabled||busy||!preview||!onSubmit)return;
   const command=pending.current??preview;pending.current=command;setBusy(true);
-  try{await onSubmit(command);pending.current=null;setPreview(null);if(command.kind==="activity.plan"){setTitle("");setBudget("");setDay("");setContacts([]);}setMessage(t("Activity 已保存并核对。","Activity saved and verified."));}
+  try{const result=await onSubmit(command);pending.current=null;setPreview(null);if(command.kind==="activity.plan"){setTitle("");setBudget("");setDay("");setContacts([]);}setMessage(result?.status==="pending"?t("已加密保存，等待同步。","Encrypted locally, awaiting sync."):t("Activity 已保存并核对。","Activity saved and verified."));}
   catch(e){setMessage(e.message||String(e));}finally{setBusy(false);}
  }
  const statusName=s=>({planned:t("计划中","Planned"),active:t("进行中","Active"),paused:t("暂停","Paused"),finished:t("已结束","Finished")})[s]??s;
