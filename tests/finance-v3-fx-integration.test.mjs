@@ -198,6 +198,9 @@ test("Foreign cash acquisition, weighted consumption, Activity budget and exchan
  assert.equal(v3CalendarMonth(ctx,"2026-12").daily.find(d=>d.date==="2026-12-03").expenseSen,31000);
  assert.equal(v3CalendarMonth(ctx,"2026-12").daily.find(d=>d.date==="2026-12-03").cashSen,0);
  assert.equal(v3SearchTransactions(ctx,{sourceType:"wallet"})[0].personalMinor,31000);
+ assert.equal(v3MerchantMethodRatio(ctx,{first:"2026-12-01",last:asOfDate}).totalMinor,31000);
+ assert.equal(v3MerchantMethodRatio(ctx,{first:"2026-12-01",last:asOfDate}).rows[0].method,"CNY CASH");
+ assert.ok(v3ActivityReportTable(ctx,{activityId,first:"2026-12-01",last:asOfDate}).some(r=>r[2]==="wallet"&&r[3]===310&&r[7]===500));
  const d=walletEvent(c.snapshot,{kind:"wallet.exchange-back",date:"2026-12-04",foreignMinor:150000,myrMinor:95000}),end=deriveV3ReportContext(d.snapshot);
  assert.equal(end.model.totalBalanceMinor,171000);assert.equal(end.model.totalAssetBookMinor,171000);assert.equal(end.model.wallet.bookCostMinor,0);assert.equal(end.model.wallet.realizedFxMinor,2000);assert.equal(end.model.personal.expenseMinor,31000);assert.equal(end.model.personal.incomeMinor,0);
  assert.equal(buildV3PeriodReport(end,{first:"2026-12-01",last:asOfDate}).cashDeltaMinor,-29000);
