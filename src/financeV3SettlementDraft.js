@@ -4,13 +4,15 @@ import {parseV3DraftMinor} from "./financeV3SplitDraft.js";
 import {V3_FX_DIGITS} from "./financeV3FxSplit.js";
 import {v3NativeBookRelease,planV3NativeAllocations} from "./financeV3NativeDebt.js";
 import {v3Uuid} from "./financeV3Contacts.js";
+import {projectV3Wallet} from "./financeV3Wallet.js";
+import {disposeV3ForeignCash} from "./financeV3FxCost.js";
 import {requireCalendarDate} from "./financeCalendar.js";
 export function buildV3SettlementDraft(draft,{snapshot,methods}){
  const ownerId=v3Uuid(snapshot?.ownerId,"owner ID"),asOfDate=requireCalendarDate(snapshot.asOfDate);
  if(snapshot.authoritySchema!==1||!Array.isArray(snapshot.debt?.obligations)||!Array.isArray(snapshot.debtEvents)||draft.ownerId!==ownerId)throw Error("Verified owner debt snapshot required");
  if(!["settlement","offset","reverse","denominate","native-settlement","native-batch-settlement","native-offset"].includes(draft.kind))throw Error("Choose settlement operation");
  const contactId=v3Uuid(draft.contactId,"contact ID"),byKey=new Map(snapshot.debt.obligations.map(d=>[d.key,d]));
- let direction=null,method=null,cashMinor=0,allocations=[],reversesEventId=null,excess=null,fx=null,native=null;
+ let direction=null,method=null,cashMinor=0,allocations=[],reversesEventId=null,excess=null,fx=null,native=null,walletFunding=null;
  const makeAllocation=(key,minor)=>{
   const debt=byKey.get(key);
   if(!debt||debt.ownerId!==ownerId||debt.contactId!==contactId)throw Error("Debt outside selected contact");
@@ -21,7 +23,14 @@ export function buildV3SettlementDraft(draft,{snapshot,methods}){
   const currency=draft.kind==="denominate"?draft.nativeCurrency:d.native?.currency;
   if(!Object.hasOwn(V3_FX_DIGITS,currency)||draft.confirmNative!==true)throw Error("Confirm explicit native currency terms");
   const foreignMinor=parseV3DraftMinor(draft.nativeAmount,{digits:V3_FX_DIGITS[currency],allowZero:false});direction=d.direction;native={currency,foreignMinor,confirmed:true};
-  if(draft.kind==="denominate")allocations=[makeAllocation(d.key,d.outstandingMinor)];else{if(!methods.includes(draft.method))throw Error("Choose actual MYR account");method=draft.method;cashMinor=(direction==="receivable"?1:-1)*parseV3DraftMinor(draft.nativeMyrAmount,{allowZero:false});allocations=[makeAllocation(d.key,v3NativeBookRelease(d,foreignMinor))];}
+  if(draft.kind==="denominate")allocations=[makeAllocation(d.key,d.outstandingMinor)];else{if(draft.method==="WALLET:"+currency&&!methods.includes(draft.method)){
+   if(snapshot.walletAuthority!==1)throw Error("Complete wallet authority required");
+   const w=projectV3Wallet(snapshot.walletEvents,{ownerId,asOfDate,activities:snapshot.legacy.activities}).wallets.find(w=>w.currency===currency);
+   if(w?.lastDate>draft.date)throw Error("Wallet date conflict");
+   const book=direction==="receivable"?parseV3DraftMinor(draft.nativeMyrAmount,{allowZero:false}):disposeV3ForeignCash(w??{currency,foreignMinor:0,costMinor:0},{foreignMinor,kind:"spend"}).bookCostReleasedMinor;
+   if(book<=0)throw Error("Positive wallet book cost required");
+   walletFunding={expectedVersion:w?.version??0};method=draft.method;cashMinor=(direction==="receivable"?1:-1)*book;
+  }else{if(!methods.includes(draft.method))throw Error("Choose actual MYR account");method=draft.method;cashMinor=(direction==="receivable"?1:-1)*parseV3DraftMinor(draft.nativeMyrAmount,{allowZero:false});}allocations=[makeAllocation(d.key,v3NativeBookRelease(d,foreignMinor))];}
  }else if(["native-batch-settlement","native-offset"].includes(draft.kind)){
   const currency=draft.nativeCurrency,kind=draft.kind==="native-offset"?"offset":"settlement";
   if(draft.confirmNative!==true||!Object.hasOwn(V3_FX_DIGITS,currency)||!Array.isArray(draft.nativeAllocations))throw Error("Confirm explicit native batch allocation terms");
@@ -40,6 +49,7 @@ export function buildV3SettlementDraft(draft,{snapshot,methods}){
   if(!target||["reverse","denominate"].includes(target.kind)||snapshot.debtEvents.some(e=>e.kind==="reverse"&&e.reversesEventId===target.id))throw Error("Reversal target unavailable");
   reversesEventId=target.id;direction=target.direction;method=target.method;cashMinor=-target.cashMinor;
   allocations=target.allocations.map(a=>makeAllocation(a.debtKey,a.minor));
+  if(target.walletFunding){const w=projectV3Wallet(snapshot.walletEvents,{ownerId,asOfDate,activities:snapshot.legacy.activities});const prior=w.events.find(e=>e.operationId===target.id),state=w.wallets.find(x=>x.currency===target.native.currency);if(!prior||!state||state.version!==prior.version||state.lastDate>draft.date)throw Error("Reverse later wallet movements before this settlement");walletFunding={expectedVersion:state.version};}
  }else{
   if(!Array.isArray(draft.allocations)||!draft.allocations.length)throw Error("Select explicit debt amounts");
   allocations=draft.allocations.map(a=>makeAllocation(a.debtKey,parseV3DraftMinor(a.amount,{allowZero:false})));
@@ -61,6 +71,6 @@ export function buildV3SettlementDraft(draft,{snapshot,methods}){
    }else cashMinor=(direction==="receivable"?1:-1)*amount;
   }
  }
- const e={id:draft.id,operationId:draft.operationId,ownerId,contactId,date:draft.date,currency:"MYR",kind:["native-settlement","native-batch-settlement"].includes(draft.kind)?"settlement":draft.kind==="native-offset"?"offset":draft.kind,direction,method,cashMinor,allocations,allowCrossActivity:native&&!native.allocations?false:draft.allowCrossActivity===true,reversesEventId,...(excess?{excess}:{}),...(fx?{fx}:{}),...(native?{native}:{})};
+ const e={id:draft.id,operationId:draft.operationId,ownerId,contactId,date:draft.date,currency:"MYR",kind:["native-settlement","native-batch-settlement"].includes(draft.kind)?"settlement":draft.kind==="native-offset"?"offset":draft.kind,direction,method,cashMinor,allocations,allowCrossActivity:native&&!native.allocations?false:draft.allowCrossActivity===true,reversesEventId,...(excess?{excess}:{}),...(fx?{fx}:{}),...(native?{native}:{}),...(walletFunding?{walletFunding}:{})};
  return buildV3DebtEvent(e,{snapshot,ownerId,asOfDate});
 }
