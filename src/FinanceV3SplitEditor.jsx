@@ -1,4 +1,4 @@
-import React,{useMemo,useState} from "react";
+import React,{useMemo,useRef,useState} from "react";
 import {useFinanceLanguage} from "./FinanceLanguageLayer.jsx";
 import {V3_SPLIT_MODES} from "./financeV3SplitCore.js";
 import {v3DraftAllocations,suggestV3DraftFunding,buildV3DraftPreview} from "./financeV3SplitDraft.js";
@@ -44,15 +44,17 @@ function RuleEditor({rule,change,people,labelFor,t,allowItems=true}){
 }
 // In the existing Expense entry. No network calls from this component.
 // Commit is intentionally gated by the parent until every reader is integrated.
-export default function FinanceV3SplitEditor({snapshot,form,categories,methods,onConfirm,writeEnabled=false,onClose}){
+export default function FinanceV3SplitEditor({snapshot,form,categories,methods,onConfirm,writeEnabled=false,onClose,disabled=false}){
  const {language}=useFinanceLanguage(),t=(cn,en)=>language==="zh"?cn:en;
  const [draft,setDraft]=useState(()=>({ownerId:snapshot.ownerId,splitId:newId(),operationId:newId(),date:form.date||snapshot.asOfDate,currency:"MYR",category:form.category||categories[0]||"",note:form.note||"",amount:String(form.amount||""),participantIds:["self"],rule:{mode:""},payments:[],funding:{},fundingReviewed:false,activitySelection:{mode:"auto"}}));
  const [preview,setPreview]=useState(null),[error,setError]=useState(""),[busy,setBusy]=useState(false);
+ const pending=useRef(null);
  const contacts=snapshot.contacts.filter(c=>!c.archivedAt),activities=snapshot.legacy.activities;
  const names=new Map(snapshot.contacts.map(c=>[c.id,c.name]));
  const labelFor=id=>id==="self"?t("我","Me"):names.get(id)||id;
  const context={ownerId:snapshot.ownerId,contactRows:snapshot.contacts,methodIds:methods,categoryIds:categories,activities,asOfDate:snapshot.asOfDate};
  function patch(p,resetFunding=true){
+  if(disabled||busy||pending.current)return;
   setDraft(d=>({...d,...p,...(resetFunding?{funding:{},fundingReviewed:false}:{})}));setPreview(null);setError("");
  }
  function toggle(id){
@@ -60,11 +62,12 @@ export default function FinanceV3SplitEditor({snapshot,form,categories,methods,o
   patch({participantIds:people,payments:draft.payments.filter(p=>people.includes(p.payerId)),rule:{mode:""}});
  }
  const allocation=useMemo(()=>{try{return v3DraftAllocations(draft);}catch{return null;}},[draft.amount,draft.participantIds,draft.rule]);
- function suggest(){try{patch({funding:suggestV3DraftFunding(draft),fundingReviewed:false},false);}catch(e){setError(e.message);}}
- function makePreview(){try{setPreview(buildV3DraftPreview(draft,context));setError("");}catch(e){setPreview(null);setError(e.message);}}
+ function suggest(){if(disabled||busy||pending.current)return;try{patch({funding:suggestV3DraftFunding(draft),fundingReviewed:false},false);}catch(e){setError(e.message);}}
+ function makePreview(){if(disabled||busy||pending.current)return;try{setPreview(buildV3DraftPreview(draft,context));setError("");}catch(e){setPreview(null);setError(e.message);}}
  async function confirm(){
-  if(!writeEnabled||!onConfirm||!preview||busy)return;
-  setBusy(true);try{await onConfirm(preview);onClose?.();}catch(e){setError(e?.message||String(e));}finally{setBusy(false);}
+  if(!writeEnabled||!onConfirm||!preview||busy||disabled)return;
+  pending.current=pending.current??preview;
+  setBusy(true);try{await onConfirm(pending.current);pending.current=null;onClose?.();}catch(e){setError(e?.message||String(e));}finally{setBusy(false);}
  }
  const setPayment=(id,p)=>patch({payments:draft.payments.map(r=>r.id===id?{...r,...p}:r)});
  return <div className="space-y-4">
@@ -121,7 +124,7 @@ export default function FinanceV3SplitEditor({snapshot,form,categories,methods,o
     [t("应付","Payable"),preview.computed.payableMinor]
    ].map(([name,n])=><div className="rounded-xl bg-slate-50 p-3" key={name}><p>{name}</p><b className="text-lg">{v3Money(n)}</b></div>)}</div>
    {preview.computed.obligations.map(d=><p className="text-sm" key={d.contactId+d.direction}>{labelFor(d.contactId)} · {d.direction==="receivable"?t("应收","Receivable"):t("应付","Payable")} · {v3Money(d.minor)}</p>)}
-   <button type="button" disabled={!writeEnabled||busy||!onConfirm} className="min-h-11 rounded-xl bg-emerald-700 px-4 py-2 font-bold text-white disabled:opacity-40" onClick={confirm}>{t("确认保存分账","Confirm split")}</button>
+   <button type="button" disabled={!writeEnabled||busy||!onConfirm||disabled} className="min-h-11 rounded-xl bg-emerald-700 px-4 py-2 font-bold text-white disabled:opacity-40" onClick={confirm}>{pending.current?t("重试同一分账","Retry exact split"):t("确认保存分账","Confirm split")}</button>
   </div>}
  </div>;
 }
