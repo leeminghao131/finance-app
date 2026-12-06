@@ -6,7 +6,7 @@ import { findImportedSourceRows, importReviewedCsvRows } from "./financeImportSe
 
 const btn="rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-bold text-slate-800 hover:bg-slate-50 disabled:opacity-50";
 export default function FinanceCsvImportPanel({
-  supabase,user,existingRecords,onClose,onImported,ownerIsCurrent=()=>false,
+  supabase,user,existingRecords,onClose,onImported,runImport,ownerIsCurrent=()=>false,
 }) {
   const fileRef=useRef(null);
   const [fileName,setFileName]=useState("");
@@ -62,7 +62,7 @@ export default function FinanceCsvImportPanel({
     if(!localizedFinanceConfirm("Import "+selectedItems.length+" selected records into the TEST database? No existing records will be changed or deleted."))return;
     setBusy(true);setError("");setSuccess(null);
     try {
-      const result=await importReviewedCsvRows(
+      const result=runImport?await runImport(fileHash,selectedItems.map(row=>row.record),setProgress):await importReviewedCsvRows(
         supabase,fileHash,selectedItems.map(row=>row.record),setProgress,
         {ownerId:user.id,isOwnerCurrent:ownerIsCurrent}
       );
