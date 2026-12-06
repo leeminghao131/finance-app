@@ -53,7 +53,7 @@ export function v3MerchantMethodRatio(ctx,{first,last}){
  for(const r of ctx.cash.filter(inside)){
   if(!(r.sourceType==="record"&&r.kind==="expense"||r.sourceType==="split"&&r.kind==="merchant-payment"))continue;
   if(r.minor>=0)throw Error("Invalid merchant cash");
-  const key=v3AccountMethod(r.method);map.set(key,add(map.get(key)??0,-r.minor));
+  const key=v3AccountMethod(r.method);const effective=r.sourceType==="split"?ctx.model.splitTransactions.find(s=>s.sourceId===r.sourceId)?.fxDetails?.find(d=>d.paymentId===r.paymentId)?.recognizedMinor:undefined;map.set(key,add(map.get(key)??0,effective??-r.minor));
  }
  const totalMinor=sum([...map.values()],x=>x);
  return {totalMinor,rows:[...map].map(([method,minor])=>({method,minor,percent:totalMinor?minor/totalMinor*100:0})).sort((a,b)=>b.minor-a.minor||cmp(a.method,b.method))};
@@ -75,7 +75,7 @@ export function v3SearchTransactions(ctx,filters={}){
  }
  for(const r of ctx.model.refundTransactions??[]){const p=ctx.snapshot.refunds.find(x=>x.refundId===r.sourceId)?.payload;if(!p)throw Error("Missing refund authority");rows.push({...r,kind:"expense",personalMinor:r.personalExpenseMinor,merchantMinor:r.merchantPaidMinor,methods:p.method?[v3AccountMethod(p.method)]:[],contacts:[...new Set([p.recipientId,...p.shares.map(s=>s.participantId)].filter(id=>id!=="self"))]});}
  for(const e of ctx.model.personalEntries.filter(e=>e.sourceType==="settlement-adjustment"))rows.push({...e,personalMinor:e.minor,merchantMinor:0,methods:e.method?[v3AccountMethod(e.method)]:[],contacts:[e.contactId]});
- for(const r of ctx.model.fxConfirmationTransactions??[]){const original=ctx.snapshot.splits.find(s=>s.id===r.originalSplitId);rows.push({...r,kind:"expense",personalMinor:r.personalExpenseMinor,merchantMinor:r.merchantPaidMinor,methods:r.method?[v3AccountMethod(r.method)]:[],contacts:original.payload.participantIds.filter(id=>id!=="self")});}
+ for(const r of ctx.model.fxConfirmationTransactions??[]){const original=ctx.snapshot.splits.find(s=>s.id===r.originalSplitId);rows.push({...r,date:r.originalDate,confirmedOn:r.date,kind:"expense",personalMinor:r.personalExpenseMinor,merchantMinor:r.merchantPaidMinor,methods:r.method?[v3AccountMethod(r.method)]:[],contacts:original.payload.participantIds.filter(id=>id!=="self")});}
  const min=f.min===""?null:cents(f.min),max=f.max===""?null:cents(f.max);
  const wantedMethods=f.methods.map(v3AccountMethod);
  const selected=rows.filter(r=>{
