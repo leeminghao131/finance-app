@@ -5,6 +5,7 @@ import {requireCalendarDate} from "./financeCalendar.js";
 import {validateV3SplitActivityFields} from "./financeV3Activity.js";
 import {v3Uuid} from "./financeV3Contacts.js";
 import {previewV3Split} from "./financeV3SplitCore.js";
+import {verifyV3FxSplitPayload} from "./financeV3FxSplit.js";
 import {buildV3SplitCreateCommand,fingerprintV3Command,verifyV3CreateReceipt} from "./financeV3SplitCommand.js";
 const TABLE="finance_v3_splits";
 const COLS="id,user_id,operation_id,version,expense_date,payload,computed,fingerprint,created_at";
@@ -37,6 +38,7 @@ export async function validateV3SavedSplit(row,ownerId,cryptoProvider){
  validateV3SplitActivityFields(p);
  requireCalendarDate(p.date);
  if(typeof row.created_at!=="string"||!Number.isFinite(Date.parse(row.created_at)))throw Error("Invalid split creation time");
+ verifyV3FxSplitPayload(p);
  const computed=previewV3Split(p);
  if(canonical(orderedProjection(computed))!==canonical(orderedProjection(row.computed)))throw Error("Server split projection mismatch");
  if(row.fingerprint!==await fingerprintV3Command({payload:p},cryptoProvider))throw Error("Split fingerprint mismatch");
@@ -55,6 +57,7 @@ export async function loadV3SplitsTest(client,{target,ownerId,cryptoProvider}){
 export async function submitV3FrozenSplitCommandTest(client,{target,ownerId,command,expectedFingerprint,cryptoProvider}){
  if(!command?.payload||command.payload.ownerId!==ownerId||command.payload.kind!=="split.create"||command.payload.currency!=="MYR")throw Error("Invalid frozen split command");
  const intent=structuredClone({operationId:command.operationId,payload:command.payload});
+ verifyV3FxSplitPayload(intent.payload);
  v3Uuid(intent.operationId,"operation ID");v3Uuid(intent.payload.splitId,"split ID");
  if(typeof expectedFingerprint!=="string"||!/^[0-9a-f]{64}$/.test(expectedFingerprint)||await fingerprintV3Command(intent,cryptoProvider)!==expectedFingerprint)throw Error("Frozen split fingerprint mismatch");
  await verifyOwner(client,target,ownerId);
