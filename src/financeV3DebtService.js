@@ -5,6 +5,7 @@ import {requireCalendarDate} from "./financeCalendar.js";
 import {v3Uuid} from "./financeV3Contacts.js";
 import {projectV3Splits} from "./financeV3LedgerProjection.js";
 import {replayV3DebtEvents} from "./financeV3DebtProjection.js";
+import {validateV3SettlementExcess} from "./financeV3SettlementExcess.js";
 const TABLE="finance_v3_debt_events",COLS="id,user_id,operation_id,sequence,event_date,payload,created_at";
 const MAX=99999999999999;
 const eventKeys=["id","operationId","sequence","ownerId","contactId","date","currency","kind","direction","method","cashMinor","allocations","allowCrossActivity","reversesEventId"];
@@ -25,8 +26,9 @@ async function verifyOwner(client,target,ownerId){
 }
 export function validateV3DebtEventEnvelope(event,ownerId){
  v3Uuid(ownerId,"owner ID");
- if(!exactKeys(event,eventKeys)||event.ownerId!==ownerId||event.currency!=="MYR"||typeof event.allowCrossActivity!=="boolean")throw Error("Invalid debt event envelope or owner");
+ if(!(exactKeys(event,eventKeys)||exactKeys(event,[...eventKeys,"excess"]))||event.ownerId!==ownerId||event.currency!=="MYR"||typeof event.allowCrossActivity!=="boolean")throw Error("Invalid debt event envelope or owner");
  v3Uuid(event.id,"event ID");v3Uuid(event.operationId,"operation ID");v3Uuid(event.contactId,"contact ID");
+ validateV3SettlementExcess(event);
  positive(event.sequence,"event sequence");requireCalendarDate(event.date);
  if(!Number.isSafeInteger(event.cashMinor)||Math.abs(event.cashMinor)>MAX)throw Error("Invalid settlement cash");
  if(!["settlement","offset","reverse"].includes(event.kind))throw Error("Unsupported debt event");
@@ -39,7 +41,7 @@ export function validateV3DebtEventEnvelope(event,ownerId){
  for(const a of event.allocations){
   if(!exactKeys(a,["debtKey","minor","expectedVersion"])||typeof a.debtKey!=="string")throw Error("Invalid allocation shape");
   const parts=a.debtKey.split(":");
-  if(parts.length!==5||!["split","refund"].includes(parts[0])||parts[2]!=="debt"||parts[3]!==event.contactId||!["receivable","payable"].includes(parts[4])||seen.has(a.debtKey))throw Error("Invalid or duplicate debt key");
+  if(parts.length!==5||!["split","refund","overpayment"].includes(parts[0])||parts[2]!=="debt"||parts[3]!==event.contactId||!["receivable","payable"].includes(parts[4])||seen.has(a.debtKey))throw Error("Invalid or duplicate debt key");
   v3Uuid(parts[1],"source split ID");seen.add(a.debtKey);
   positive(a.minor,"allocated amount");positive(a.expectedVersion,"debt version");
  }
