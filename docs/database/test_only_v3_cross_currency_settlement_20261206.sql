@@ -35,7 +35,7 @@ begin
   fx_rate:=(fx_obj->>'rate')::numeric;fx_original:=public.finance_v3_minor(fx_obj->'foreignMinor');fx_actual:=public.finance_v3_minor(fx_obj->'actualMyrMinor');
   if fx_rate<=0 or fx_rate>1000000000 or fx_original is null or fx_original<=0 or fx_actual is null or fx_actual<=0 then raise exception 'Invalid FX settlement amount';end if;
   fx_principal:=round(fx_original::numeric*fx_rate*100/(case fx_digits when 0 then 1 else 100 end));
-  if fx_principal<1 or fx_principal>99999999999999 or cash<>case when dir='receivable' then fx_actual else -fx_actual end then raise exception 'FX settlement actual MYR cash mismatch';end if;
+  if fx_principal<1 or fx_principal>99999999999999 or cash<>(case when dir='receivable' then fx_actual else -fx_actual end) then raise exception 'FX settlement actual MYR cash mismatch';end if;
  end if;
  if p?'excess' then
   excess_obj:=p->'excess';
