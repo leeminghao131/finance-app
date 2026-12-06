@@ -216,3 +216,43 @@ test("Encrypted offline original record survives restart and lost ACK without sp
  assert.equal(confirmed.legacy.records[0].id,oldId);assert.equal(confirmed.legacy.records.length,1);assert.equal(calls,2);
  await assert.rejects(w.update({...next,legacyOperations:[]}),/regressed/);w.lock();
 });
+
+import {canStageIndependentV3Creates,projectV3PendingCreates} from "../src/financeV3PendingCreates.js";
+test("Multiple independent offline creates remain distinct, project separate cash and personal totals, and replay serially",async()=>{
+ const storage=store();let network=true,calls=0;
+ const e=buildV3LegacyOperation({snapshot:originalBase,kind:"record.create",operationId:uid(941),draft:{...originalDraft,amount:"24.55"},activitySelection:{mode:"exclude"}});
+ const i=buildV3LegacyOperation({snapshot:originalBase,kind:"record.create",operationId:uid(942),draft:{type:"income",amount:"100",category:"Salary",method:"BANK",date,note:""}});
+ const t=buildV3LegacyOperation({snapshot:originalBase,kind:"transfer.create",operationId:uid(943),draft:{amount:"25",fromMethod:"BANK",toMethod:"TNG",date,note:""}});
+ const future=buildV3LegacyOperation({snapshot:originalBase,kind:"record.create",operationId:uid(944),draft:{...originalDraft,amount:"10",date:"2026-12-07"},activitySelection:{mode:"exclude"}});
+ const commands=[e,i,t,future],ids=["9007199254740993","9007199254740994",uid(945),"9007199254740995"];
+ const acks=commands.map((p,j)=>originalReceipt(p,null,{entityId:ids[j],version:1,deleted:false,value:p.value,fxCurrency:null}));
+ const client={supabaseUrl:FINANCE_TEST_PROJECT_URL,auth:{getUser:async()=>{if(!network)throw Error("offline");return {data:{user:{id:ownerId}}};}},rpc:async(name,{p_payload})=>{assert.equal(name,"finance_v3_apply_legacy_operation");assert.deepEqual(p_payload,commands[calls]);return {data:acks[calls++]};}};
+ const make=()=>createV3Workspace({client,target:"test",ownerId,store:storage,cryptoProvider:webcrypto,ownerIsCurrent:()=>true,now});
+ let w=make();await w.unlock({passphrase,snapshot:originalBase});w.lock();network=false;w=make();await w.unlockOffline({passphrase});
+ for(const p of commands)await w.enqueueOffline({kind:p.kind,id:p.operationId,intent:p});
+ const q=await w.inspect();assert.equal(q.pendingCount,4);assert.equal(calls,0);assert.equal(canStageIndependentV3Creates(q),true);
+ assert.equal(canStageIndependentV3Creates({...q,outstanding:Array(50).fill(q.outstanding[0])}),false);
+ assert.deepEqual(projectV3PendingCreates(q,{ownerId,asOfDate:date}),{count:4,futureCount:1,asOfDate:date,incomeMinor:10000,expenseMinor:2455,cashMinor:7545,receivableMinor:0,payableMinor:0,accounts:[{method:"BANK",minor:5045},{method:"TNG",minor:2500}]});
+ await assert.rejects(w.enqueueOffline({kind:plan.kind,id:plan.operationId,intent:plan}),/Resolve/);
+ assert.equal((await w.readConfirmed()).snapshot.legacy.records.length,0);
+ w.lock();w=make();network=true;await w.unlock({passphrase,snapshot:originalBase});
+ let next=structuredClone(originalBase);
+ for(let j=0;j<commands.length;j++){
+  assert.equal((await w.sync()).status,"synced");
+  const a=acks[j].result.after;next.legacyOperations.push(acks[j]);
+  if(commands[j].kind==="transfer.create")next.legacy.transfers.push({id:a.entityId,version:1,amount:25,date,fromMethod:"BANK",toMethod:"TNG",note:"",deleted_at:null});
+  else next.legacy.records.push(recFromState(a));
+  const remain=await w.update(next);assert.equal(remain.outstanding.length,commands.length-j-1);
+ }
+ assert.equal(calls,4);assert.equal((await w.inspect()).hasUnconfirmed,false);
+ const m=deriveV3ReportContext((await w.readConfirmed()).snapshot).model;
+ assert.equal(m.personal.incomeMinor,10000);assert.equal(m.personal.expenseMinor,2455);assert.equal(m.totalBalanceMinor,7545);
+ w.lock();
+});
+test("Independent pending split separates owner merchant payment, personal cost and debt",()=>{
+ const row=split(10,"self",friend),op={ownerId,id:row.operationId,kind:"split.create",intent:row.payload,status:"pending",attempts:0,lastError:null,dependencies:[]};
+ const q={outstanding:[op]},result=projectV3PendingCreates(q,{ownerId,asOfDate:date});
+ assert.equal(result.expenseMinor,6000);assert.equal(result.cashMinor,-20000);assert.equal(result.receivableMinor,14000);assert.equal(result.payableMinor,0);
+ assert.equal(canStageIndependentV3Creates({outstanding:[{...op,attempts:1}]}),false);
+ assert.equal(projectV3PendingCreates({outstanding:[{...op,status:"conflict"}]},{ownerId,asOfDate:date}),null);
+});
