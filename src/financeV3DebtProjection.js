@@ -4,7 +4,7 @@ import {requireCalendarDate} from "./financeCalendar.js";
 import {v3Uuid} from "./financeV3Contacts.js";
 import {validateV3SettlementExcess,isV3ExcessDebt,v3ExcessDirection,v3ExcessDebtKey,v3ExcessPersonalEntry} from "./financeV3SettlementExcess.js";
 import {validateV3SettlementFx,v3SettlementFxAdjustment} from "./financeV3SettlementFx.js";
-import {validateV3NativeEvidence,v3NativeBookRelease,v3NativeFxAdjustment} from "./financeV3NativeDebt.js";
+import {validateV3NativeEvidence,v3NativeBookRelease,v3NativeFxAdjustment,planV3NativeAllocations} from "./financeV3NativeDebt.js";
 const safe=(n,label)=>{if(!Number.isSafeInteger(n))throw Error(label+" exceeds safe integer precision");return n;};
 const positive=(n,label)=>{if(!Number.isSafeInteger(n)||n<=0)throw Error("Invalid "+label);return n;};
 const direction=d=>{if(d!=="receivable"&&d!=="payable")throw Error("Invalid debt direction");return d;};
@@ -58,6 +58,8 @@ export function replayV3DebtEvents(obligations,events,{ownerId,asOfDate}){
   }
   if(e.kind!=="reverse"&&(native?changes.some(x=>!x.d.native||x.d.native.currency!==native.currency||x.d.native.agreedOn>e.date):changes.some(x=>x.d.native)))throw Error("Native debt requires explicit original-currency repayment");
   let sign=0,method=null,restore=false,nativeRestore=null;
+  const nativePlan=native?.allocations?planV3NativeAllocations({obligations:changes.map(x=>x.d),allocations:native.allocations.map((a,i)=>({...a,expectedVersion:e.allocations[i].expectedVersion})),ownerId,contactId:e.contactId,currency:native.currency,date:e.date,kind:e.kind,direction:e.direction,actualMyrMinor:Math.abs(e.cashMinor),allowCrossActivity:e.allowCrossActivity}):null;
+  if(nativePlan&&nativePlan.rows.some((r,i)=>r.minor!==changes[i].minor))throw Error("Native repayment book release mismatch");
   const recv=total(changes.filter(x=>x.d.direction==="receivable"),x=>x.minor);
   const pay=total(changes.filter(x=>x.d.direction==="payable"),x=>x.minor);
   if(e.kind==="settlement"){
@@ -66,7 +68,7 @@ export function replayV3DebtEvents(obligations,events,{ownerId,asOfDate}){
    }else throw Error("Mixed or incorrect settlement direction");
    if(typeof e.method!=="string"||!e.method.trim()||e.method!==e.method.trim()||e.method.length>120)throw Error("Actual cash method required");
    method=e.method;
-   if(native){const d=changes[0].d;if(changes[0].minor!==v3NativeBookRelease(d,native.foreignMinor))throw Error("Native repayment book release mismatch");fxAdjustments.push(v3NativeFxAdjustment(e));}
+   if(native){const d=changes[0].d;if(!nativePlan&&changes[0].minor!==v3NativeBookRelease(d,native.foreignMinor))throw Error("Native repayment book release mismatch");fxAdjustments.push(v3NativeFxAdjustment(e));}
    else if(fx){if(recv+pay!==fx.principalMinor)throw Error("FX settlement principal does not match explicit allocations");fxAdjustments.push(v3SettlementFxAdjustment(e));}
    else if(e.cashMinor!==safe(sign*(recv+pay+(excess?.minor??0)),"Settlement cash"))throw Error("Actual cash does not match explicit allocations; overpayment requires a separate approved adjustment");
    if(excess){
@@ -75,7 +77,8 @@ export function replayV3DebtEvents(obligations,events,{ownerId,asOfDate}){
     else personalEntries.push(v3ExcessPersonalEntry(e));
    }
   }else if(e.kind==="offset"){
-   if(recv!==pay||recv===0||e.cashMinor!==0||e.method!==null||e.direction!==null)throw Error("Offset must match equal opposite debts without cash");
+   if(nativePlan){fxAdjustments.push(v3NativeFxAdjustment(e));}
+   else if(recv!==pay||recv===0||e.cashMinor!==0||e.method!==null||e.direction!==null)throw Error("Offset must match equal opposite debts without cash");
   }else if(e.kind==="reverse"){
    const target=history.get(v3Uuid(e.reversesEventId,"reversed event ID"));
    if(!target||["reverse","denominate"].includes(target.event.kind)||reversed.has(target.event.id)||target.event.contactId!==e.contactId||e.date<target.event.date)throw Error("Invalid settlement reversal");
@@ -91,10 +94,12 @@ export function replayV3DebtEvents(obligations,events,{ownerId,asOfDate}){
    }
    reversed.add(target.event.id);restore=true;method=target.method;
   }else throw Error("Unsupported debt operation");
+  const nominalTerms=restore?nativeRestore:native;
+  const nominalByKey=nominalTerms?.allocations?new Map(nominalTerms.allocations.map(a=>[a.debtKey,a.foreignMinor])):null;
   for(const {d,minor} of changes){
    const next=safe(d.outstandingMinor+(restore?minor:-minor),"Outstanding debt");
    if(next<0||next>d.originalMinor)throw Error("Debt overpayment or invalid reversal");
-   const terms=d.native;if(terms){const qty=safe(terms.outstandingMinor+(restore?nativeRestore.foreignMinor:-native.foreignMinor),"Native outstanding");if(qty<0||qty>terms.originalMinor||(qty===0)!==(next===0))throw Error("Native reversal or repayment violates principal conservation");debts.set(d.key,{...d,outstandingMinor:next,version:safe(d.version+1,"Debt version"),native:{...terms,outstandingMinor:qty}});}else debts.set(d.key,{...d,outstandingMinor:next,version:safe(d.version+1,"Debt version")});touched.add(d.key);
+   const terms=d.native;if(terms){const nominal=positive(nominalByKey?nominalByKey.get(d.key):nominalTerms?.foreignMinor,"Native nominal allocation");const qty=safe(terms.outstandingMinor+(restore?nominal:-nominal),"Native outstanding");if(qty<0||qty>terms.originalMinor||(qty===0)!==(next===0))throw Error("Native reversal or repayment violates principal conservation");debts.set(d.key,{...d,outstandingMinor:next,version:safe(d.version+1,"Debt version"),native:{...terms,outstandingMinor:qty}});}else debts.set(d.key,{...d,outstandingMinor:next,version:safe(d.version+1,"Debt version")});touched.add(d.key);
   }
   if(e.cashMinor!==0)cashMovements.push({sourceType:"debt-event",sourceId:e.id,key:"debt-event:"+e.id,ownerId,date:e.date,currency:"MYR",method,minor:e.cashMinor,kind:e.kind==="reverse"?"settlement-reversal":"settlement"});
   history.set(e.id,{event:structuredClone(e),method,cashMinor:e.cashMinor});operations.add(e.operationId);
