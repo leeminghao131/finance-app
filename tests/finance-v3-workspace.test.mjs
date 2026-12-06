@@ -289,3 +289,32 @@ test("Encrypted refund persists before RPC, survives lost ACK and verified snaps
  const confirmed=(await w.readConfirmed()).snapshot;assert.equal(confirmed.refunds.length,1);assert.equal(confirmed.debt.obligations.find(d=>d.sourceType==="refund").outstandingMinor,7000);
  await assert.rejects(w.update({...next,refunds:[]}),/regressed/);w.lock();
 });
+
+test("Original Activity reassociation preserves all financial fields, stable ID and encrypted retry",async()=>{
+ const a={id:aid,userId:ownerId,title:"Trip A",budget:500,status:"planned",startedOn:null,endedOn:null,version:1,plannedMonth:"2027-06",plannedOn:null,defaultCurrency:"MYR",contactIds:[]};
+ const b={...a,id:uid(996),title:"Trip B"};
+ const row={id:"9007199254740993",version:1,deleted_at:null,type:"expense",amount:24.55,category:"交通",method:"BANK",note:"Synthetic FX prepayment",date,fx_currency:"CNY",fx_amount:49.10,fx_rate:0.5};
+ const start={...originalBase,legacy:{...originalBase.legacy,records:[row],activities:[a,b],settingsRow:{opening_balances:{BANK:1000}}}};
+ let current=start;const linkId=uid(997),commands=[],acks=[];
+ for(const [j,selection] of [{mode:"explicit",activityId:a.id},{mode:"explicit",activityId:b.id},{mode:"exclude"},{mode:"explicit",activityId:a.id}].entries()){
+  const p=buildV3LegacyOperation({snapshot:current,kind:"record.relink",operationId:uid(1000+j),entityId:row.id,activitySelection:selection});
+  const before=originalV3EntityState("record",current.legacy.records[0]),after={...before,version:before.version+1};
+  const linkAfter={id:linkId,activityId:p.activityId??p.value.activityId,version:(p.value?.version??0)+1,removed:p.activityId===null};
+  const ack={...originalReceipt(p,before,after,p.activityId===null?null:linkId),result:{...originalReceipt(p,before,after,p.activityId===null?null:linkId).result,linkBefore:p.value,linkAfter}};
+  verifyV3LegacyReceipt(p,ack,ownerId);commands.push(p);acks.push(ack);
+  const nextLink={id:linkId,userId:ownerId,recordId:row.id,activityId:linkAfter.activityId,version:linkAfter.version,removedAt:linkAfter.removed?stamp:null};
+  current={...current,legacyOperations:[...current.legacyOperations,ack],legacy:{...current.legacy,records:[{...row,version:after.version}],activityLinks:[nextLink]}};
+  verifyV3LegacyHistory(current.legacyOperations,{ownerId,legacy:current.legacy});
+  const m=deriveV3ReportContext(current).model;assert.equal(m.personal.expenseMinor,2455);assert.equal(m.totalBalanceMinor,97545);
+  assert.equal(m.personalEntries[0].activityId,p.activityId);
+ }
+ assert.deepEqual(current.legacy.records[0],{...row,version:5});
+ assert.throws(()=>verifyV3LegacyHistory(current.legacyOperations,{ownerId,legacy:{...current.legacy,activityLinks:[{...current.legacy.activityLinks[0],version:1}]}}),/regressed/);
+ assert.throws(()=>buildV3LegacyOperation({snapshot:current,kind:"record.relink",operationId:uid(1005),entityId:row.id,activitySelection:{mode:"explicit",activityId:a.id}}),/unchanged/);
+ let calls=0;const storage=store(),client={supabaseUrl:FINANCE_TEST_PROJECT_URL,auth:{getUser:async()=>({data:{user:{id:ownerId}}})},rpc:async(name,{p_payload})=>{assert.equal(name,"finance_v3_apply_legacy_operation");assert.deepEqual(p_payload,commands[0]);calls++;return {data:acks[0]};}};
+ const w=createV3Workspace({client,target:"test",ownerId,store:storage,cryptoProvider:webcrypto,ownerIsCurrent:()=>true,now});
+ await w.unlock({passphrase,snapshot:start});await w.enqueueOffline({kind:commands[0].kind,id:commands[0].operationId,intent:commands[0]});
+ assert.equal(calls,0);assert.equal((await w.sync()).status,"synced");
+ const fresh={...start,legacyOperations:[acks[0]],legacy:{...start.legacy,records:[{...row,version:2}],activityLinks:[{id:linkId,userId:ownerId,recordId:row.id,activityId:a.id,version:1,removedAt:null}]}};
+ assert.equal((await w.update(fresh)).hasUnconfirmed,false);assert.equal(calls,1);w.lock();
+});
