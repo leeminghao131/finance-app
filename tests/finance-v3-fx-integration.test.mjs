@@ -557,3 +557,34 @@ test("Wallet-only unified dashboard shows actual book assets without inventing i
  assert.equal(d.period.personal.incomeMinor,0);assert.equal(d.period.personal.expenseMinor,0);
  assert.equal(d.today.count,0);assert.equal(d.budget.expenseMinor,0);
 });
+
+import {buildV3SettingsOperation,verifyV3SettingsReceipt,verifyV3SettingsHistory} from "../src/financeV3SettingsService.js";
+test("Custom options, savings and saved filters use immutable versioned settings without changing money",async()=>{
+ let s={...snapshot(),settingsAuthority:1,settingsOperations:[]};
+ s={...s,legacy:{...s.legacy,settingsRow:{...s.legacy.settingsRow,version:1}}};
+ const before=deriveV3ReportContext(s),cases=[
+ ["options.custom","custom_options",{expenseCategories:["旅行"],incomeCategories:["Bonus"],expenseMethods:["Travel card"],incomeMethods:["Travel card"]}],
+ ["goals.savings","savings_goals",[{id:"synthetic-goal",title:"Trip",target:"3000",saved:"100",deadline:"2027-06-01",savedMode:"auto",budgetMultiplier:"2"}]],
+ ["filters.saved","saved_filters",[{id:"synthetic-filter",name:"Food",filters:{from:date,to:asOfDate,type:"expense",categories:["饮食"],methods:["BANK"],min:"10",max:"",keyword:"",sort:"newest"}}]]
+ ];
+ for(const [i,[kind,field,value]] of cases.entries()){
+  const p=buildV3SettingsOperation({snapshot:s,kind,operationId:id(1000+i),value});
+  const ack=verifyV3SettingsReceipt(p,{status:"committed",ownerId,operationId:p.operationId,payload:p,result:{version:p.expectedVersion+1,kind,month:null,value:p.value}},ownerId);
+  const next={...s,legacy:{...s.legacy,settingsRow:{...s.legacy.settingsRow,[field]:p.value,version:ack.result.version}},settingsOperations:[...s.settingsOperations,ack]};
+  verifyV3SettingsHistory(next.settingsOperations,{ownerId,legacy:next.legacy});
+  let j=createV3OfflineJournal({ownerId,confirmedSnapshot:s});
+  j=await enqueueV3OfflineOperation(j,{kind,id:p.operationId,intent:p,cryptoProvider:webcrypto});
+  const claim=claimV3OfflineOperation(j,{leaseId:id(1010+i),now:Date.parse(stamp)});
+  j=await confirmV3OfflineOperation(claim.journal,{id:p.operationId,leaseId:id(1010+i),receipt:ack,cryptoProvider:webcrypto});
+  j=reconcileV3OfflineSnapshot(j,next);assert.equal(inspectV3OfflineQueue(j).hasUnconfirmed,false);
+  s=next;
+ }
+ const after=deriveV3ReportContext(s);
+ assert.equal(after.model.totalBalanceMinor,before.model.totalBalanceMinor);
+ assert.equal(after.model.personal.expenseMinor,before.model.personal.expenseMinor);
+ assert.deepEqual(s.legacy.settingsRow.custom_options,cases[0][2]);
+ assert.equal(s.legacy.settingsRow.savings_goals[0].target,3000);
+ assert.equal(s.legacy.settingsRow.saved_filters[0].filters.min,"10.00");
+ assert.equal(v3SearchTransactions(after,s.legacy.settingsRow.saved_filters[0].filters).length,1);
+ assert.throws(()=>buildV3SettingsOperation({snapshot:s,kind:"options.custom",operationId:id(1020),value:{...cases[0][2],expenseMethods:["X","X"]}}),/duplicate custom option/);
+});
