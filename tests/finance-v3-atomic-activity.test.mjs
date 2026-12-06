@@ -25,7 +25,7 @@ const eventDate="2026-12-01";
 const payload={schemaVersion:1,kind:"split.create",ownerId,splitId:uid(11),expectedVersion:0,date:eventDate,currency:"MYR",category:"饮食",note:"Synthetic",totalMinor:20000,participantIds:["self",friend],selfId:"self",rule:{mode:"custom",allocations:[{participantId:"self",minor:6000},{participantId:friend,minor:14000}]},payments:[{id:uid(13),payerId:"self",methodId:"BANK",minor:20000}],funding:[{paymentId:uid(13),participantId:"self",minor:6000},{paymentId:uid(13),participantId:friend,minor:14000}],activityMode:"explicit",activityId,activityVersion:1};
 async function raw(status=finished){
  const split={id:payload.splitId,user_id:ownerId,operation_id:uid(12),version:1,expense_date:eventDate,payload,computed:previewV3Split(payload),fingerprint:await fingerprintV3Command({payload},webcrypto),created_at:stamp};
- const sources={records:[record],transfers:[transfer],activities:[status],activityLinks:[link],claims:[],repayments:[],monthRows:[],contacts:[contact],splits:[split],debtEvents:[],activityOperations:[rawActivityOp],debtStates:[],settingsRow:null};
+ const sources={records:[record],transfers:[transfer],activities:[status],activityLinks:[link],claims:[],repayments:[],monthRows:[],contacts:[contact],splits:[split],debtEvents:[],activityOperations:[rawActivityOp],debtStates:[],receipts:[],settingsRow:null};
  const counts=Object.fromEntries(Object.entries(sources).map(([k,v])=>[k,Array.isArray(v)?v.length:v===null?0:1]));
  return structuredClone({schemaVersion:1,ownerId,asOfDate:date,sources,counts});
 }
