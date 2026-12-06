@@ -30,7 +30,7 @@ export default function FinanceV3SettlementEditor({snapshot,methods,onSubmit,dis
  }
  return <section className="space-y-3 rounded-2xl border bg-white p-4 text-slate-900">
  <h3 className="font-bold">{t("债务结算操作","Debt settlement operations")}</h3>
- <p className="text-xs text-amber-800">{t("仅 TEST 内部开发。结算、抵消和反向撤销不会作为普通收入或支出。退款及超额还款尚未开放。","Internal TEST only. Settlement, offset and reversal do not create ordinary income/expense. Refunds and overpayments are not enabled.")}</p>
+ <p className="text-xs text-amber-800">{t("仅 TEST 内部开发。结算、抵消和反向撤销不会作为普通收入或支出。MYR 商家退款使用独立入口；超额还款尚未开放。","Internal TEST only. Settlement, offset and reversal do not create ordinary income/expense. MYR merchant refunds use a separate entry; overpayments are not yet enabled.")}</p>
  <fieldset disabled={locked} className="grid gap-2 sm:grid-cols-2">
  <label>{t("联系人","Contact")}<select className={input} value={contactId} onChange={e=>edit(()=>{setContact(e.target.value);setAmounts({});setReverse("");})}><option value="">{t("请选择","Choose")}</option>{snapshot.contacts.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
  <label>{t("操作","Operation")}<select className={input} value={kind} onChange={e=>edit(()=>{setKind(e.target.value);setAmounts({});setReverse("");})}><option value="">{t("请选择","Choose")}</option><option value="settlement">{t("实际收款／付款","Cash settlement")}</option><option value="offset">{t("无现金抵消","Non-cash offset")}</option><option value="reverse">{t("反向撤销原结算","Reverse settlement")}</option></select></label>
