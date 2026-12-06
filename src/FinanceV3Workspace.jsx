@@ -14,6 +14,11 @@ export default function FinanceV3Workspace({client,ownerId,cloudSnapshot,ownerIs
  const controller=useRef(null),alive=useRef(true),ownerRef=useRef(ownerIsCurrent);
  const offline=!cloudSnapshot||!online;
  const snapshot=offline?cachedSnapshot:cloudSnapshot;
+ // Never use the parent\u2019s potentially stale account options offline.
+ const options=snapshot?.legacy.settingsRow?.custom_options??{};
+ const safeStrings=v=>Array.isArray(v)?v.filter(x=>typeof x==="string"&&x.trim()===x&&x.length>0):[];
+ const usableCategories=offline?[...new Set(["饮食","教育","住房","日用","交通","娱乐","运动","医疗","美容",...safeStrings(options.expenseCategories)])]:categories;
+ const usableMethods=offline?[...new Set(["TNG","CASH","BANK","GRAB PAY",...safeStrings(options.expenseMethods),...safeStrings(options.incomeMethods)])]:methods;
  ownerRef.current=ownerIsCurrent;
  const safe=()=>alive.current&&ownerRef.current();
  useEffect(()=>{alive.current=true;return()=>{alive.current=false;controller.current?.lock();controller.current=null;};},[]);
@@ -21,6 +26,7 @@ export default function FinanceV3Workspace({client,ownerId,cloudSnapshot,ownerIs
  useEffect(()=>{const change=()=>setOnline(navigator.onLine);window.addEventListener("online",change);window.addEventListener("offline",change);return()=>{window.removeEventListener("online",change);window.removeEventListener("offline",change);};},[]);
  useEffect(()=>{if(!unlocked||!leaseExpiresAt)return;const check=()=>{if(Date.now()>=leaseExpiresAt){controller.current?.lock();controller.current=null;setUnlocked(false);setCachedSnapshot(null);setQueue(null);setMessage(t("本机离线授权已过期，请联网验证后解锁。","Local offline authorization expired; verify online before unlocking."));}};check();const id=window.setInterval(check,15000);window.addEventListener("focus",check);return()=>{window.clearInterval(id);window.removeEventListener("focus",check);};},[unlocked,leaseExpiresAt,language]);
  const blocked=disabled||busy||!unlocked||!snapshot||queue?.hasUnconfirmed!==false||(offline&&online);
+ const pendingRef=useRef(false),autoAttemptRef=useRef(null);
  async function unlock(){
   if(busy||disabled||!safe()||passphrase.length<12)return;
   setBusy(true);setMessage("");
@@ -50,8 +56,8 @@ export default function FinanceV3Workspace({client,ownerId,cloudSnapshot,ownerIs
   return q;
  }
  async function submit(kind,id,intent){
-  if(blocked||!safe()||!controller.current)throw Error("Unlock and resolve existing operations first");
-  setBusy(true);setMessage("");
+  if(blocked||pendingRef.current||!safe()||!controller.current)throw Error("Unlock and resolve existing operations first");
+  pendingRef.current=true;setBusy(true);setMessage("");
   try{
    const q=offline?await controller.current.enqueueOffline({kind,id,intent}):await controller.current.enqueue({kind,id,intent,snapshot});if(!safe())throw Error("Workspace owner changed");setQueue(q);
    if(offline){setMessage(t("已加密保存至本机，尚未写入云端；已确认余额不包含这笔操作。","Encrypted locally, not committed to cloud. Confirmed balances exclude this operation."));return {status:"pending"};}
@@ -59,14 +65,17 @@ export default function FinanceV3Workspace({client,ownerId,cloudSnapshot,ownerIs
   }catch(e){
    if(safe()){try{setQueue(await controller.current.inspect());}catch{}setMessage(e.message||String(e));}
    throw e;
-  }finally{if(safe())setBusy(false);}
+  }finally{pendingRef.current=false;if(safe())setBusy(false);}
  }
  async function manualSync(){
-  if(disabled||busy||!unlocked||!safe()||!online)return;
-  setBusy(true);setMessage("");
+  if(disabled||busy||pendingRef.current||!unlocked||!safe()||!online)return;
+  pendingRef.current=true;setBusy(true);setMessage("");
   try{await synchronize();if(safe()){setMessage(t("同步核对完成。","Synchronization verified."));setMode("review");setSplitRevision(n=>n+1);}}
-  catch(e){if(safe())setMessage(e.message||String(e));}finally{if(safe())setBusy(false);}
+  catch(e){if(safe())setMessage(e.message||String(e));}finally{pendingRef.current=false;if(safe())setBusy(false);}
  }
+ // Only one automatic attempt for a pending operation on verified reconnect;
+ // transport failures remain pending for an explicit retry, never a tight loop.
+ useEffect(()=>{if(!online){autoAttemptRef.current=null;return;}if(!unlocked||!cloudSnapshot||disabled||busy||pendingRef.current)return;const op=queue?.outstanding.find(o=>o.status==="pending");if(!op||autoAttemptRef.current===op.id)return;autoAttemptRef.current=op.id;void manualSync();},[online,unlocked,cloudSnapshot,disabled,busy,queue]);
  async function retryFailed(id){
   if(disabled||busy||!unlocked||!safe()||!online)return;
   setBusy(true);
@@ -99,9 +108,9 @@ export default function FinanceV3Workspace({client,ownerId,cloudSnapshot,ownerIs
  {snapshot&&<><div className="flex flex-wrap gap-2">{[["review",t("核对与资料","Review and data")],["split",t("新增分账","New split")],["activity",t("活动管理","Manage Activities")],["debt",t("债务结算","Settle debts")]].map(([k,v])=><button key={k} type="button" className={btn+(mode===k?" ring-2 ring-blue-500":"")} disabled={busy||disabled} onClick={()=>setMode(k)}>{v}</button>)}</div>
  <div hidden={disabled||mode!=="review"}><FinanceV3ReviewPanel snapshot={snapshot} guarded disabled={blocked||offline} ownerIsCurrent={safe} selectedDebtKey={selectedDebtKey} debtOpenRequest={debtOpenRequest} onCreateContact={onCreateContact} onChangeContact={onChangeContact} onChangeDebtState={(debtKey,patch)=>import("./financeV3DebtState.js").then(({buildV3DebtStateCommand})=>{const command=buildV3DebtStateCommand({snapshot,debtKey,operationId:crypto.randomUUID(),...patch});return submit("debt.state",command.operationId,command);})} receiptActions={receiptActions}/></div>
  <React.Suspense fallback={<p role="status">Loading...</p>}>
- {mode==="split"&&<SplitEditor key={splitRevision} snapshot={snapshot} form={{date:snapshot.asOfDate,category:categories[0],note:"",amount:""}} categories={categories} methods={methods} disabled={blocked} writeEnabled={true} onConfirm={cmd=>submit("split.create",cmd.operationId,cmd.payload)} onClose={()=>{setMode("review");setSplitRevision(n=>n+1);}}/>}
+ {mode==="split"&&<SplitEditor key={splitRevision} snapshot={snapshot} form={{date:snapshot.asOfDate,category:usableCategories[0],note:"",amount:""}} categories={usableCategories} methods={usableMethods} disabled={blocked} writeEnabled={true} onConfirm={cmd=>submit("split.create",cmd.operationId,cmd.payload)} onClose={()=>{setMode("review");setSplitRevision(n=>n+1);}}/>}
  {mode==="activity"&&<ActivityEditor snapshot={snapshot} disabled={blocked} onSubmit={cmd=>submit(cmd.kind,cmd.operationId,cmd)}/>}
- {mode==="debt"&&<SettlementEditor snapshot={snapshot} methods={methods} disabled={blocked} onSubmit={e=>submit("debt.append",e.operationId,e)}/>}
+ {mode==="debt"&&<SettlementEditor snapshot={snapshot} methods={usableMethods} disabled={blocked} onSubmit={e=>submit("debt.append",e.operationId,e)}/>}
  </React.Suspense></>}
  {message&&<p role="status" className="rounded-xl bg-slate-100 p-3 text-sm">{message}</p>}
  </div>;
