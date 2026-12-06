@@ -15,12 +15,13 @@ const same=(a,b)=>canonical(a)===canonical(b);
 const sum=xs=>xs.reduce((n,x)=>{const v=n+x;if(!Number.isSafeInteger(v))throw Error("Wallet total exceeds precision");return v;},0);
 export function validateV3WalletCommand(p,ownerId){
  v3Uuid(ownerId,"owner ID");
- if(!exact(p,["ownerId","operationId","kind","currency","expectedVersion","date","foreignMinor","myrMinor","method","category","note","activityMode","activityId","activityVersion"])||p.ownerId!==ownerId||!["wallet.acquire","wallet.spend","wallet.exchange-back"].includes(p.kind)||!Object.hasOwn(V3_FX_DIGITS,p.currency)||!money(p.expectedVersion)||p.expectedVersion>=MAX||!money(p.foreignMinor,1)||typeof p.note!=="string"||[...p.note].length>1000)throw Error("Invalid foreign cash command");
+ if(!exact(p,["ownerId","operationId","kind","currency","expectedVersion","date","foreignMinor","myrMinor","method","category","note","activityMode","activityId","activityVersion"])||p.ownerId!==ownerId||!["wallet.acquire","wallet.spend","wallet.exchange-back","wallet.refund"].includes(p.kind)||!Object.hasOwn(V3_FX_DIGITS,p.currency)||!money(p.expectedVersion)||p.expectedVersion>=MAX||!money(p.foreignMinor,1)||typeof p.note!=="string"||[...p.note].length>1000)throw Error("Invalid foreign cash command");
  v3Uuid(p.operationId,"operation ID");requireCalendarDate(p.date);validateV3SplitActivityFields(p);
  if(p.kind!=="wallet.spend"&&(p.activityMode!=="exclude"||p.activityId!==null))throw Error("Exchange cannot be associated as expense");
  if(p.kind==="wallet.spend"){
   if(p.method!==null||p.myrMinor!==null||!text(p.category,120))throw Error("Foreign cash spending needs expense category, not MYR debit");
- }else if(p.category!==null||!text(p.method,120)||!money(p.myrMinor,p.kind==="wallet.acquire"?1:0))throw Error("Exchange requires actual MYR account and amount, not expense category");
+ }else if(p.kind==="wallet.refund"){if(p.category!==null||p.method!==null||!money(p.myrMinor,1)||!/^Linked refund: [0-9a-f-]{36}$/.test(p.note))throw Error("Invalid linked foreign wallet refund");}
+ else if(p.category!==null||!text(p.method,120)||!money(p.myrMinor,p.kind==="wallet.acquire"?1:0))throw Error("Exchange requires actual MYR account and amount, not expense category");
  return structuredClone(p);
 }
 const empty=currency=>({currency,foreignMinor:0,costMinor:0,version:0,lastDate:null});
@@ -30,8 +31,8 @@ export function computeV3WalletOperation(p,before,{ownerId,asOfDate}){
  if(!exact(before,["currency","foreignMinor","costMinor","version","lastDate"])||before.currency!==p.currency||!money(before.foreignMinor)||!money(before.costMinor)||!money(before.version)||before.version!==p.expectedVersion||before.foreignMinor===0&&before.costMinor!==0||before.version===0&&(before.lastDate!==null||before.foreignMinor!==0||before.costMinor!==0)||before.version>0&&!before.lastDate)throw Error("Foreign cash revision or opening balance conflict");
  if(before.lastDate)requireCalendarDate(before.lastDate);
  if(p.date>asOfDate||before.lastDate&&p.date<before.lastDate)throw Error("Foreign cash operations must follow actual chronological dates");
- const r=p.kind==="wallet.acquire"?acquireV3ForeignCash(before,{foreignMinor:p.foreignMinor,myrCostMinor:p.myrMinor}):disposeV3ForeignCash(before,{foreignMinor:p.foreignMinor,myrReceivedMinor:p.myrMinor,kind:p.kind==="wallet.spend"?"spend":"exchange-back"});
- return {before:structuredClone(before),after:{...r.state,version:before.version+1,lastDate:p.date},myrCashDeltaMinor:r.myrCashDeltaMinor,bookCostReleasedMinor:r.bookCostReleasedMinor??0,personalExpenseMinor:r.personalExpenseMinor??0,realizedFxDeltaMinor:r.realizedFxDeltaMinor??0};
+ const r=["wallet.acquire","wallet.refund"].includes(p.kind)?acquireV3ForeignCash(before,{foreignMinor:p.foreignMinor,myrCostMinor:p.myrMinor}):disposeV3ForeignCash(before,{foreignMinor:p.foreignMinor,myrReceivedMinor:p.myrMinor,kind:p.kind==="wallet.spend"?"spend":"exchange-back"});
+ return {before:structuredClone(before),after:{...r.state,version:before.version+1,lastDate:p.date},myrCashDeltaMinor:p.kind==="wallet.refund"?0:r.myrCashDeltaMinor,bookCostReleasedMinor:r.bookCostReleasedMinor??0,personalExpenseMinor:r.personalExpenseMinor??0,realizedFxDeltaMinor:r.realizedFxDeltaMinor??0};
 }
 export function verifyV3WalletReceipt(p,r,ownerId){
  const cmd=validateV3WalletCommand(p,ownerId);
@@ -59,8 +60,9 @@ export function projectV3Wallet(rows,{ownerId,asOfDate,activities=[]}){
  }
  const wallets=[...states.values()];
  const bookCostMinor=sum(wallets.map(w=>w.costMinor)),myrCashDeltaMinor=sum(cashMovements.map(m=>m.minor)),expenseMinor=sum(personalEntries.map(r=>r.minor)),realizedFxMinor=sum(events.map(e=>e.computed.realizedFxDeltaMinor));
- if(bookCostMinor+myrCashDeltaMinor!==realizedFxMinor-expenseMinor)throw Error("Foreign cash conservation failure");
- return {events,wallets,bookCostMinor,myrCashDeltaMinor,expenseMinor,realizedFxMinor,cashMovements,personalEntries};
+ const linkedRefundBookMinor=sum(events.filter(e=>e.payload.kind==="wallet.refund").map(e=>e.payload.myrMinor));
+ if(bookCostMinor+myrCashDeltaMinor!==realizedFxMinor-expenseMinor+linkedRefundBookMinor)throw Error("Foreign cash conservation failure");
+ return {events,wallets,bookCostMinor,myrCashDeltaMinor,expenseMinor,realizedFxMinor,cashMovements,personalEntries,linkedRefundBookMinor};
 }
 export function buildV3WalletCommand(draft,snapshot){
  if(snapshot?.walletAuthority!==1||snapshot.ownerId!==draft.ownerId)throw Error("Complete confirmed foreign cash snapshot required");
@@ -78,7 +80,7 @@ export async function submitV3WalletTest(client,{target,ownerId,command}){
 }
 
 // Atomic split wallet spend is a physical asset debit, not a second expense.
-export function reconcileV3WalletSplitFunding(wallet,splits){
+export function reconcileV3WalletSplitFunding(wallet,splits,refunds=[]){
  const linked=new Set();let linkedBookMinor=0;
  const byId=new Map(wallet.events.map(e=>[e.operationId,e]));
  for(const s of splits){
@@ -87,5 +89,13 @@ export function reconcileV3WalletSplitFunding(wallet,splits){
   if(!e||!pay||!cost||linked.has(e.operationId)||e.operationId===s.operationId||e.ownerId!==s.ownerId||e.payload.kind!=="wallet.spend"||e.payload.expectedVersion!==w.expectedVersion||e.payload.currency!==p.fx.currency||e.payload.foreignMinor!==pay.minor||e.payload.date!==p.date||e.payload.category!==p.category||e.payload.note!=="Linked split: "+s.id||e.payload.activityMode!=="exclude"||e.computed.bookCostReleasedMinor!==cost.minor||e.computed.personalExpenseMinor!==cost.minor)throw Error("Missing or mismatched atomic split wallet funding");
   linked.add(e.operationId);linkedBookMinor+=cost.minor;if(!Number.isSafeInteger(linkedBookMinor))throw Error("Linked wallet total exceeds precision");
  }
- return {...wallet,linkedSplitPaymentIds:[...linked],linkedBookMinor,personalEntries:wallet.personalEntries.filter(e=>!linked.has(e.sourceId)),expenseMinor:wallet.expenseMinor-linkedBookMinor};
+ const refundIds=new Set();
+ for(const r of refunds){
+  const p=r.payload,w=p.walletFunding;if(!w)continue;
+  const e=byId.get(r.refundId);
+  if(!e||refundIds.has(e.operationId)||linked.has(e.operationId)||e.ownerId!==r.ownerId||e.payload.kind!=="wallet.refund"||e.payload.expectedVersion!==w.expectedVersion||e.payload.currency!==p.fx.currency||e.payload.foreignMinor!==p.originalMinor||e.payload.myrMinor!==p.totalMinor||e.payload.date!==p.date||e.payload.note!=="Linked refund: "+r.refundId||e.payload.activityMode!=="exclude")throw Error("Missing or mismatched atomic wallet refund");
+  refundIds.add(e.operationId);
+ }
+ if(wallet.events.some(e=>e.payload.kind==="wallet.refund"&&!refundIds.has(e.operationId)))throw Error("Missing linked refund authority");
+ return {...wallet,linkedRefundIds:[...refundIds],linkedSplitPaymentIds:[...linked],linkedBookMinor,personalEntries:wallet.personalEntries.filter(e=>!linked.has(e.sourceId)),expenseMinor:wallet.expenseMinor-linkedBookMinor};
 }
