@@ -99,3 +99,29 @@ test("Conflict resolution keeps original rejected intent, requires confirmation,
  await assert.rejects(w.update({...base,activityOperations:[receipt(plan)],legacy:{...base.legacy,activities:[planned]}}),/abandoned operation appeared/);
  w.lock();
 });
+
+test("Known owner can unlock an existing lease offline, hydrate confirmed balances and stage exact intent without any network call",async()=>{
+ const storage=store();let network=true,checks=0,calls=0,time=1796515200000;
+ const client={supabaseUrl:FINANCE_TEST_PROJECT_URL,auth:{getUser:async()=>{checks++;if(!network)throw Error("offline");return {data:{user:{id:ownerId}}};}},rpc:async(name,{p_payload})=>{calls++;if(!network)throw Error("offline");assert.equal(name,"finance_v3_append_debt_event");return {data:{status:"committed",ownerId,id:p_payload.id,operationId:p_payload.operationId,sequence:p_payload.sequence,payload:p_payload}};}};
+ const make=()=>createV3Workspace({client,target:"test",ownerId,store:storage,cryptoProvider:webcrypto,ownerIsCurrent:()=>true,now:()=>time});
+ let w=make();
+ await assert.rejects(w.unlockOffline({passphrase}),/Invalid encrypted/);
+ await w.unlock({passphrase,snapshot});w.lock();network=false;
+ const before=checks;w=make();
+ const local=await w.unlockOffline({passphrase});
+ assert.equal(checks,before);assert.equal(local.snapshot.asOfDate,date);assert.equal(local.snapshot.debt.obligations.find(d=>d.key===receive.key).outstandingMinor,14000);
+ const event=buildV3SettlementDraft(draft,{snapshot:local.snapshot,methods:["BANK"]});
+ assert.equal((await w.enqueueOffline({kind:"debt.append",id:event.operationId,intent:event})).pendingCount,1);
+ assert.equal(calls,0);assert.equal(checks,before);
+ const unchanged=await w.readConfirmed();assert.equal(unchanged.snapshot.debt.obligations.find(d=>d.key===receive.key).outstandingMinor,14000);
+ assert.equal(unchanged.queue.lastSyncAt,local.queue.lastSyncAt);
+ w.lock();w=make();
+ assert.equal((await w.unlockOffline({passphrase})).queue.pendingCount,1);
+ await assert.rejects(w.sync(),/offline/);assert.equal(calls,0);
+ network=true;
+ assert.equal((await w.sync()).status,"synced");assert.equal(calls,1);
+ assert.equal((await w.update(withDebt({...snapshot,debtEvents:[event]}))).hasUnconfirmed,false);
+ assert.equal((await w.readConfirmed()).snapshot.debt.obligations.find(d=>d.key===receive.key).outstandingMinor,9000);
+ w.lock();time+=7*86400000;network=false;w=make();
+ await assert.rejects(w.unlockOffline({passphrase}),/expired/);w.lock();
+});
