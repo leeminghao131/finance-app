@@ -3,6 +3,7 @@
 // No localStorage, network, authentication bypass, or actual financial writes.
 import {v3Uuid,validateV3Participants} from "./financeV3Contacts.js";
 import {previewV3Split} from "./financeV3SplitCore.js";
+import {deriveV3FxBill,V3_FX_DIGITS} from "./financeV3FxSplit.js";
 import {requireCalendarDate} from "./financeCalendar.js";
 import {freezeV3SplitActivity} from "./financeV3Activity.js";
 
@@ -49,7 +50,8 @@ export function buildV3SplitCreateCommand(draft,{ownerId,contactRows,methodIds,c
  v3Uuid(ownerId,"owner ID");
  if(draft?.ownerId!==ownerId)throw Error("Split owner mismatch");
  // MYR-only creation protocol until FX confirmation and activity linkage are integrated.
- if(draft.currency!=="MYR")throw Error("Foreign-currency persistence not implemented");
+ if(draft.currency!=="MYR"&&(!Object.hasOwn(V3_FX_DIGITS,draft.currency)||!draft.fx))throw Error("Foreign-currency persistence requires complete FX evidence");
+ if(draft.currency==="MYR"&&draft.fx)throw Error("MYR does not require FX evidence");
  if(draft.activityId!=null)throw Error("Activity linkage not implemented through raw ID; select association explicitly");
  const association=Array.isArray(activities)?freezeV3SplitActivity({ownerId,activities,selection:draft.activitySelection??{mode:"auto"}}):null;
  if(draft.activitySelection&&!association)throw Error("Complete Activity snapshot required");
@@ -68,6 +70,12 @@ export function buildV3SplitCreateCommand(draft,{ownerId,contactRows,methodIds,c
  }),r=>r.id);
  const funding=sorted(list(draft.funding,"funding allocations",20000).map(f=>({paymentId:v3Uuid(f.paymentId,"payment ID"),participantId:text(f.participantId,"participant"),minor:minor(f.minor,"funding")})),r=>canonical([r.paymentId,r.participantId]));
  const payload={schemaVersion:1,kind:"split.create",ownerId,splitId:v3Uuid(draft.splitId,"split ID"),expectedVersion:0,date,currency:"MYR",category,note:draft.note===""?"":text(draft.note??"","note",1000),totalMinor:minor(draft.totalMinor,"bill"),participantIds,selfId:"self",rule:ruleData(draft.rule),payments,funding,...(association??{})};
+ if(draft.currency!=="MYR"){
+  if(!association)throw Error("Complete Activity snapshot required for FX");
+  const fx={currency:draft.currency,rate:draft.fx.rate,rateDate:draft.fx.rateDate,source:draft.fx.source,totalMinor:payload.totalMinor,rule:payload.rule,payments:payload.payments,funding:payload.funding,costs:sorted(structuredClone(draft.fx.costs),r=>r.paymentId),settlementCurrency:"MYR"};
+  const derived=deriveV3FxBill(fx,participantIds,date);
+  Object.assign(payload,derived.matrix,{fx});
+ }
  const computed=previewV3Split(payload);
  return {operationId:v3Uuid(draft.operationId,"operation ID"),payload,computed};
 }
