@@ -4,13 +4,14 @@
 import {v3Uuid} from "./financeV3Contacts.js";
 import {requireCalendarDate,calendarMonthEnd} from "./financeCalendar.js";
 import {normalizeBudgetsInput} from "./financeInsights.js";
-import {cents} from "./financeStage1Analytics.js";
+import {validateSavingsGoals} from "./financePlanning.js";
+import {cents,validateSavedFilters} from "./financeStage1Analytics.js";
 import {FINANCE_TEST_PROJECT_URL} from "./financeSupabaseTarget.js";
 const MAX=99999999999999,keys=["ownerId","operationId","kind","expectedVersion","month","value"];
 const exact=(v,ks)=>v&&Object.getPrototypeOf(v)===Object.prototype&&Object.keys(v).length===ks.length&&ks.every(k=>Object.hasOwn(v,k));
 const canonical=v=>v===null||typeof v!=="object"?JSON.stringify(v):Array.isArray(v)?"["+v.map(canonical).join(",")+"]":"{"+Object.keys(v).sort().map(k=>JSON.stringify(k)+":"+canonical(v[k])).join(",")+"}";
 const same=(a,b)=>canonical(a)===canonical(b);
-export const V3_SETTINGS_KINDS=["budget.month","budget.template","forecast.plans"];
+export const V3_SETTINGS_KINDS=["budget.month","budget.template","forecast.plans","options.custom","goals.savings","filters.saved"];
 function text(v,max){return typeof v==="string"&&v.trim()===v&&v.length>0&&[...v].length<=max&&!/[\u0000-\u001f\u007f]/u.test(v);}
 function validatedBudget(v){
  if(!v||Object.getPrototypeOf(v)!==Object.prototype||Object.keys(v).length>300)throw Error("Invalid budget object");
@@ -28,19 +29,34 @@ function validatedPlans(v){
  }
  return structuredClone(v);
 }
+export const V3_SETTINGS_FIELDS={"budget.month":"category_budgets","budget.template":"category_budgets","forecast.plans":"forecast_plans","options.custom":"custom_options","goals.savings":"savings_goals","filters.saved":"saved_filters"};
+const optionKeys=["expenseCategories","incomeCategories","expenseMethods","incomeMethods"];
+function validatedOptions(v){
+ if(!exact(v,optionKeys))throw Error("Invalid custom option fields");
+ for(const k of optionKeys){const a=v[k];if(!Array.isArray(a)||a.length>200||a.some(x=>!text(x,100))||new Set(a).size!==a.length)throw Error("Invalid or duplicate custom option");}
+ return structuredClone(v);
+}
+function validatedValue(kind,value){
+ if(kind==="forecast.plans")return validatedPlans(value);
+ if(kind==="options.custom")return validatedOptions(value);
+ if(kind==="goals.savings"){const out=validateSavingsGoals(value);if(out.some(g=>cents(g.target)>MAX||cents(g.saved)>MAX))throw Error("Goal exceeds precision");return out;}
+ if(kind==="filters.saved")return validateSavedFilters(value);
+ return validatedBudget(value);
+}
 export function validateV3SettingsOperation(p,ownerId){
  v3Uuid(ownerId,"owner ID");
  if(!exact(p,keys)||p.ownerId!==ownerId||!V3_SETTINGS_KINDS.includes(p.kind)||!Number.isSafeInteger(p.expectedVersion)||p.expectedVersion<0||p.expectedVersion>=MAX)throw Error("Invalid settings operation");
  v3Uuid(p.operationId,"operation ID");
  if(p.kind==="budget.month"){calendarMonthEnd(p.month);}else if(p.month!==null)throw Error("Unexpected month");
- const value=p.kind==="forecast.plans"?validatedPlans(p.value):validatedBudget(p.value);
+ const value=validatedValue(p.kind,p.value);
+ if(!same(value,p.value))throw Error("Noncanonical settings value");
  return {...structuredClone(p),value};
 }
 export function buildV3SettingsOperation({snapshot,kind,operationId,month=null,value}){
  if(snapshot?.authoritySchema!==1||snapshot.settingsAuthority!==1||!Array.isArray(snapshot.settingsOperations))throw Error("Verified settings authority required");
  const row=kind==="budget.month"?snapshot.legacy.monthRows.find(r=>r.month===month):snapshot.legacy.settingsRow;
  const expectedVersion=row?Number(row.version):0;
- const normalized=kind==="forecast.plans"?validatedPlans(value):validatedBudget(normalizeBudgetsInput(value));
+ const normalized=validatedValue(kind,kind.startsWith("budget.")?normalizeBudgetsInput(value):value);
  return validateV3SettingsOperation({ownerId:snapshot.ownerId,operationId,kind,expectedVersion,month,value:normalized},snapshot.ownerId);
 }
 export function verifyV3SettingsReceipt(p,r,ownerId){
@@ -62,7 +78,7 @@ export function verifyV3SettingsHistory(operations,{ownerId,legacy}){
   if(seen.has(r.operationId)||versions.has(key)||!row||Number(row.version)<r.result.version)throw Error("Settings operation history exceeds current authority");
   // When this operation is the current revision, its changed field MUST match.
   // Later original or V3 writers may legitimately have advanced the version.
-  const field=p.kind==="forecast.plans"?"forecast_plans":"category_budgets";
+  const field=V3_SETTINGS_FIELDS[p.kind];
   if(Number(row.version)===r.result.version&&!same(row[field],r.result.value))throw Error("Settings receipt disagrees with current revision");
   seen.add(r.operationId);versions.add(key);
  }
