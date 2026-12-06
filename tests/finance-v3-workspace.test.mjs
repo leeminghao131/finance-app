@@ -155,3 +155,64 @@ test("Encrypted budget and forecast operations freeze editor revision, persist b
  assert.equal((await w.readConfirmed()).snapshot.legacy.records.length,0);
  w.lock();
 });
+
+import {buildV3LegacyOperation,verifyV3LegacyReceipt,verifyV3LegacyHistory,originalV3EntityState} from "../src/financeV3LegacyService.js";
+import {deriveV3ReportContext} from "../src/financeV3Reports.js";
+const originalBase={...base,legacyOperationAuthority:1,legacyOperations:[]};
+const originalDraft={type:"expense",amount:"100",category:"饮食",method:"BANK",note:"Synthetic original",date};
+const oldId="9007199254740993";
+function originalReceipt(p,before,after,linkId=null){return {status:"committed",ownerId,operationId:p.operationId,payload:p,result:{before,after,activityId:p.activityId,linkId}};}
+function recFromState(a){return {id:a.entityId,version:a.version,deleted_at:a.deleted?stamp:null,type:a.value.type,amount:a.value.amountMinor/100,category:a.value.category,method:a.value.method,note:a.value.note,date:a.value.date,fx_currency:a.fxCurrency};}
+test("Original transaction amount modes preserve integer sen, IDs, Activity choice and reject unsafe edits",()=>{
+ const create=(amount,amountMode,activitySelection={mode:"exclude"})=>buildV3LegacyOperation({snapshot:originalBase,kind:"record.create",operationId:uid(910),draft:{...originalDraft,amount},amountMode,activitySelection});
+ assert.equal(create("100","rm").value.amountMinor,10000);
+ assert.equal(create("2455","cents").value.amountMinor,2455);
+ assert.equal(create("24.55","rm").value.amountMinor,2455);
+ assert.throws(()=>create("24.55","cents"));
+ const p=create("100","rm"),a={entityId:oldId,version:1,deleted:false,value:p.value,fxCurrency:null},receipt=originalReceipt(p,null,a);
+ assert.equal(verifyV3LegacyReceipt(p,receipt,ownerId).result.after.entityId,oldId);
+ const next={...originalBase,legacyOperations:[receipt],legacy:{...base.legacy,records:[recFromState(a)]}};
+ const edit=buildV3LegacyOperation({snapshot:next,kind:"record.edit",operationId:uid(911),entityId:oldId,draft:{...originalDraft,amount:"24.55"}});
+ assert.equal(edit.expectedVersion,1);assert.equal(edit.entityId,oldId);
+ const fx={...next,legacy:{...next.legacy,records:[{...recFromState(a),fx_currency:"CNY"}]}};
+ assert.throws(()=>buildV3LegacyOperation({snapshot:fx,kind:"record.edit",operationId:uid(912),entityId:oldId,draft:originalDraft}),/FX/);
+ assert.throws(()=>buildV3LegacyOperation({snapshot:next,kind:"record.edit",operationId:uid(913),entityId:oldId,draft:{...originalDraft,type:"income"}}),/type/);
+ assert.throws(()=>buildV3LegacyOperation({snapshot:originalBase,kind:"transfer.create",operationId:uid(914),draft:{amount:"10",date,fromMethod:"BANK",toMethod:"DEBIT CARD",note:""}}),/different accounts/);
+ assert.throws(()=>verifyV3LegacyReceipt(p,{...receipt,result:{...receipt.result,after:{...a,value:{...a.value,amountMinor:100}}}},ownerId),/Unverified/);
+});
+test("Original record/transfer receipts reconcile actual cash once; trash and restore preserve fields",()=>{
+ const p=buildV3LegacyOperation({snapshot:originalBase,kind:"record.create",operationId:uid(921),draft:originalDraft,activitySelection:{mode:"exclude"}});
+ const a={entityId:oldId,version:1,deleted:false,value:p.value,fxCurrency:null},created=originalReceipt(p,null,a);
+ const s={...originalBase,legacyOperations:[created],legacy:{...base.legacy,records:[recFromState(a)],settingsRow:{opening_balances:{BANK:1000}}}};
+ const ctx=deriveV3ReportContext(s);assert.equal(ctx.model.totalBalanceMinor,90000);assert.equal(ctx.model.personal.expenseMinor,10000);
+ const t=buildV3LegacyOperation({snapshot:s,kind:"record.trash",operationId:uid(922),entityId:oldId}),trashed={...a,version:2,deleted:true};
+ const tAck=originalReceipt(t,a,trashed);verifyV3LegacyReceipt(t,tAck,ownerId);
+ const trash={...s,legacyOperations:[created,tAck],legacy:{...s.legacy,records:[],deletedRecords:[recFromState(trashed)]}};
+ assert.equal(deriveV3ReportContext(trash).model.totalBalanceMinor,100000);
+ assert.throws(()=>verifyV3LegacyReceipt(t,{...tAck,result:{...tAck.result,after:{...trashed,value:{...trashed.value,amountMinor:1}}}},ownerId),/Soft deletion changed/);
+ const restore=buildV3LegacyOperation({snapshot:trash,kind:"record.restore",operationId:uid(923),entityId:oldId}),restored={...a,version:3},rAck=originalReceipt(restore,trashed,restored);
+ const restoredSnapshot={...trash,legacyOperations:[...trash.legacyOperations,rAck],legacy:{...trash.legacy,records:[recFromState(restored)],deletedRecords:[]}};
+ assert.equal(verifyV3LegacyHistory(restoredSnapshot.legacyOperations,{ownerId,legacy:restoredSnapshot.legacy}).length,3);
+ assert.equal(deriveV3ReportContext(restoredSnapshot).model.totalBalanceMinor,90000);
+ const tr=buildV3LegacyOperation({snapshot:restoredSnapshot,kind:"transfer.create",operationId:uid(924),draft:{amount:"25",date,fromMethod:"BANK",toMethod:"TNG",note:""}});
+ const trState={entityId:uid(925),version:1,deleted:false,value:tr.value,fxCurrency:null},trAck=originalReceipt(tr,null,trState);
+ const final={...restoredSnapshot,legacyOperations:[...restoredSnapshot.legacyOperations,trAck],legacy:{...restoredSnapshot.legacy,transfers:[{id:trState.entityId,version:1,amount:25,date,fromMethod:"BANK",toMethod:"TNG",note:"",deleted_at:null}]}};
+ verifyV3LegacyHistory(final.legacyOperations,{ownerId,legacy:final.legacy});
+ const model=deriveV3ReportContext(final).model;assert.equal(model.totalBalanceMinor,90000);assert.equal(model.personal.expenseMinor,10000);assert.equal(model.accounts.find(r=>r.method==="BANK").balance,875);assert.equal(model.accounts.find(r=>r.method==="TNG").balance,25);
+ assert.throws(()=>verifyV3LegacyHistory(final.legacyOperations,{ownerId,legacy:{...final.legacy,records:[]}}),/exceeds/);
+});
+test("Encrypted offline original record survives restart and lost ACK without speculative ledger entries or ID duplication",async()=>{
+ const storage=store();let network=true,calls=0,first;
+ const p=buildV3LegacyOperation({snapshot:originalBase,kind:"record.create",operationId:uid(931),draft:originalDraft,activitySelection:{mode:"exclude"}}),a={entityId:oldId,version:1,deleted:false,value:p.value,fxCurrency:null},ack=originalReceipt(p,null,a);
+ const client={supabaseUrl:FINANCE_TEST_PROJECT_URL,auth:{getUser:async()=>{if(!network)throw Error("offline");return {data:{user:{id:ownerId}}};}},rpc:async(name,{p_payload})=>{assert.equal(name,"finance_v3_apply_legacy_operation");if(++calls===1){first=p_payload;throw Error("lost ACK");}assert.deepEqual(p_payload,first);return {data:ack};}};
+ const make=()=>createV3Workspace({client,target:"test",ownerId,store:storage,cryptoProvider:webcrypto,ownerIsCurrent:()=>true,now});
+ let w=make();await w.unlock({passphrase,snapshot:originalBase});w.lock();network=false;w=make();
+ await w.unlockOffline({passphrase});await w.enqueueOffline({kind:p.kind,id:p.operationId,intent:p});assert.equal(calls,0);assert.equal((await w.readConfirmed()).snapshot.legacy.records.length,0);w.lock();
+ network=true;w=make();await w.unlock({passphrase,snapshot:originalBase});
+ assert.equal((await w.sync()).status,"pending");assert.equal((await w.sync()).status,"synced");
+ const next={...originalBase,legacyOperations:[ack],legacy:{...originalBase.legacy,records:[recFromState(a)]}};
+ assert.equal((await w.update(next)).hasUnconfirmed,false);
+ const confirmed=(await w.readConfirmed()).snapshot;
+ assert.equal(confirmed.legacy.records[0].id,oldId);assert.equal(confirmed.legacy.records.length,1);assert.equal(calls,2);
+ await assert.rejects(w.update({...next,legacyOperations:[]}),/regressed/);w.lock();
+});
