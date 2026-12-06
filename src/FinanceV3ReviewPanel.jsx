@@ -1,4 +1,4 @@
-import React,{useMemo,useRef,useState} from "react";
+import React,{useEffect,useMemo,useRef,useState} from "react";
 import {useFinanceLanguage} from "./FinanceLanguageLayer.jsx";
 import {deriveV3ReportContext,buildV3PeriodReport,buildV3ActivityReport,buildV3ContactSettlementReport,v3ContactReportTable,v3Money} from "./financeV3Reports.js";
 import {searchV3Contacts} from "./financeV3Contacts.js";
@@ -8,12 +8,15 @@ const btn="min-h-11 rounded-xl border border-slate-300 bg-white px-3 py-2 text-s
 const input="min-h-11 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900";
 function Amount({name,n}){return <div className="min-w-0 rounded-xl bg-slate-50 p-3"><p className="text-xs text-slate-600">{name}</p><p className="break-all text-lg font-bold text-slate-900">{n===null?"—":v3Money(n)}</p></div>;}
 function Rows({headers,rows}){return <div className="max-w-full overflow-x-auto"><table className="w-full border-collapse text-left text-sm"><thead><tr>{headers.map((h,i)=><th key={i} className="border-b px-2 py-2 text-xs text-slate-500">{h}</th>)}</tr></thead><tbody>{rows.map((r,i)=><tr key={i}>{r.map((v,j)=><td key={j} className="border-b border-slate-100 px-2 py-2 align-top break-words" data-i18n-ignore>{v}</td>)}</tr>)}</tbody></table></div>;}
-export default function FinanceV3ReviewPanel({snapshot,onCreateContact,onChangeContact,disabled=false,initialTab="overview",selectedDebtKey=null,guarded=false,ownerIsCurrent=()=>false}){
+export default function FinanceV3ReviewPanel({snapshot,onCreateContact,onChangeContact,disabled=false,initialTab="overview",selectedDebtKey=null,debtOpenRequest=0,guarded=false,ownerIsCurrent=()=>false,onChangeDebtState}){
  const {language}=useFinanceLanguage(),zh=language==="zh",t=(cn,en)=>zh?cn:en;
  const [tab,setTab]=useState(initialTab),[from,setFrom]=useState(snapshot.asOfDate.slice(0,7)+"-01"),[to,setTo]=useState(snapshot.asOfDate);
  const [search,setSearch]=useState(""),[showArchived,setShowArchived]=useState(false),[name,setName]=useState(""),[editId,setEditId]=useState(null),[editName,setEditName]=useState("");
  const [activityId,setActivityId]=useState(""),[contactId,setContactId]=useState(""),[debtFilter,setDebtFilter]=useState("open"),[detail,setDetail]=useState(null),[report,setReport]=useState(null);
  const [busy,setBusy]=useState(false),[message,setMessage]=useState("");
+ const [dueDrafts,setDueDrafts]=useState({});
+ useEffect(()=>{if(debtOpenRequest){setTab("debts");setDebtFilter("open");}},[debtOpenRequest]);
+ useEffect(()=>setDueDrafts({}),[snapshot]);
  const snapshotRef=useRef(snapshot);snapshotRef.current=snapshot;
  const reportRows=report?.snapshot===snapshot&&report.zh===zh?report.rows:null;
  const result=useMemo(()=>{try{return {ctx:deriveV3ReportContext(snapshot)};}catch(e){return {error:e.message};}},[snapshot]);
@@ -24,13 +27,19 @@ export default function FinanceV3ReviewPanel({snapshot,onCreateContact,onChangeC
  try{period=buildV3PeriodReport(ctx,{first:from,last:to});}catch(e){periodError=e.message;}
  const selectedActivity=activityId&&activities.some(a=>a.id===activityId)?buildV3ActivityReport(ctx,activityId):null;
  const visibleContacts=searchV3Contacts(snapshot.contacts,snapshot.ownerId,search,{includeArchived:showArchived});
- const debts=m.debt.obligations.filter(d=>debtFilter==="all"||(debtFilter==="open"&&d.outstandingMinor>0)||(debtFilter==="closed"&&d.outstandingMinor===0)||(debtFilter==="receivable"&&d.outstandingMinor>0&&d.direction==="receivable")||(debtFilter==="payable"&&d.outstandingMinor>0&&d.direction==="payable")||(debtFilter==="overdue"&&d.outstandingMinor>0&&d.dueDate&&d.dueDate<m.asOfDate));
+ const notificationByKey=new Map(m.notifications.map(n=>[n.id.slice(5),n]));
+ const debts=m.debt.obligations.filter(d=>debtFilter==="all"||(debtFilter==="unread"&&notificationByKey.get(d.key)?.unread)||(debtFilter==="open"&&d.outstandingMinor>0)||(debtFilter==="closed"&&d.outstandingMinor===0)||(debtFilter==="receivable"&&d.outstandingMinor>0&&d.direction==="receivable")||(debtFilter==="payable"&&d.outstandingMinor>0&&d.direction==="payable")||(debtFilter==="overdue"&&d.outstandingMinor>0&&d.dueDate&&d.dueDate<m.asOfDate));
  function changeRange(set,value){set(value);setReport(null);}
  async function contactAction(fn){
   if(disabled||busy||!fn||!ownerIsCurrent())return;
   setBusy(true);setMessage("");
   try{await fn();setMessage(t("已保存并重新核对。","Saved and refreshed."));setName("");setEditId(null);}
   catch(e){setMessage(e.message||String(e));}finally{setBusy(false);}
+ }
+ async function changeDebtState(debtKey,patch){
+  if(!onChangeDebtState||disabled||busy||!ownerIsCurrent())return;
+  setBusy(true);setMessage("");
+  try{await onChangeDebtState(debtKey,patch);setMessage(t("提醒已更新，债务金额不变。","Reminder updated; debt amount unchanged."));}catch(e){setMessage(e.message||String(e));}finally{setBusy(false);}
  }
  function generate(){
   try{setReport({snapshot,zh,rows:v3ContactReportTable(buildV3ContactSettlementReport(ctx,{contactId,first:from,last:to}),{zh})});setMessage("");}catch(e){setReport(null);setMessage(e.message);}
@@ -93,11 +102,13 @@ export default function FinanceV3ReviewPanel({snapshot,onCreateContact,onChangeC
   {tab==="debts"&&<div className={card}><h3 className="font-bold">{t("债务中心","Debt Center")}</h3><p className="text-xs text-slate-600">{t("净额仅用于展示，不代表实际抵消。","Net display is not a settlement.")}</p>
    <div className="grid grid-cols-2 gap-2"><Amount name={t("应收","Receivable")} n={m.debtSummary.receivableMinor}/><Amount name={t("应付","Payable")} n={m.debtSummary.payableMinor}/></div>
    <Rows headers={[t("联系人","Contact"),t("活动","Activity"),t("应收","Receivable"),t("应付","Payable"),t("净应收","Net receivable")]} rows={m.debtSummary.groups.map(g=>[label(g.contactId),activities.find(a=>a.id===g.activityId)?.title??"—",v3Money(g.receivableMinor),v3Money(g.payableMinor),v3Money(g.netMinor)])}/>
-   <select className={input} value={debtFilter} onChange={e=>setDebtFilter(e.target.value)}>{[["open",t("未结清","Open")],["all",t("全部","All")],["closed",t("已结清","Closed")],["receivable",t("应收","Receivable")],["payable",t("应付","Payable")],["overdue",t("逾期","Overdue")]].map(([k,v])=><option key={k} value={k}>{v}</option>)}</select>
-   {debts.map(d=><div key={d.key} className={"rounded-xl border p-3 "+(selectedDebtKey===d.key?"ring-2 ring-blue-500":"")}>
+   <select className={input} value={debtFilter} onChange={e=>setDebtFilter(e.target.value)}>{[["open",t("未结清","Open")],["all",t("全部","All")],["closed",t("已结清","Closed")],["receivable",t("应收","Receivable")],["payable",t("应付","Payable")],["overdue",t("逾期","Overdue")],["unread",t("未读","Unread")]].map(([k,v])=><option key={k} value={k}>{v}</option>)}</select>
+   {debts.map(d=>{const notification=notificationByKey.get(d.key);const due=dueDrafts[d.key]??d.dueDate??"";return <div key={d.key} className={"rounded-xl border p-3 "+(selectedDebtKey===d.key?"ring-2 ring-blue-500":"")}>
     <b data-i18n-ignore>{label(d.contactId)} · {activities.find(a=>a.id===d.activityId)?.title??"—"}</b><p className="text-sm">{d.date} · {d.direction==="receivable"?t("应收","Receivable"):t("应付","Payable")} · {v3Money(d.outstandingMinor)}</p>
     <p className="text-xs">{t("原金额","Original")} {v3Money(d.originalMinor)} · {t("已偿还","Repaid")} {v3Money(d.originalMinor-d.outstandingMinor)} · {t("到期","Due")} {d.dueDate??t("未设置","Not set")}</p>
-   </div>)}
+    {notification&&<p className="text-xs text-slate-600">{notification.daysOpen} {t("天未结清","days open")} · {notification.overdue?t("已逾期","Overdue"):t("未逾期","Not overdue")} · {notification.unread?t("未读","Unread"):t("已读","Read")} · {t("已同步","Confirmed")}</p>}
+    {onChangeDebtState&&d.outstandingMinor>0&&<div className="mt-2 flex flex-wrap items-center gap-2"><label className="text-xs">{t("还款日期（可空）","Due date (optional)")}<input aria-label={t("还款日期","Due date")} type="date" min={d.date} className={input} value={due} onChange={e=>setDueDrafts(v=>({...v,[d.key]:e.target.value}))}/></label><button type="button" className={btn} disabled={disabled||busy||due===(d.dueDate??"")} onClick={()=>changeDebtState(d.key,{dueDate:due||null})}>{t("保存日期","Save due date")}</button>{notification?.unread&&<button type="button" className={btn} disabled={disabled||busy} onClick={()=>changeDebtState(d.key,{readRevision:notification.revision})}>{t("标为已读","Mark read")}</button>}</div>}
+   </div>;})}
   </div>}
   {tab==="contacts"&&<div className={card}><h3 className="font-bold">{t("全局联系人","Global contacts")}</h3>
    <div className="flex gap-2"><input className={input} placeholder={t("新联系人姓名","New contact name")} value={name} maxLength={100} onChange={e=>setName(e.target.value)}/><button type="button" className={btn} disabled={disabled||busy||!onCreateContact||!name.trim()} onClick={()=>contactAction(()=>onCreateContact(name))}>{t("添加","Add")}</button></div>
