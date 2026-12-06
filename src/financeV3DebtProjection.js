@@ -24,7 +24,9 @@ function initialState(rows,ownerId,asOfDate){
   if(key!==[r.sourceType,r.sourceId,"debt",r.contactId,r.direction].map(encodeURIComponent).join(":")||map.has(key))throw Error("Duplicate or mismatched debt identity");
   const n=positive(r.originalMinor,"original debt");
   if(r.outstandingMinor!==n||r.date>asOfDate)throw Error("Unverified starting obligation");
-  map.set(key,{...r,originalMinor:n,outstandingMinor:n,version:1});
+  const initialVersion=r.associationVersion??1;
+  if(!Number.isSafeInteger(initialVersion)||initialVersion<1)throw Error("Invalid debt association version");
+  map.set(key,{...r,originalMinor:n,outstandingMinor:n,version:initialVersion});
  }
  return map;
 }
