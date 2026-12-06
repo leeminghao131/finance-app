@@ -14,6 +14,7 @@ import {projectV3Splits} from "./financeV3LedgerProjection.js";
 import {replayV3DebtEvents} from "./financeV3DebtProjection.js";
 import {validateV3DebtEventEnvelope} from "./financeV3DebtService.js";
 import {fingerprintV3Command,verifyV3CreateReceipt} from "./financeV3SplitCommand.js";
+import {verifyV3FxSplitPayload} from "./financeV3FxSplit.js";
 const STATES=["draft","pending","syncing","synced","failed","conflict","abandoned"];
 const MAX_OPS=10000;
 const ERRORS=["transport","conflict","server-rejected","receipt-unverified","lease-expired"];
@@ -85,6 +86,7 @@ function validateOperation(op,ownerId){
  if(op.kind==="split.create"){
   const p=op.intent;
   if(p?.ownerId!==ownerId||p.kind!=="split.create"||p.currency!=="MYR"||p.expectedVersion!==0||p.schemaVersion!==1||!/^[0-9a-f]{64}$/.test(op.fingerprint??""))throw Error("Invalid frozen split intent");
+  verifyV3FxSplitPayload(p);
   v3Uuid(p.splitId,"split ID");
  }else if(op.kind==="debt.append"){
   if(validateV3DebtEventEnvelope(op.intent,ownerId).operationId!==op.id||op.fingerprint!==null)throw Error("Invalid frozen debt intent");
