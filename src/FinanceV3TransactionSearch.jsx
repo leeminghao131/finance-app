@@ -1,5 +1,6 @@
 import React,{useMemo,useState} from "react";
-import {useFinanceLanguage,builtInFinanceCategory} from "./FinanceLanguageLayer.jsx";
+import {useFinanceLanguage} from "./FinanceLanguageLayer.jsx";
+import {builtInFinanceCategory} from "./financeLanguage.js";
 import {v3SearchTransactions} from "./financeV3Analytics.js";
 import {v3Money} from "./financeV3Reports.js";
 const input="min-h-11 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm";
