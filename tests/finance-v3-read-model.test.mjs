@@ -10,12 +10,12 @@ function split(n,selfPays=true,selfShare=6000,day=date){
  return {sourceType:"split",ownerId,id:payload.splitId,operationId:uid(n*10+2),date:day,version:1,payload,computed:previewV3Split(payload)};
 }
 function fixture(splits=[]){
- return {snapshot:{ownerId,asOfDate,splits,legacy:{
+ return {snapshot:{ownerId,asOfDate,splits,debtEvents:[],legacy:{
  records:[{id:1,type:"income",amount:500,method:"BANK",category:"Salary",date},{id:2,type:"expense",amount:50,method:"BANK",category:"饮食",date},{id:3,type:"expense",amount:999,method:"BANK",category:"饮食",date:"2026-12-07"}],
  deletedRecords:[{id:4,type:"expense",amount:300,method:"BANK",date,deleted_at:"2026-12-02T00:00:00Z"}],
  transfers:[{id:1,fromMethod:"BANK",toMethod:"TNG",amount:100,date}],
  deletedTransfers:[],activities:[{id:activityId,userId:ownerId,status:"finished"}],activityLinks:[{id:uid(6),userId:ownerId,activityId,recordId:"2",removedAt:null,version:1}],claims:[{id:uid(7),user_id:ownerId,amount:80,method:"BANK",paid_on:date}],repayments:[{id:uid(8),user_id:ownerId,claim_id:uid(7),amount:30,method:"TNG",received_on:"2026-12-03"}],monthRows:[],settingsRow:null}},
- ownerId,asOfDate,debtEvents:[],accountMethods:["BANK","TNG"],openingBalances:{BANK:1000},readRevisions:{}};
+ ownerId,asOfDate,accountMethods:["BANK","TNG"],openingBalances:{BANK:1000},readRevisions:{}};
 }
 function settlement(d,minor,sequence=1){
  return {id:uid(100+sequence),operationId:uid(200+sequence),sequence,ownerId,contactId:d.contactId,date:"2026-12-05",currency:"MYR",kind:"settlement",direction:d.direction,method:"BANK",cashMinor:d.direction==="receivable"?minor:-minor,allocations:[{debtKey:d.key,minor,expectedVersion:1}]};
@@ -33,7 +33,7 @@ test("V3 unified balances distinguish personal shares, merchant payment and actu
  const f=fixture([split(1),split(2,false)]);
  const p=projectV3Splits(f.snapshot.splits,{ownerId,asOfDate});
  const rec=p.obligations.find(d=>d.direction==="receivable"),pay=p.obligations.find(d=>d.direction==="payable");
- f.debtEvents=[settlement(rec,14000),settlement(pay,6000,2)];
+ f.snapshot.debtEvents=[settlement(rec,14000),settlement(pay,6000,2)];
  const r=buildV3ReadModel(f);
  assert.equal(r.personal.incomeMinor,50000);
  assert.equal(r.personal.expenseMinor,17000);
@@ -55,7 +55,7 @@ test("V3 zero-share advances retain cash and receivable but no personal expense"
 test("V3 read-only model withholds totals for owner mismatch, missing events or unbalanced account cash",()=>{
  const f=fixture();
  assert.throws(()=>buildV3ReadModel({...f,ownerId:uid(999)}),/owner snapshot/);
- assert.throws(()=>buildV3ReadModel({...f,debtEvents:undefined}),/history required/);
+ assert.throws(()=>buildV3ReadModel({...f,snapshot:{...f.snapshot,debtEvents:undefined}}),/history required/);
  assert.throws(()=>buildV3ReadModel({...f,recordMethod:()=>null}),/cash totals disagree/);
  assert.throws(()=>buildV3ReadModel({...f,snapshot:{...f.snapshot,legacy:{...f.snapshot.legacy,records:[...f.snapshot.legacy.records,f.snapshot.legacy.records[0]]}}}),/Invalid legacy/);
 });
