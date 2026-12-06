@@ -10,10 +10,13 @@ function download(blob,name,doc=globalThis.document,url=globalThis.URL){
  try{const a=doc.createElement("a");a.href=objectUrl;a.download=name;doc.body.appendChild(a);a.click();a.remove();}
  finally{setTimeout(()=>url.revokeObjectURL(objectUrl),1000);}
 }
-export function downloadV3Csv(rows,name){
+function requireExportGuard(guard){if(typeof guard!=="function"||!guard())throw Error("Report account or snapshot changed");}
+export function downloadV3Csv(rows,name,guard){
+ requireExportGuard(guard);
  const safe=checked(rows);download(new Blob(["\uFEFF",v3CsvText(safe)],{type:"text/csv;charset=utf-8"}),name+".csv");
 }
-export async function downloadV3Excel(rows,name){
+export async function downloadV3Excel(rows,name,guard){
+ requireExportGuard(guard);
  const safe=checked(rows),XLSX=await import("xlsx");
  const wb=XLSX.utils.book_new(),ws=XLSX.utils.aoa_to_sheet(safe);
  // aoa_to_sheet stores strings as strings, never a formula property.
@@ -24,6 +27,7 @@ export async function downloadV3Excel(rows,name){
  for(let i=0;i<safe.length;i++)for(let j=0;j<safe[i].length;j++){
   if((actual[i]?.[j]??"")!==safe[i][j])throw Error("Report Excel verification failed");
  }
+ requireExportGuard(guard);
  download(new Blob([bytes],{type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}),name+".xlsx");
 }
 // Text wrapping on canvas avoids truncating long names or CJK content.
@@ -49,7 +53,7 @@ function canvasPages(rows){
  for(const row of safe){
   const cells=row.map(wrap),h=Math.max(1,...cells.map(x=>x.length))*30+18;
   if(h>height-pad*2)throw Error("Report row exceeds page");
-  if(y+h>height-pad){if(pages.length>=30)throw Error("Report too long for image/PDF; narrow the range or use Excel");newPage();}
+  if(y+h>height-pad){if(pages.length>=12||width*height*(pages.length+1)>24000000)throw Error("Report too long for image/PDF; narrow the range or use Excel");newPage();}
   ctx.strokeStyle="#cbd5e1";ctx.strokeRect(pad,y,width-pad*2,h);
   cells.forEach((lines,i)=>lines.forEach((line,j)=>ctx.fillText(line,pad+i*col+10,y+9+j*30)));
   y+=h;
@@ -58,10 +62,11 @@ function canvasPages(rows){
  return pages;
 }
 function png(canvas){return new Promise((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(Error("Image export failed")),"image/png"));}
-export async function downloadV3Images(rows,name){
+export async function downloadV3Images(rows,name,guard){
+ requireExportGuard(guard);
  const pages=canvasPages(rows);
  // Browser may ask permission for multiple file downloads, no upload.
- for(let i=0;i<pages.length;i++)download(await png(pages[i]),name+"-"+(i+1)+".png");
+ for(let i=0;i<pages.length;i++){const blob=await png(pages[i]);requireExportGuard(guard);download(blob,name+"-"+(i+1)+".png");}
 }
 const encoder=new TextEncoder();
 function pdfImagePages(pages){
@@ -84,11 +89,12 @@ function pdfImagePages(pages){
  push("trailer\n<< /Size "+offsets.length+" /Root 1 0 R >>\nstartxref\n"+xref+"\n%%EOF\n");
  return new Blob(parts,{type:"application/pdf"});
 }
-export function downloadV3Pdf(rows,name){
+export function downloadV3Pdf(rows,name,guard){
+ requireExportGuard(guard);
  const pages=canvasPages(rows).map(canvas=>{
   const data=canvas.toDataURL("image/jpeg",0.93);
   if(!data.startsWith("data:image/jpeg;base64,"))throw Error("PDF canvas encoding failed");
   return {width:canvas.width,height:canvas.height,bytes:Uint8Array.from(atob(data.split(",")[1]),s=>s.charCodeAt(0))};
  });
- download(pdfImagePages(pages),name+".pdf");
+ requireExportGuard(guard);download(pdfImagePages(pages),name+".pdf");
 }
