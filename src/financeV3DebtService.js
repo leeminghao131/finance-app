@@ -28,8 +28,9 @@ async function verifyOwner(client,target,ownerId){
 }
 export function validateV3DebtEventEnvelope(event,ownerId){
  v3Uuid(ownerId,"owner ID");
- if(!(exactKeys(event,eventKeys)||exactKeys(event,[...eventKeys,"excess"])||exactKeys(event,[...eventKeys,"fx"])||exactKeys(event,[...eventKeys,"native"]))||event.ownerId!==ownerId||event.currency!=="MYR"||typeof event.allowCrossActivity!=="boolean")throw Error("Invalid debt event envelope or owner");
+ if(!(exactKeys(event,eventKeys)||exactKeys(event,[...eventKeys,"excess"])||exactKeys(event,[...eventKeys,"fx"])||exactKeys(event,[...eventKeys,"native"])||exactKeys(event,[...eventKeys,"native","walletFunding"])||exactKeys(event,[...eventKeys,"walletFunding"]))||event.ownerId!==ownerId||event.currency!=="MYR"||typeof event.allowCrossActivity!=="boolean")throw Error("Invalid debt event envelope or owner");
  v3Uuid(event.id,"event ID");v3Uuid(event.operationId,"operation ID");v3Uuid(event.contactId,"contact ID");
+ if(Object.hasOwn(event,"walletFunding")&&(!exactKeys(event.walletFunding,["expectedVersion"])||!Number.isSafeInteger(event.walletFunding.expectedVersion)||event.walletFunding.expectedVersion<0||event.walletFunding.expectedVersion>=MAX||event.id===event.operationId||!(event.kind==="settlement"&&event.native||event.kind==="reverse")||typeof event.method!=="string"||!event.method.startsWith("WALLET:")||event.kind==="settlement"&&event.method!=="WALLET:"+event.native.currency))throw Error("Invalid wallet settlement funding");
  validateV3SettlementExcess(event);validateV3SettlementFx(event);validateV3NativeEvidence(event);
  positive(event.sequence,"event sequence");requireCalendarDate(event.date);
  if(!Number.isSafeInteger(event.cashMinor)||Math.abs(event.cashMinor)>MAX)throw Error("Invalid settlement cash");
