@@ -65,9 +65,9 @@ export function v3SearchTransactions(ctx,filters={}){
  const f=validateAdvancedFilter(filters),needle=f.keyword.toLocaleLowerCase();
  const activityId=filters.activityId;
  if(activityId!==undefined&&activityId!==null&&!ctx.snapshot.legacy.activities.some(a=>a.id===activityId))throw Error("Unknown Activity filter");
- if(filters.sourceType!==undefined&&!["all","record","split","refund","settlement-adjustment","fx-confirmation"].includes(filters.sourceType))throw Error("Unknown source filter");
+ if(filters.sourceType!==undefined&&!["all","record","split","refund","settlement-adjustment","fx-confirmation","wallet"].includes(filters.sourceType))throw Error("Unknown source filter");
  const splitById=new Map(ctx.snapshot.splits.map(s=>[s.id,s]));
- const rows=ctx.model.personalEntries.filter(r=>r.sourceType==="record").map(r=>({...r,personalMinor:r.minor,merchantMinor:r.kind==="expense"?r.minor:0,methods:r.method?[v3AccountMethod(r.method)]:[],contacts:[]}));
+ const rows=ctx.model.personalEntries.filter(r=>r.sourceType==="record"||r.sourceType==="wallet").map(r=>({...r,personalMinor:r.minor,merchantMinor:r.kind==="expense"?r.minor:0,methods:r.method?[v3AccountMethod(r.method)]:[],contacts:[]}));
  for(const r of ctx.model.splitTransactions){
   const p=splitById.get(r.sourceId)?.payload;
   if(!p)throw Error("Missing split authority");
@@ -104,6 +104,7 @@ export function v3CalendarMonth(ctx,month){
  for(const r of (ctx.model.refundTransactions??[]).filter(inside))events.push({id:r.key,sourceType:"refund",sourceId:r.sourceId,date:r.date,kind:"expense",title:r.category+" · Refund",note:r.note,amountSen:r.personalExpenseMinor,cashSen:payments.get("refund:"+r.sourceId)??0,planned:false,status:"actual",billMinor:r.billMinor,method:r.method??""});
  for(const e of ctx.model.personalEntries.filter(r=>r.sourceType==="settlement-adjustment"&&inside(r)))events.push({id:e.key,sourceType:e.sourceType,sourceId:e.sourceId,date:e.date,kind:e.kind,title:e.category,note:"",amountSen:e.minor,cashSen:0,planned:false,status:"actual",method:e.method??""});
  for(const r of ctx.model.fxConfirmationTransactions??[]){if(inside({date:r.originalDate})&&r.personalExpenseMinor)events.push({id:r.key+":expense",sourceType:"fx-confirmation",sourceId:r.sourceId,date:r.originalDate,kind:"expense",title:r.category+" · FX adjustment",note:"",amountSen:r.personalExpenseMinor,cashSen:0,planned:false,status:"actual",method:""});if(inside(r))events.push({id:r.key+":cash",sourceType:"fx-confirmation",sourceId:r.sourceId,date:r.date,kind:"fx-confirmation",title:"FX debit confirmation",note:"",amountSen:Math.abs(r.merchantPaidMinor),cashSen:-r.merchantPaidMinor,planned:false,status:"actual",method:r.method??""});}
+ for(const e of ctx.model.wallet.events.filter(e=>inside(e.payload))){const p=e.payload,c=e.computed;events.push({id:"wallet:"+e.operationId,sourceType:"wallet",sourceId:e.operationId,date:p.date,kind:p.kind==="wallet.spend"?"expense":p.kind,title:p.category??p.currency,note:p.note,amountSen:c.personalExpenseMinor,cashSen:c.myrCashDeltaMinor,planned:false,status:"actual",method:p.method??""});}
  for(const e of ctx.model.debt.history.filter(inside))events.push({id:"debt-event:"+e.id,sourceType:"debt-event",sourceId:e.id,date:e.date,kind:"debt-"+e.kind,title:ctx.names.get(e.contactId)??"",note:"",amountSen:Math.abs(e.cashMinor),cashSen:e.cashMinor,planned:false,status:"actual",method:e.method??""});
  if(new Set(events.map(e=>e.id)).size!==events.length)throw Error("Duplicate calendar event");
  events.sort((a,b)=>cmp(a.date,b.date)||cmp(a.id,b.id));
