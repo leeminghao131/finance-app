@@ -14,7 +14,7 @@ export function normalizeV3Activity(row,{ownerId,supportedCurrencies,contactRows
  v3Uuid(ownerId,"owner ID");
  if(!row||row.user_id!==ownerId)throw Error("Activity owner mismatch");
  const id=v3Uuid(row.id,"Activity ID"),status=row.status;
- const plannedMonth=row.planned_month==null?null:month(row.planned_month);
+ const plannedMonth=row.planned_month==null?null:month(/^\d{4}-\d{2}-01$/.test(row.planned_month)?row.planned_month.slice(0,7):row.planned_month);
  const plannedOn=optionalDate(row.planned_on);
  if(plannedOn&&(!plannedMonth||plannedOn.slice(0,7)!==plannedMonth))throw Error("Planned date must be within planned month");
  const defaultCurrency=currency(row.default_currency??"MYR",supportedCurrencies);
@@ -68,4 +68,32 @@ export function resolveV3ActivityAssociation({ownerId,activities,selection,exist
 }
 export function chooseV3ExpenseCurrency({explicitCurrency,activity,globalCurrency,supportedCurrencies}){
  return currency(explicitCurrency??activity?.defaultCurrency??globalCurrency,supportedCurrencies);
+}
+
+// A new split freezes the resolved selection and Activity version with its
+// financial payload. Replaying an existing split must not require the old
+// Activity still to be active or at that historical version.
+export function freezeV3SplitActivity({ownerId,activities,selection}){
+ const activityId=resolveV3ActivityAssociation({ownerId,activities,selection});
+ const a=activityId===null?null:activities.find(x=>x.id===activityId);
+ return {activityMode:selection.mode,activityId,activityVersion:a===null?null:safeVersion(a.version)};
+}
+export function validateV3SplitActivityFields(payload){
+ const keys=["activityMode","activityId","activityVersion"],count=keys.filter(k=>Object.hasOwn(payload,k)).length;
+ if(!count)return null;
+ if(count!==3||!["auto","exclude","explicit"].includes(payload.activityMode))throw Error("Invalid frozen Activity association");
+ if(payload.activityId===null){
+  if(payload.activityVersion!==null||payload.activityMode==="explicit")throw Error("Invalid null Activity association");
+  return null;
+ }
+ if(payload.activityMode==="exclude"||!Number.isSafeInteger(payload.activityVersion)||payload.activityVersion<1)throw Error("Invalid Activity association version");
+ return v3Uuid(payload.activityId,"Activity ID");
+}
+export function verifyV3HistoricalSplitActivity(payload,{ownerId,activities}){
+ const id=validateV3SplitActivityFields(payload);
+ if(id===null)return null;
+ if(!Array.isArray(activities))throw Error("Complete Activity snapshot required");
+ const matches=activities.filter(a=>a.id===id);
+ if(matches.length!==1||matches[0].userId!==ownerId||safeVersion(matches[0].version)<payload.activityVersion)throw Error("Split Activity missing, foreign owner or regressed version");
+ return id;
 }
