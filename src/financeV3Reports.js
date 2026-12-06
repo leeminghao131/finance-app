@@ -2,6 +2,7 @@
 import {buildV3ReadModel,summarizeV3PersonalEntries} from "./financeV3ReadModel.js";
 import {projectV3Splits} from "./financeV3LedgerProjection.js";
 import {previewV3Split} from "./financeV3SplitCore.js";
+import {V3_FX_DIGITS,verifyV3FxSplitPayload} from "./financeV3FxSplit.js";
 import {requireCalendarDate} from "./financeCalendar.js";
 import {cents} from "./financeStage1Analytics.js";
 import {openingTotal} from "./financeOpeningBalance.js";
@@ -29,7 +30,7 @@ export function deriveV3ReportContext(snapshot){
  const settings=legacy.settingsRow??{},options=settings.custom_options??{};
  const methods=[...new Set([...baseMethods,...(options.expenseMethods??[]),...(options.incomeMethods??[])].map(v3AccountMethod).filter(Boolean))];
  const model=buildV3ReadModel({snapshot,ownerId,asOfDate,accountMethods:methods,openingBalances:settings.opening_balances??{},normalizeMethod:v3AccountMethod,readRevisions:{}});
- const projection=projectV3Splits(snapshot.splits,{ownerId,asOfDate,activities:legacy.activities,refunds:snapshot.refunds??[]});
+ const projection=projectV3Splits(snapshot.splits,{ownerId,asOfDate,activities:legacy.activities,refunds:snapshot.refunds??[],fxConfirmations:snapshot.fxConfirmations??[]});
  const cash=[];
  for(const r of legacy.records.filter(r=>r.date<=asOfDate)){
   const amount=cents(r.amount);
@@ -74,20 +75,21 @@ export function buildV3ActivityReport(ctx,activityId){
  const adjustmentExpenseMinor=sum(adjustments,e=>e.minor);
  const splitTransactions=ctx.model.splitTransactions.filter(r=>r.activityId===activityId);
  const refundTransactions=(ctx.model.refundTransactions??[]).filter(r=>r.activityId===activityId);
+ const fxConfirmationTransactions=(ctx.model.fxConfirmationTransactions??[]).filter(r=>r.activityId===activityId);
  const ordinary=entries.filter(r=>r.sourceType==="record");
  const obligations=ctx.model.debt.obligations.filter(r=>r.activityId===activityId);
  const first=entries.reduce((d,e)=>e.date<d?e.date:d,ctx.model.asOfDate);
  const personal=summarizeV3PersonalEntries(entries,{ownerId:ctx.model.ownerId,first,last:ctx.model.asOfDate});
  const ordinaryMinor=sum(ordinary,r=>r.minor);
- const billMinor=add(ordinaryMinor,sum([...splitTransactions,...refundTransactions],r=>r.billMinor));
- const merchantPaidMinor=add(ordinaryMinor,sum([...splitTransactions,...refundTransactions],r=>r.merchantPaidMinor));
+ const billMinor=add(ordinaryMinor,sum([...splitTransactions,...refundTransactions,...fxConfirmationTransactions],r=>r.billMinor));
+ const merchantPaidMinor=add(ordinaryMinor,sum([...splitTransactions,...refundTransactions,...fxConfirmationTransactions],r=>r.merchantPaidMinor));
  const receivableMinor=sum(obligations.filter(d=>d.direction==="receivable"),d=>d.outstandingMinor);
  const payableMinor=sum(obligations.filter(d=>d.direction==="payable"),d=>d.outstandingMinor);
  const budgetMinor=a.budget===null?null:cents(a.budget);
  const currencies=new Map();
  for(const r of ordinary){const code=r.foreignCurrency??"MYR";currencies.set(code,add(currencies.get(code)??0,r.minor));}
- for(const r of [...splitTransactions,...refundTransactions])currencies.set("MYR",add(currencies.get("MYR")??0,r.personalExpenseMinor));
- return {activity:a,personal,entries,splitTransactions,refundTransactions,obligations,billMinor,merchantPaidMinor,otherShareMinor:billMinor-personal.expenseMinor+adjustmentExpenseMinor,adjustmentExpenseMinor,
+ for(const r of [...splitTransactions,...refundTransactions,...fxConfirmationTransactions]){const code=r.foreignCurrency??"MYR";currencies.set(code,add(currencies.get(code)??0,r.personalExpenseMinor));}
+ return {activity:a,personal,entries,splitTransactions,refundTransactions,fxConfirmationTransactions,obligations,billMinor,merchantPaidMinor,otherShareMinor:billMinor-personal.expenseMinor+adjustmentExpenseMinor,adjustmentExpenseMinor,
   receivableMinor,payableMinor,netDebtMinor:receivableMinor-payableMinor,budgetMinor,remainingMinor:budgetMinor===null?null:budgetMinor-personal.expenseMinor,
   currencies:[...currencies].map(([currency,personalMinor])=>({currency,personalMinor}))};
 }
@@ -112,12 +114,19 @@ export function buildV3ContactSettlementReport(ctx,{contactId,first,last,activit
    if(!event?.excess)throw Error("Missing original excess settlement");
    return {key:d.key,date:d.date,activity:ctx.snapshot.legacy.activities.find(x=>x.id===d.activityId)?.title??"",category:event.excess.disposition==="credit"?"预付款":"待退还超额款",sourceType:d.sourceType,billMinor:0,contactShareMinor:0,direction:d.direction,originalMinor:d.originalMinor,repaidMinor:d.cancelled?0:d.originalMinor-d.outstandingMinor,outstandingMinor:d.outstandingMinor,currency:d.currency,disposition:event.excess.disposition,cancelled:!!d.cancelled};
   }
+  if(d.sourceType==="fx-confirmation"){
+   const c=ctx.snapshot.fxConfirmations?.find(x=>x.confirmationId===d.sourceId),s=splitMap.get(c?.payload.splitId);
+   if(!c||!s)throw Error("Missing FX confirmation authority");
+   return {key:d.key,date:d.date,activity:ctx.snapshot.legacy.activities.find(x=>x.id===d.activityId)?.title??"",category:s.payload.category,sourceType:d.sourceType,billMinor:c.computed.merchantCostMinor,contactShareMinor:c.computed.deltaShares.find(x=>x.participantId===contactId)?.minor??0,direction:d.direction,originalMinor:d.originalMinor,repaidMinor:d.originalMinor-d.outstandingMinor,outstandingMinor:d.outstandingMinor,currency:d.currency,fxCurrency:s.payload.fx.currency,fxStatus:"actual-adjustment"};
+  }
   const refund=d.sourceType==="refund"?ctx.snapshot.refunds?.find(r=>r.refundId===d.sourceId):null;
   const split=splitMap.get(refund?.payload.splitId??d.sourceId);
   if(!split)throw Error("Missing original bill");
   const a=ctx.snapshot.legacy.activities.find(x=>x.id===d.activityId);
   const allocation=(refund?refund.payload.shares:previewV3Split(split.payload).allocations).find(x=>x.participantId===contactId);
-  return {key:d.key,date:d.date,activity:a?.title??"",category:split.payload.category,sourceType:d.sourceType,billMinor:refund?-refund.payload.totalMinor:split.payload.totalMinor,
+  const originalFx=verifyV3FxSplitPayload(split.payload),effective=ctx.model.splitTransactions.find(r=>r.sourceId===split.id);
+  const fxFields=originalFx?{fxCurrency:split.payload.fx.currency,fxOriginalBill:split.payload.fx.totalMinor/10**V3_FX_DIGITS[split.payload.fx.currency],fxContactShare:(originalFx.original.allocations.find(x=>x.participantId===contactId)?.minor??0)/10**V3_FX_DIGITS[split.payload.fx.currency],fxRate:split.payload.fx.rate,fxRateDate:split.payload.fx.rateDate,fxStatus:effective?.estimated?"estimated":"actual"}:{};
+  return {key:d.key,date:d.date,activity:a?.title??"",category:split.payload.category,sourceType:d.sourceType,billMinor:refund?-refund.payload.totalMinor:split.payload.totalMinor,...fxFields,
    contactShareMinor:refund?-(allocation?.minor??0):allocation?.minor??0,direction:d.direction,originalMinor:d.originalMinor,repaidMinor:d.originalMinor-d.outstandingMinor,outstandingMinor:d.outstandingMinor,currency:d.currency};
  });
  const settlements=[];
@@ -157,8 +166,8 @@ export function v3ContactReportTable(report,{zh=false}={}){
   [t("原始消费范围","Original expense range"),report.first,report.last],
   [t("结算截至","Settlements through"),report.asOfDate],
   [t("应收","Receivable (MYR)"),report.receivableMinor/100,t("应付","Payable (MYR)"),report.payableMinor/100,t("净应收","Net receivable (MYR)"),report.netMinor/100],[],
-  [t("日期","Date"),t("活动","Activity"),t("分类","Category"),t("账单／退款 MYR","Bill / refund MYR"),t("联系人份额 MYR","Contact share MYR"),t("方向","Direction"),t("原债务 MYR","Original MYR"),t("已偿还 MYR","Repaid MYR"),t("剩余 MYR","Outstanding MYR"),t("状态","Status")],
-  ...report.rows.map(r=>[r.date,r.activity,r.category,r.billMinor/100,r.contactShareMinor/100,r.direction==="receivable"?t("应收","Receivable"):t("应付","Payable"),r.originalMinor/100,r.repaidMinor/100,r.outstandingMinor/100,r.cancelled?t("已撤销","Reversed"):""]),[],
+  [t("日期","Date"),t("活动","Activity"),t("分类","Category"),t("账单／退款 MYR","Bill / refund MYR"),t("联系人份额 MYR","Contact share MYR"),t("方向","Direction"),t("原债务 MYR","Original MYR"),t("已偿还 MYR","Repaid MYR"),t("剩余 MYR","Outstanding MYR"),t("状态","Status"),t("原币","Original currency"),t("原币账单","Original bill"),t("联系人原币份额","Contact original share"),t("参考汇率","Reference rate"),t("汇率日期","Rate date"),t("外币成本状态","FX status")],
+  ...report.rows.map(r=>[r.date,r.activity,r.category,r.billMinor/100,r.contactShareMinor/100,r.direction==="receivable"?t("应收","Receivable"):t("应付","Payable"),r.originalMinor/100,r.repaidMinor/100,r.outstandingMinor/100,r.cancelled?t("已撤销","Reversed"):"",r.fxCurrency??"",r.fxOriginalBill??"",r.fxContactShare??"",r.fxRate??"",r.fxRateDate??"",r.fxStatus??""]),[],
   [t("结算日期","Settlement date"),t("操作","Operation"),t("方向","Direction"),t("金额 MYR","Amount MYR"),t("原始消费日期","Original date"),t("活动","Activity")],
   ...report.settlements.map(r=>[r.date,r.kind,r.direction,r.amountMinor/100,r.originalDate,r.activity]),[],
   [t("超额结算日期","Excess settlement date"),t("操作","Operation"),t("方向","Direction"),t("处理方式","Disposition"),t("超额 MYR","Excess MYR"),t("活动","Activity")],
@@ -170,18 +179,18 @@ export function v3ContactReportTable(report,{zh=false}={}){
 export function v3PersonalReportTable(ctx,{first,last,zh=false}){
  const t=(cn,en)=>zh?cn:en,period=buildV3PeriodReport(ctx,{first,last});
  return [[t("个人收支报告","Personal income and expense report")],
-  [t("日期范围","Date range"),first,last],[t("已确认数据截至","Confirmed through"),ctx.model.asOfDate],
+  [t("日期范围","Date range"),first,last],[t("数据截至","Data through"),ctx.model.asOfDate],[t("外币成本状态","FX cost status"),ctx.model.hasEstimatedFx?t("含暂估成本","Includes estimated costs"):t("无待确认外币成本","No estimated FX cost")],
   [t("收入 MYR","Income MYR"),period.personal.incomeMinor/100,t("个人消费 MYR","Personal expense MYR"),period.personal.expenseMinor/100],[],
-  [t("日期","Date"),t("来源","Source"),t("类型","Kind"),t("分类","Category"),t("个人金额 MYR","Personal amount MYR")],
-  ...period.entries.map(r=>[r.date,r.sourceType,r.kind,r.category,r.minor/100])];
+  [t("日期","Date"),t("来源","Source"),t("类型","Kind"),t("分类","Category"),t("个人金额 MYR","Personal amount MYR"),t("原币","Original currency"),t("成本状态","Cost status")],
+  ...period.entries.map(r=>[r.date,r.sourceType,r.kind,r.category,r.minor/100,r.foreignCurrency??"",r.estimated?"estimated":r.sourceType==="fx-confirmation"?"actual-adjustment":""])];
 }
 export function v3ActivityReportTable(ctx,{activityId,first,last,zh=false}){
  const t=(cn,en)=>zh?cn:en,inRange=range(ctx,{first,last}),all=buildV3ActivityReport(ctx,activityId);
- const entries=all.entries.filter(inRange),splitTransactions=all.splitTransactions.filter(inRange),refundTransactions=all.refundTransactions.filter(inRange),ordinary=entries.filter(e=>e.sourceType==="record");
+ const entries=all.entries.filter(inRange),splitTransactions=all.splitTransactions.filter(inRange),refundTransactions=all.refundTransactions.filter(inRange),fxConfirmationTransactions=all.fxConfirmationTransactions.filter(r=>inRange({date:r.originalDate})),ordinary=entries.filter(e=>e.sourceType==="record");
  const obligations=all.obligations.filter(inRange),keys=new Set(obligations.map(d=>d.key)),debtByKey=new Map(obligations.map(d=>[d.key,d]));
  const personalMinor=sum(entries,r=>r.minor),ordinaryMinor=sum(ordinary,r=>r.minor),adjustmentMinor=sum(entries.filter(r=>r.sourceType==="settlement-adjustment"),r=>r.minor);
- const billMinor=add(ordinaryMinor,sum([...splitTransactions,...refundTransactions],r=>r.billMinor));
- const merchantMinor=add(ordinaryMinor,sum([...splitTransactions,...refundTransactions],r=>r.merchantPaidMinor));
+ const billMinor=add(ordinaryMinor,sum([...splitTransactions,...refundTransactions,...fxConfirmationTransactions],r=>r.billMinor));
+ const merchantMinor=add(ordinaryMinor,sum([...splitTransactions,...refundTransactions,...fxConfirmationTransactions],r=>r.merchantPaidMinor));
  const recv=sum(obligations.filter(d=>d.direction==="receivable"),d=>d.outstandingMinor),pay=sum(obligations.filter(d=>d.direction==="payable"),d=>d.outstandingMinor);
  const settlements=[];
  for(const e of ctx.model.debt.history)for(const a of e.allocations.filter(x=>keys.has(x.debtKey))){
@@ -194,9 +203,9 @@ export function v3ActivityReportTable(ctx,{activityId,first,last,zh=false}){
   [t("本人商家付款 MYR","Owner merchant payments MYR"),merchantMinor/100,t("其他参与者份额 MYR","Other recorded shares MYR"),(billMinor-personalMinor+adjustmentMinor)/100],
   [t("该范围应收 MYR","Receivable MYR"),recv/100,t("该范围应付 MYR","Payable MYR"),pay/100],[],
   [t("全活动个人预算 MYR","Full Activity personal budget MYR"),all.budgetMinor===null?"":all.budgetMinor/100,t("全活动剩余预算 MYR","Full Activity budget remaining MYR"),all.remainingMinor===null?"":all.remainingMinor/100],[],
-  [t("日期","Date"),t("分类","Category"),t("来源","Source"),t("账单 MYR","Bill MYR"),t("个人消费 MYR","Personal expense MYR"),t("本人商家付款 MYR","Owner merchant MYR")],
+  [t("日期","Date"),t("分类","Category"),t("来源","Source"),t("账单 MYR","Bill MYR"),t("个人消费 MYR","Personal expense MYR"),t("本人商家付款 MYR","Owner merchant MYR"),t("原币","Original currency"),t("原币账单","Original bill"),t("成本状态","Cost status")],
   ...ordinary.map(r=>[r.date,r.category,"record",r.minor/100,r.minor/100,r.minor/100]),
-  ...[...splitTransactions,...refundTransactions].map(r=>[r.date,r.category,r.sourceType,r.billMinor/100,r.personalExpenseMinor/100,r.merchantPaidMinor/100]),...entries.filter(e=>e.sourceType==="settlement-adjustment").map(e=>[e.date,e.category,e.sourceType,0,e.minor/100,0]),[],
+  ...[...splitTransactions,...refundTransactions,...fxConfirmationTransactions].map(r=>[r.date,r.category,r.sourceType,r.billMinor/100,r.personalExpenseMinor/100,r.merchantPaidMinor/100,r.foreignCurrency??"",r.foreignTotalMinor==null?"":r.foreignTotalMinor/10**V3_FX_DIGITS[r.foreignCurrency],r.estimated?"estimated":r.sourceType==="fx-confirmation"?"actual-adjustment":""]),...entries.filter(e=>e.sourceType==="settlement-adjustment").map(e=>[e.date,e.category,e.sourceType,0,e.minor/100,0]),[],
   [t("联系人","Contact"),t("消费日期","Original date"),t("方向","Direction"),t("原债务 MYR","Original MYR"),t("已偿还 MYR","Repaid MYR"),t("剩余 MYR","Outstanding MYR")],
   ...obligations.map(d=>[ctx.names.get(d.contactId)??"",d.date,d.direction,d.originalMinor/100,(d.cancelled?0:d.originalMinor-d.outstandingMinor)/100,d.outstandingMinor/100]),[],
   [t("结算日期","Settlement date"),t("联系人","Contact"),t("操作","Operation"),t("方向","Direction"),t("金额 MYR","Amount MYR"),t("原始消费日期","Original date")],...settlements];
