@@ -89,11 +89,11 @@ export async function decodeV3AtomicSnapshot(raw,{ownerId,asOfDate,cryptoProvide
  const contactIds=new Set(contacts.map(c=>c.id));
  for(const row of splits)if(row.payload.participantIds.some(id=>id!=="self"&&!contactIds.has(id)))throw Error("Split participant missing from owner contacts");
  const debtEvents=s.debtEvents.map(r=>validateV3SavedDebtEvent(r,ownerId)).sort((a,b)=>a.sequence-b.sequence);
- const refunds=verifyV3RefundHistory(s.refunds.map(r=>decodeV3RefundRow(r,ownerId)),{ownerId,asOfDate,splits});
  const fxContext={ownerId,asOfDate,splits};
  const fxConfirmations=verifyV3FxConfirmationHistory(s.fxConfirmations.map(r=>decodeV3FxConfirmation(r,fxContext)),fxContext);
  const walletEvents=s.walletEvents.map(r=>decodeV3WalletRow(r,ownerId));
  projectV3Wallet(walletEvents,{ownerId,asOfDate,activities});
+ const refunds=verifyV3RefundHistory(s.refunds.map(r=>decodeV3RefundRow(r,ownerId)),{ownerId,asOfDate,splits,fxConfirmations});
  const splitMoves=s.splitMoves.map(r=>decodeV3SplitMove(r,ownerId));
  const projection=projectV3Splits(splits,{ownerId,asOfDate,activities,refunds,fxConfirmations,splitMoves,debtEvents});
  const splitSummary=summarizeV3Projection(projection),originalDebt=replayV3DebtEvents(projection.obligations,debtEvents,{ownerId,asOfDate});
