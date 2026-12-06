@@ -91,3 +91,38 @@ test("FX confirmation journal persists exact command and rejects history regress
  j=reconcileV3OfflineSnapshot(j,next);assert.equal(inspectV3OfflineQueue(j).hasUnconfirmed,false);
  assert.throws(()=>reconcileV3OfflineSnapshot(j,s),/regressed/);
 });
+
+import {validateV3SettlementFx} from "../src/financeV3SettlementFx.js";
+test("Converted foreign repayment records locked MYR principal, real bank cash and separate realized FX loss",()=>{
+ const s=snapshot(),initial=hydrateV3WorkspaceSnapshot(s),debt=initial.debt.obligations.find(d=>d.direction==="receivable");
+ const draft={ownerId,id:id(100),operationId:id(101),contactId:friend,date:"2026-12-02",kind:"settlement",direction:"receivable",method:"BANK",allocations:[{debtKey:debt.key,amount:"12"}],fx:{currency:"CNY",foreignAmount:"20",rate:"0.6",actualMyrAmount:"11.8",confirmDifference:true}};
+ const event=buildV3SettlementDraft(draft,{snapshot:initial,methods:["BANK"]}),fx=validateV3SettlementFx(event);
+ assert.equal(fx.principalMinor,1200);assert.equal(fx.gainMinor,-20);assert.equal(event.cashMinor,1180);
+ const n={...s,debtEvents:[event]},ctx=deriveV3ReportContext(n);
+ assert.equal(ctx.model.totalBalanceMinor,97580);assert.equal(ctx.model.personal.expenseMinor,3000);assert.equal(ctx.model.personal.incomeMinor,0);
+ assert.equal(ctx.model.debt.obligations.find(d=>d.key===debt.key).outstandingMinor,600);
+ assert.equal(ctx.model.settlementFxGainMinor,-20);
+ assert.equal(buildV3PeriodReport(ctx,{first:"2026-12-01",last:asOfDate}).settlementFxGainMinor,-20);
+ assert.equal(v3CalendarMonth(ctx,"2026-12").daily.find(d=>d.date==="2026-12-02").cashSen,1180);
+ const report=buildV3ContactSettlementReport(ctx,{contactId:friend,first:date,last:asOfDate});
+ assert.equal(report.fxSettlements.length,1);assert.equal(report.fxSettlements[0].foreignMinor,2000);assert.ok(!Object.hasOwn(report.fxSettlements[0],"method"));
+ const reverse=buildV3SettlementDraft({ownerId,id:id(102),operationId:id(103),contactId:friend,date:asOfDate,kind:"reverse",reversesEventId:event.id},{snapshot:hydrateV3WorkspaceSnapshot(n),methods:["BANK"]});
+ const restored=deriveV3ReportContext({...n,debtEvents:[event,reverse]});
+ assert.equal(restored.model.totalBalanceMinor,96400);assert.equal(restored.model.settlementFxGainMinor,0);assert.equal(restored.model.debt.obligations.find(d=>d.key===debt.key).outstandingMinor,1800);
+ assert.deepEqual(restored.model.debt.fxAdjustments.map(x=>x.foreignMinor),[2000,-2000]);
+ assert.throws(()=>buildV3SettlementDraft({...draft,fx:{...draft.fx,confirmDifference:false}},{snapshot:initial,methods:["BANK"]}),/confirmation required/);
+ assert.throws(()=>buildV3SettlementDraft({...draft,fx:{...draft.fx,rate:"0.61"}},{snapshot:initial,methods:["BANK"]}),/principal does not match/);
+ assert.throws(()=>buildV3SettlementDraft({...draft,actualAmount:"12"},{snapshot:initial,methods:["BANK"]}),/not excess/);
+});
+test("Cross-currency payable uses actual MYR debit and zero personal expense; exact encrypted receipt replay",async()=>{
+ const s=snapshot(),initial=hydrateV3WorkspaceSnapshot(s),d=initial.debt.obligations.find(x=>x.direction==="payable");
+ const event=buildV3SettlementDraft({ownerId,id:id(110),operationId:id(111),contactId:friend,date:asOfDate,kind:"settlement",direction:"payable",method:"BANK",allocations:[{debtKey:d.key,amount:"12"}],fx:{currency:"JPY",foreignAmount:"400",rate:"0.03",actualMyrAmount:"12.50",confirmDifference:true}},{snapshot:initial,methods:["BANK"]});
+ const next={...s,debtEvents:[event]},ctx=deriveV3ReportContext(next);
+ assert.equal(ctx.model.totalBalanceMinor,95150);assert.equal(ctx.model.personal.expenseMinor,3000);
+ assert.equal(ctx.model.settlementFxGainMinor,-50);assert.equal(ctx.model.debt.obligations.find(x=>x.key===d.key).outstandingMinor,0);
+ let j=createV3OfflineJournal({ownerId,confirmedSnapshot:s});j=await enqueueV3OfflineOperation(j,{kind:"debt.append",id:event.operationId,intent:event,cryptoProvider:webcrypto});
+ const claim=claimV3OfflineOperation(j,{leaseId:id(112),now:Date.parse(stamp)});assert.deepEqual(claim.operation.intent,event);
+ const receipt={status:"committed",ownerId,operationId:event.operationId,id:event.id,sequence:event.sequence,payload:event};
+ j=await confirmV3OfflineOperation(claim.journal,{id:event.operationId,leaseId:id(112),receipt,cryptoProvider:webcrypto});
+ j=reconcileV3OfflineSnapshot(j,next);assert.equal(inspectV3OfflineQueue(j).hasUnconfirmed,false);
+});
