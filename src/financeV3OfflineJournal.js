@@ -38,7 +38,7 @@ function verifySnapshot(s,ownerId){
  if(s.receiptAuthority===1)validateV3Receipts(s.receipts,{ownerId,records:s.legacy.records,deletedRecords:s.legacy.deletedRecords,splits:s.splits});
  else if(s.receiptAuthority!==undefined)throw Error("Unknown receipt authority");
  const ops=new Map();
- if(s.walletAuthority===1){for(const r of reconcileV3WalletSplitFunding(projectV3Wallet(s.walletEvents,{ownerId,asOfDate:s.asOfDate,activities:s.legacy.activities}),s.splits).events){if(ops.has(r.operationId))throw Error("Duplicate wallet operation");ops.set(r.operationId,{kind:r.payload.kind,intent:r.payload,entityId:r.payload.currency,computed:r.computed});}}
+ if(s.walletAuthority===1){for(const r of reconcileV3WalletSplitFunding(projectV3Wallet(s.walletEvents,{ownerId,asOfDate:s.asOfDate,activities:s.legacy.activities}),s.splits,s.refunds??[]).events){if(ops.has(r.operationId))throw Error("Duplicate wallet operation");ops.set(r.operationId,{kind:r.payload.kind,intent:r.payload,entityId:r.payload.currency,computed:r.computed});}}
  else if(s.walletAuthority!==undefined||s.walletEvents?.length||s.splits.some(r=>r.payload?.walletFunding))throw Error("Unknown wallet authority");
  if(s.splitMoveAuthority===1){for(const r of s.splitMoves){const v=verifyV3SplitMoveReceipt(r.payload,r,ownerId);if(ops.has(v.operationId))throw Error("Duplicate split move operation");ops.set(v.operationId,{kind:"split.relink",intent:v.payload,entityId:v.splitId,version:v.version,debtSequence:v.debtSequence});}}
  else if(s.splitMoveAuthority!==undefined||s.splitMoves?.length)throw Error("Unknown split move authority");
