@@ -44,7 +44,7 @@ export function projectV3Splits(splits,{ownerId,asOfDate,activities=[],refunds=[
   for(const debt of result.obligations)obligations.push({...source,key:key("split",row.id,"debt",debt.contactId,debt.direction),contactId:debt.contactId,direction:debt.direction,originalMinor:debt.minor,outstandingMinor:debt.minor,activityId,associationVersion:association.version,dueDate:null});
  }
  const adjustments=projectV3Refunds(refunds,{ownerId,asOfDate,splits,activities,associations,fxConfirmations:confirmations.confirmed});
- return {transactions,walletBookMinor,personalEntries:[...personalEntries,...adjustments.personalEntries,...confirmations.personalEntries],cashMovements:[...cashMovements,...adjustments.cashMovements,...confirmations.cashMovements],obligations:[...obligations,...adjustments.obligations,...confirmations.obligations],refundTransactions:adjustments.transactions,fxConfirmationTransactions:confirmations.transactions};
+ return {transactions,walletBookMinor:walletBookMinor-sum(refunds.filter(r=>r.payload.walletFunding),r=>r.payload.totalMinor),personalEntries:[...personalEntries,...adjustments.personalEntries,...confirmations.personalEntries],cashMovements:[...cashMovements,...adjustments.cashMovements,...confirmations.cashMovements],obligations:[...obligations,...adjustments.obligations,...confirmations.obligations],refundTransactions:adjustments.transactions,fxConfirmationTransactions:confirmations.transactions};
 }
 export function summarizeV3Projection(projection){
  if(!projection||!Array.isArray(projection.personalEntries)||!Array.isArray(projection.cashMovements)||!Array.isArray(projection.obligations))throw Error("Complete split projection required");
