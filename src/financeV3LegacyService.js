@@ -8,7 +8,7 @@ import {cents} from "./financeStage1Analytics.js";
 import {v3AccountMethod} from "./financeV3Reports.js";
 import {FINANCE_TEST_PROJECT_URL} from "./financeSupabaseTarget.js";
 const MAX=99999999999999;
-export const V3_LEGACY_KINDS=["record.create","record.edit","record.trash","record.restore","transfer.create","transfer.edit","transfer.trash","transfer.restore"];
+export const V3_LEGACY_KINDS=["record.create","record.edit","record.trash","record.restore","record.relink","transfer.create","transfer.edit","transfer.trash","transfer.restore"];
 const keys=["ownerId","operationId","kind","entityId","expectedVersion","value","activityMode","activityId","activityVersion"];
 const stateKeys=["entityId","version","deleted","value","fxCurrency"];
 const exact=(v,ks)=>v&&Object.getPrototypeOf(v)===Object.prototype&&Object.keys(v).length===ks.length&&ks.every(k=>Object.hasOwn(v,k));
@@ -38,8 +38,10 @@ export function validateV3LegacyOperation(p,ownerId){
  if(act==="create"){if(p.entityId!==null||p.expectedVersion!==0)throw Error("New entity requires zero revision");}
  else {entityId(source,p.entityId);if(p.expectedVersion<1)throw Error("Invalid original revision");}
  if(["create","edit"].includes(act))validateValue(source,p.value);
+ else if(act==="relink")validateLinkProof(p.value);
  else if(p.value!==null)throw Error("Unexpected mutation fields");
- if(p.kind==="record.create"&&p.value.type==="expense")validateV3SplitActivityFields(p);
+ if(p.kind==="record.relink"){if(!["explicit","exclude"].includes(p.activityMode))throw Error("Explicit move or unlink required");validateV3SplitActivityFields(p);if(p.activityId===null&&(!p.value||p.value.removed)||p.activityId!==null&&p.value&&!p.value.removed&&p.value.activityId===p.activityId)throw Error("Activity association is unchanged");}
+ else if(p.kind==="record.create"&&p.value.type==="expense")validateV3SplitActivityFields(p);
  else if(p.activityMode!==null||p.activityId!==null||p.activityVersion!==null)throw Error("Unexpected Activity fields");
  return structuredClone(p);
 }
@@ -47,6 +49,12 @@ export function originalV3EntityState(source,row){
  const value=source==="record"?{type:row.type,amountMinor:cents(row.amount),category:row.category,method:row.method,note:row.note??"",date:row.date}:{amountMinor:cents(row.amount),fromMethod:row.fromMethod,toMethod:row.toMethod,note:row.note??"",date:row.date};
  return {entityId:entityId(source,String(row.id)),version:Number(row.version),deleted:!!row.deleted_at,value:validateValue(source,value,{historical:true}),fxCurrency:source==="record"?row.fx_currency??null:null};
 }
+function validateLinkProof(l){
+ if(l===null)return null;
+ if(!exact(l,["id","activityId","version","removed"])||!Number.isSafeInteger(l.version)||l.version<1||l.version>=MAX||typeof l.removed!=="boolean")throw Error("Invalid opening Activity link revision");
+ v3Uuid(l.id,"Activity link ID");v3Uuid(l.activityId,"Activity ID");return l;
+}
+const linkProof=l=>l?{id:l.id,activityId:l.activityId,version:l.version,removed:!!l.removedAt}:null;
 function validateState(source,s){
  if(!exact(s,stateKeys)||!Number.isSafeInteger(s.version)||s.version<1||s.version>MAX||typeof s.deleted!=="boolean"||(s.fxCurrency!==null&&(source!=="record"||!(/^[A-Z]{3}$/).test(s.fxCurrency)||s.fxCurrency==="MYR")))throw Error("Unverified original entity state");
  entityId(source,s.entityId);validateValue(source,s.value,{historical:true});return s;
@@ -70,11 +78,16 @@ export function buildV3LegacyOperation({snapshot,kind,operationId,entityId:id=nu
   if(row&&source==="record"&&(row.fx_currency||row.type!==value.type))throw Error("Original type or FX details require their dedicated editor");
   if(kind==="record.create"&&value.type==="expense")association=freezeV3SplitActivity({ownerId,activities:snapshot.legacy.activities,selection:activitySelection});
  }
+ if(act==="relink"){
+  if(row.type!=="expense"||!["explicit","exclude"].includes(activitySelection?.mode))throw Error("Choose an explicit destination or unlink an active Expense");
+  value=linkProof(snapshot.legacy.activityLinks.find(l=>String(l.recordId)===id));
+  association=freezeV3SplitActivity({ownerId,activities:snapshot.legacy.activities,selection:activitySelection});
+ }
  return validateV3LegacyOperation({ownerId,operationId,kind,entityId:act==="create"?null:id,expectedVersion:row?Number(row.version):0,value,...association},ownerId);
 }
 export function verifyV3LegacyReceipt(p,r,ownerId){
  const cmd=validateV3LegacyOperation(p,ownerId),[source,act]=cmd.kind.split("."),result=r?.result;
- if(r?.status!=="committed"||r.ownerId!==ownerId||r.operationId!==cmd.operationId||!same(cmd,r.payload)||!exact(result,["before","after","activityId","linkId"]))throw Error("Unverified original transaction receipt");
+ if(r?.status!=="committed"||r.ownerId!==ownerId||r.operationId!==cmd.operationId||!same(cmd,r.payload)||!exact(result,act==="relink"?["before","after","activityId","linkId","linkBefore","linkAfter"]:["before","after","activityId","linkId"]))throw Error("Unverified original transaction receipt");
  const after=validateState(source,result.after);
  if(after.version!==cmd.expectedVersion+1||after.deleted!==(act==="trash")||result.activityId!==cmd.activityId)throw Error("Original receipt revision or status mismatch");
  if(result.activityId!==null)v3Uuid(result.linkId,"Activity link ID");else if(result.linkId!==null)throw Error("Unexpected Activity link");
@@ -83,7 +96,11 @@ export function verifyV3LegacyReceipt(p,r,ownerId){
   const before=validateState(source,result.before);
   if(before.entityId!==cmd.entityId||after.entityId!==cmd.entityId||before.version!==cmd.expectedVersion||before.deleted!==(act==="restore")||before.fxCurrency!==after.fxCurrency)throw Error("Unverified original entity revision");
   if(act==="edit"){if(before.fxCurrency!==null||!same(after.value,cmd.value)||(source==="record"&&before.value.type!==after.value.type))throw Error("Unverified original edit");}
-  else if(!same(before.value,after.value))throw Error("Soft deletion changed financial data");
+  else if(!same(before.value,after.value))throw Error("Nonfinancial operation changed financial data");
+  if(act==="relink"){
+   const old=validateLinkProof(result.linkBefore),next=validateLinkProof(result.linkAfter);
+   if(before.value.type!=="expense"||!same(old,cmd.value)||!next||next.version!==(old?.version??0)+1||old&&next.id!==old.id||next.removed!==(cmd.activityId===null)||next.activityId!==(cmd.activityId??old?.activityId)||cmd.activityId!==null&&result.linkId!==next.id)throw Error("Unverified Activity reassociation");
+  }
  }
  return {status:"committed",ownerId,operationId:cmd.operationId,payload:cmd,result:structuredClone(result)};
 }
@@ -103,7 +120,7 @@ export function verifyV3LegacyHistory(ops,{ownerId,legacy}){
   const r=verifyV3LegacyReceipt(op?.payload,op,ownerId),a=r.result.after,source=r.payload.kind.split(".")[0],key=source+":"+a.entityId,revision=key+":"+a.version,row=entities.get(key);
   if(ids.has(r.operationId)||versions.has(revision)||!row||Number(row.version)<a.version)throw Error("Original operation history exceeds current authority");
   if(Number(row.version)===a.version&&!same(originalV3EntityState(source,row),a))throw Error("Original receipt disagrees with current revision");
-  if(r.result.activityId!==null){const l=links.get(r.result.linkId);if(!l||l.userId!==ownerId||l.recordId!==a.entityId)throw Error("Original Activity link history missing");}
+  if(r.result.activityId!==null||r.payload.kind==="record.relink"){const proof=r.result.linkAfter,l=links.get(proof?.id??r.result.linkId);if(!l||l.userId!==ownerId||l.recordId!==a.entityId||proof&&(l.version<proof.version||l.version===proof.version&&!same(linkProof(l),proof)))throw Error("Original Activity link history missing or regressed");}
   ids.add(r.operationId);versions.add(revision);
  }
  return ops;
