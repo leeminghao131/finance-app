@@ -1044,7 +1044,7 @@ function FinanceVisualizerAppContent() {
         event: "*", schema: "public", table, filter: "user_id=eq." + accountId,
       }, scheduleRefresh);
     }
-    if(isTestEnvironment)for(const table of ["finance_v3_contacts","finance_v3_splits","finance_v3_debt_events","finance_v3_activity_operations","finance_v3_debt_state_events","finance_v3_receipts","finance_v3_settings_operations","finance_v3_legacy_operations","finance_v3_refunds","finance_v3_fx_confirmations","finance_v3_split_moves","finance_v3_wallet_events"]){
+    if(isTestEnvironment)for(const table of ["finance_v3_contacts","finance_v3_splits","finance_v3_debt_events","finance_v3_activity_operations","finance_v3_debt_state_events","finance_v3_receipts","finance_v3_settings_operations","finance_v3_legacy_operations","finance_v3_refunds","finance_v3_fx_confirmations","finance_v3_split_moves","finance_v3_wallet_events","finance_v3_split_changes"]){
       channel.on("postgres_changes",{event:"*",schema:"public",table,filter:"user_id=eq."+accountId},scheduleRefresh);
     }
     channel.subscribe((status) => {
