@@ -2,6 +2,7 @@
 import {FINANCE_TEST_PROJECT_URL} from "./financeSupabaseTarget.js";
 import {loadEveryOwnedRow} from "./financeData.js";
 import {requireCalendarDate} from "./financeCalendar.js";
+import {validateV3SplitActivityFields} from "./financeV3Activity.js";
 import {v3Uuid} from "./financeV3Contacts.js";
 import {previewV3Split} from "./financeV3SplitCore.js";
 import {buildV3SplitCreateCommand,fingerprintV3Command,verifyV3CreateReceipt} from "./financeV3SplitCommand.js";
@@ -32,7 +33,8 @@ export async function validateV3SavedSplit(row,ownerId,cryptoProvider){
  v3Uuid(ownerId,"owner ID");
  if(row?.user_id!==ownerId||![1,"1"].includes(row.version))throw Error("Split owner or version mismatch");
  const id=v3Uuid(row.id,"split ID"),operationId=v3Uuid(row.operation_id,"operation ID"),p=row.payload;
- if(!p||p.ownerId!==ownerId||p.splitId!==id||p.selfId!=="self"||p.schemaVersion!==1||p.expectedVersion!==0||p.kind!=="split.create"||p.currency!=="MYR"||p.date!==row.expense_date||p.activityId!=null)throw Error("Invalid split authority");
+ if(!p||p.ownerId!==ownerId||p.splitId!==id||p.selfId!=="self"||p.schemaVersion!==1||p.expectedVersion!==0||p.kind!=="split.create"||p.currency!=="MYR"||p.date!==row.expense_date)throw Error("Invalid split authority");
+ validateV3SplitActivityFields(p);
  requireCalendarDate(p.date);
  if(typeof row.created_at!=="string"||!Number.isFinite(Date.parse(row.created_at)))throw Error("Invalid split creation time");
  const computed=previewV3Split(p);
