@@ -3,6 +3,8 @@
 import {FINANCE_TEST_PROJECT_URL} from "./financeSupabaseTarget.js";
 import {fetchFinanceSnapshot} from "./financeCloudService.js";
 import {loadV3SplitsTest} from "./financeV3SplitService.js";
+import {loadV3DebtEventsTest} from "./financeV3DebtService.js";
+import {replayV3DebtEvents} from "./financeV3DebtProjection.js";
 import {projectV3Splits,summarizeV3Projection} from "./financeV3LedgerProjection.js";
 import {requireCalendarDate} from "./financeCalendar.js";
 import {v3Uuid} from "./financeV3Contacts.js";
@@ -22,25 +24,27 @@ function canonical(value){
    return "{"+Object.keys(value).sort().map(key=>JSON.stringify(key)+":"+canonical(value[key])).join(",")+"}";
  throw Error("Unsupported value in finance snapshot");
 }
-function inspectPair(legacy,splits,context){
+function inspectSources(legacy,splits,debtEvents,context){
  requireLegacySnapshot(legacy);
  const projection=projectV3Splits(splits,context);
  const splitSummary=summarizeV3Projection(projection);
+ const debt=replayV3DebtEvents(projection.obligations,debtEvents,context);
  // Keep source arrays distinct; never manufacture a legacy Record or ID.
- return {ownerId:context.ownerId,asOfDate:context.asOfDate,legacy,splits,projection,splitSummary};
+ return {ownerId:context.ownerId,asOfDate:context.asOfDate,legacy,splits,debtEvents,projection,splitSummary,debt};
 }
 // Internal orchestration seam for synthetic tests. Production callers must use
 // the authenticated TEST wrapper below; no app consumers are enabled yet.
-export async function readStableV3UnifiedSnapshot({ownerId,asOfDate,verifyOwner,readLegacy,readSplits}){
+export async function readStableV3UnifiedSnapshot({ownerId,asOfDate,verifyOwner,readLegacy,readSplits,readDebtEvents}){
  v3Uuid(ownerId,"owner ID");requireCalendarDate(asOfDate);
  const context={ownerId,asOfDate};
  async function readOnce(){
    await verifyOwner();
-   const [legacy,splits]=await Promise.all([readLegacy(),readSplits()]);
+   if(typeof readDebtEvents!=="function")throw Error("Complete settlement history reader required");
+   const [legacy,splits,debtEvents]=await Promise.all([readLegacy(),readSplits(),readDebtEvents()]);
    await verifyOwner();
    // Capture an immutable-by-copy observation before the next read begins.
-   const result=inspectPair(structuredClone(legacy),structuredClone(splits),context);
-   return {result,signature:canonical({legacy:result.legacy,splits:result.splits})};
+   const result=inspectSources(structuredClone(legacy),structuredClone(splits),structuredClone(debtEvents),context);
+   return {result,signature:canonical({legacy:result.legacy,splits:result.splits,debtEvents:result.debtEvents})};
  }
  for(let attempt=0;attempt<2;attempt++){
    const first=await readOnce(),second=await readOnce();
@@ -61,6 +65,7 @@ export async function fetchV3UnifiedSnapshotTest(client,{target,ownerId,asOfDate
  return readStableV3UnifiedSnapshot({
    ownerId,asOfDate,verifyOwner,
    readLegacy:()=>fetchFinanceSnapshot(client,ownerId,onProgress),
-   readSplits:()=>loadV3SplitsTest(client,{target,ownerId,cryptoProvider})
+   readSplits:()=>loadV3SplitsTest(client,{target,ownerId,cryptoProvider}),
+   readDebtEvents:()=>loadV3DebtEventsTest(client,{target,ownerId,onProgress})
  });
 }
