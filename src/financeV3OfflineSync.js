@@ -8,6 +8,7 @@ import {submitV3FrozenDebtEventTest} from "./financeV3DebtService.js";
 import {submitV3ActivityOperationTest} from "./financeV3ActivityService.js";
 import {submitV3DebtStateTest} from "./financeV3DebtState.js";
 import {V3_SETTINGS_KINDS,submitV3SettingsOperationTest} from "./financeV3SettingsService.js";
+import {V3_LEGACY_KINDS,submitV3LegacyOperationTest} from "./financeV3LegacyService.js";
 import {fetchV3UnifiedSnapshotTest} from "./financeV3UnifiedSnapshot.js";
 import {claimV3OfflineOperation,recoverV3ExpiredLeases,confirmV3OfflineOperation,failV3OfflineOperation,reconcileV3OfflineSnapshot,inspectV3OfflineQueue} from "./financeV3OfflineJournal.js";
 function owned(state,ownerId){
@@ -47,6 +48,8 @@ export async function syncV3OfflineStepTest({client,target,ownerId,session,crypt
    receipt=await submitV3FrozenDebtEventTest(client,{target,ownerId,event:operation.intent});
   }else if(operation.kind.startsWith("activity.")){
    receipt=await submitV3ActivityOperationTest(client,{target,ownerId,command:operation.intent,contacts:state.journal.confirmedSnapshot.contacts});
+  }else if(V3_LEGACY_KINDS.includes(operation.kind)){
+   receipt=await submitV3LegacyOperationTest(client,{target,ownerId,command:operation.intent});
   }else if(V3_SETTINGS_KINDS.includes(operation.kind)){
    receipt=await submitV3SettingsOperationTest(client,{target,ownerId,command:operation.intent});
   }else if(operation.kind==="debt.state"){
