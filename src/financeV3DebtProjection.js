@@ -82,6 +82,7 @@ export function replayV3DebtEvents(obligations,events,{ownerId,asOfDate}){
   }else if(e.kind==="reverse"){
    const target=history.get(v3Uuid(e.reversesEventId,"reversed event ID"));
    if(!target||["reverse","denominate"].includes(target.event.kind)||reversed.has(target.event.id)||target.event.contactId!==e.contactId||e.date<target.event.date)throw Error("Invalid settlement reversal");
+   if(!!e.walletFunding!==!!target.event.walletFunding)throw Error("Wallet reversal funding mismatch");
    if(e.direction!==target.event.direction||e.method!==target.method||e.cashMinor!==-target.cashMinor)throw Error("Reversal must exactly reverse original cash");
    const previous=new Map(target.event.allocations.map(a=>[a.debtKey,a.minor]));
    if(changes.length!==previous.size||changes.some(x=>previous.get(x.d.key)!==x.minor))throw Error("Reversal must restore every original allocation exactly");
@@ -101,7 +102,7 @@ export function replayV3DebtEvents(obligations,events,{ownerId,asOfDate}){
    if(next<0||next>d.originalMinor)throw Error("Debt overpayment or invalid reversal");
    const terms=d.native;if(terms){const nominal=positive(nominalByKey?nominalByKey.get(d.key):nominalTerms?.foreignMinor,"Native nominal allocation");const qty=safe(terms.outstandingMinor+(restore?nominal:-nominal),"Native outstanding");if(qty<0||qty>terms.originalMinor||(qty===0)!==(next===0))throw Error("Native reversal or repayment violates principal conservation");debts.set(d.key,{...d,outstandingMinor:next,version:safe(d.version+1,"Debt version"),native:{...terms,outstandingMinor:qty}});}else debts.set(d.key,{...d,outstandingMinor:next,version:safe(d.version+1,"Debt version")});touched.add(d.key);
   }
-  if(e.cashMinor!==0)cashMovements.push({sourceType:"debt-event",sourceId:e.id,key:"debt-event:"+e.id,ownerId,date:e.date,currency:"MYR",method,minor:e.cashMinor,kind:e.kind==="reverse"?"settlement-reversal":"settlement"});
+  if(e.cashMinor!==0&&!e.walletFunding)cashMovements.push({sourceType:"debt-event",sourceId:e.id,key:"debt-event:"+e.id,ownerId,date:e.date,currency:"MYR",method,minor:e.cashMinor,kind:e.kind==="reverse"?"settlement-reversal":"settlement"});
   history.set(e.id,{event:structuredClone(e),method,cashMinor:e.cashMinor});operations.add(e.operationId);
  }
  return {obligations:[...debts.values()],cashMovements,personalEntries,fxAdjustments,fxGainMinor:total(fxAdjustments,a=>a.gainMinor),history:[...history.values()].map(x=>x.event)};
