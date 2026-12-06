@@ -80,7 +80,7 @@ function OriginalEditor({opening,onSubmit,onClose,disabled}){
  {error&&<p role="alert" className="text-sm text-red-800">{error}</p>}
  </div>;
 }
-export default function FinanceV3OriginalTransactions({snapshot,onSubmit,disabled=false}){
+export default function FinanceV3OriginalTransactions({snapshot,onSubmit,disabled=false,createDisabled=disabled}){
  const {language}=useFinanceLanguage(),t=(cn,en)=>language==="zh"?cn:en;
  const [scope,setScope]=useState("records"),[query,setQuery]=useState(""),[page,setPage]=useState(0),[editor,setEditor]=useState(null),[message,setMessage]=useState("");
  const trigger=useRef(null),PAGE=40;
@@ -91,14 +91,14 @@ export default function FinanceV3OriginalTransactions({snapshot,onSubmit,disable
  },[snapshot,scope,query]);
  const pages=Math.max(1,Math.ceil(rows.length/PAGE)),current=Math.min(page,pages-1);
  function open(e,source,action,row){
-  if(disabled||snapshot.legacyOperationAuthority!==1)return;
+  if((action==="create"?createDisabled:disabled)||snapshot.legacyOperationAuthority!==1)return;
   trigger.current=e.currentTarget;setEditor({snapshot,source,action,row:row?structuredClone(row):null});setMessage("");
  }
  const close=message=>{setEditor(null);if(message)setMessage(message);};
  return <div className="space-y-3 rounded-2xl border bg-white p-4 text-slate-900">
  <h3 className="font-bold">{t("普通记账、转账与回收站","Ordinary records, transfers and Recycle Bin")}</h3>
  <p className="text-xs text-slate-600">{t("此处使用原本的交易及转账资料表。分账不写入普通交易；转账不计入收入或支出。仅 TEST，当前外币编辑尚未接入。","Uses the original record and transfer tables. Splits never become ordinary records, and transfers do not count as income or expense. TEST only; FX editing is not yet integrated.")}</p>
- <div className="flex flex-wrap gap-2"><button type="button" className={btn} disabled={disabled||snapshot.legacyOperationAuthority!==1} onClick={e=>open(e,"record","create",null)}>{t("新增收入／支出","New income / expense")}</button><button type="button" className={btn} disabled={disabled||snapshot.legacyOperationAuthority!==1} onClick={e=>open(e,"transfer","create",null)}>{t("新增转账","New transfer")}</button></div>
+ <div className="flex flex-wrap gap-2"><button type="button" className={btn} disabled={createDisabled||snapshot.legacyOperationAuthority!==1} onClick={e=>open(e,"record","create",null)}>{t("新增收入／支出","New income / expense")}</button><button type="button" className={btn} disabled={createDisabled||snapshot.legacyOperationAuthority!==1} onClick={e=>open(e,"transfer","create",null)}>{t("新增转账","New transfer")}</button></div>
  <div className="flex flex-wrap gap-2">{[["records",t("普通交易","Ordinary records")],["transfers",t("转账历史","Transfer history")],["trash",t("回收站／撤销删除","Recycle Bin / Undo delete")]].map(([k,v])=><button type="button" key={k} className={btn+(scope===k?" ring-2 ring-blue-500":"")} onClick={()=>{setScope(k);setPage(0);}}>{v}</button>)}</div>
  <input className={input} placeholder={t("搜索日期、分类、账户、备注","Search date, category, account or note")} value={query} onChange={e=>{setQuery(e.target.value);setPage(0);}}/>
  <p className="text-xs">{rows.length} · {current+1}/{pages}</p>
@@ -106,7 +106,7 @@ export default function FinanceV3OriginalTransactions({snapshot,onSubmit,disable
  {source==="record"&&<p className="text-xs">{row.method}{row.fx_currency?" · "+row.fx_currency+" "+row.fx_amount:""}</p>}{row.note&&<p className="break-words text-sm" data-i18n-ignore>{row.note}</p>}
  <div className="flex flex-wrap gap-2">{scope==="trash"?<button type="button" className={btn} disabled={disabled} onClick={e=>open(e,source,"restore",row)}>{t("恢复／Undo","Restore / Undo")}</button>:<><button type="button" className={btn} disabled={disabled||!!row.fx_currency} onClick={e=>open(e,source,"edit",row)}>{t("编辑","Edit")}</button><button type="button" className={btn} disabled={disabled} onClick={e=>open(e,source,"trash",row)}>{t("移入回收站","Move to Recycle Bin")}</button></>}</div></div>)}
  <div className="flex justify-between"><button type="button" className={btn} disabled={current===0} onClick={()=>setPage(current-1)}>{t("上一页","Previous")}</button><button type="button" className={btn} disabled={current===pages-1} onClick={()=>setPage(current+1)}>{t("下一页","Next")}</button></div>
- <FinanceOverlay open={!!editor} title={t("交易操作","Transaction operation")} triggerRef={trigger} widthClass="max-w-2xl" onClose={()=>close("")}>{editor&&<OriginalEditor opening={editor} onSubmit={onSubmit} onClose={close} disabled={disabled}/>}</FinanceOverlay>
+ <FinanceOverlay open={!!editor} title={t("交易操作","Transaction operation")} triggerRef={trigger} widthClass="max-w-2xl" onClose={()=>close("")}>{editor&&<OriginalEditor opening={editor} onSubmit={onSubmit} onClose={close} disabled={editor.action==="create"?createDisabled:disabled}/>}</FinanceOverlay>
  {message&&<p role="status" className="rounded-xl bg-slate-50 p-2 text-sm">{message}</p>}
  </div>;
 }
