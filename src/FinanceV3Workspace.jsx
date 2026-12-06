@@ -2,6 +2,7 @@ import React,{useEffect,useRef,useState} from "react";
 import {useFinanceLanguage,localizedFinanceConfirm} from "./FinanceLanguageLayer.jsx";
 import {createBrowserV3Workspace} from "./financeV3Workspace.js";
 import FinanceV3ReviewPanel from "./FinanceV3ReviewPanel.jsx";
+import {localDateMY} from "./financeCalendar.js";
 const SplitEditor=React.lazy(()=>import("./FinanceV3SplitEditor.jsx"));
 const ActivityEditor=React.lazy(()=>import("./FinanceV3ActivityEditor.jsx"));
 const SettlementEditor=React.lazy(()=>import("./FinanceV3SettlementEditor.jsx"));
@@ -14,6 +15,10 @@ export default function FinanceV3Workspace({client,ownerId,cloudSnapshot,ownerIs
  const controller=useRef(null),alive=useRef(true),ownerRef=useRef(ownerIsCurrent);
  const offline=!cloudSnapshot||!online;
  const snapshot=offline?cachedSnapshot:cloudSnapshot;
+ // Draft dates may use the current Malaysia calendar day; historical confirmed
+ // reporting keeps the original as-of date and never projects pending entries.
+ const today=localDateMY();
+ const draftSnapshot=offline&&snapshot&&today>snapshot.asOfDate?{...snapshot,asOfDate:today}:snapshot;
  // Never use the parent\u2019s potentially stale account options offline.
  const options=snapshot?.legacy.settingsRow?.custom_options??{};
  const safeStrings=v=>Array.isArray(v)?v.filter(x=>typeof x==="string"&&x.trim()===x&&x.length>0):[];
@@ -108,9 +113,9 @@ export default function FinanceV3Workspace({client,ownerId,cloudSnapshot,ownerIs
  {snapshot&&<><div className="flex flex-wrap gap-2">{[["review",t("核对与资料","Review and data")],["split",t("新增分账","New split")],["activity",t("活动管理","Manage Activities")],["debt",t("债务结算","Settle debts")]].map(([k,v])=><button key={k} type="button" className={btn+(mode===k?" ring-2 ring-blue-500":"")} disabled={busy||disabled} onClick={()=>setMode(k)}>{v}</button>)}</div>
  <div hidden={disabled||mode!=="review"}><FinanceV3ReviewPanel snapshot={snapshot} guarded disabled={blocked||offline} ownerIsCurrent={safe} selectedDebtKey={selectedDebtKey} debtOpenRequest={debtOpenRequest} onCreateContact={onCreateContact} onChangeContact={onChangeContact} onChangeDebtState={(debtKey,patch)=>import("./financeV3DebtState.js").then(({buildV3DebtStateCommand})=>{const command=buildV3DebtStateCommand({snapshot,debtKey,operationId:crypto.randomUUID(),...patch});return submit("debt.state",command.operationId,command);})} receiptActions={receiptActions}/></div>
  <React.Suspense fallback={<p role="status">Loading...</p>}>
- {mode==="split"&&<SplitEditor key={splitRevision} snapshot={snapshot} form={{date:snapshot.asOfDate,category:usableCategories[0],note:"",amount:""}} categories={usableCategories} methods={usableMethods} disabled={blocked} writeEnabled={true} onConfirm={cmd=>submit("split.create",cmd.operationId,cmd.payload)} onClose={()=>{setMode("review");setSplitRevision(n=>n+1);}}/>}
- {mode==="activity"&&<ActivityEditor snapshot={snapshot} disabled={blocked} onSubmit={cmd=>submit(cmd.kind,cmd.operationId,cmd)}/>}
- {mode==="debt"&&<SettlementEditor snapshot={snapshot} methods={usableMethods} disabled={blocked} onSubmit={e=>submit("debt.append",e.operationId,e)}/>}
+ {mode==="split"&&<SplitEditor key={splitRevision} snapshot={draftSnapshot} form={{date:draftSnapshot.asOfDate,category:usableCategories[0],note:"",amount:""}} categories={usableCategories} methods={usableMethods} disabled={blocked} writeEnabled={true} onConfirm={cmd=>submit("split.create",cmd.operationId,cmd.payload)} onClose={()=>{setMode("review");setSplitRevision(n=>n+1);}}/>}
+ {mode==="activity"&&<ActivityEditor snapshot={draftSnapshot} disabled={blocked} onSubmit={cmd=>submit(cmd.kind,cmd.operationId,cmd)}/>}
+ {mode==="debt"&&<SettlementEditor snapshot={draftSnapshot} methods={usableMethods} disabled={blocked} onSubmit={e=>submit("debt.append",e.operationId,e)}/>}
  </React.Suspense></>}
  {message&&<p role="status" className="rounded-xl bg-slate-100 p-3 text-sm">{message}</p>}
  </div>;
