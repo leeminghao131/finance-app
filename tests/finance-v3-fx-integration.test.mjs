@@ -354,3 +354,72 @@ test("Native batch draft, nominal offset, unified ledger, scoped reporting and o
  const reversal=nativeDraft(next,"reverse",{reversesEventId:batch.id}),restored=deriveV3ReportContext({...next,debtEvents:[...next.debtEvents,reversal]});
  assert.equal(restored.model.totalBalanceMinor,off.model.totalBalanceMinor);assert.equal(restored.model.settlementFxGainMinor,off.model.settlementFxGainMinor);assert.deepEqual(restored.model.debt.obligations.map(d=>[d.key,d.outstandingMinor,d.native?.outstandingMinor]),off.model.debt.obligations.map(d=>[d.key,d.outstandingMinor,d.native?.outstandingMinor]));
 });
+
+import {planV3WalletSplitFunding,planV3WalletNativeSettlement,planV3WalletMerchantRefund} from "../src/financeV3WalletLinkPlan.js";
+function fundedWallet(s=walletStart()){
+ const a=walletEvent(s,{});return walletEvent(a.snapshot,{date:"2026-12-02",myrMinor:64000}).snapshot;
+}
+function walletSplitPlan(s,overrides={}){
+ const day="2026-12-04",draft={...base,date:day,payments:base.payments.map(p=>({...p,payerId:"self",methodId:"BANK"})),fx:{...base.fx,rateDate:day}};
+ const bill=build(draft);
+ return planV3WalletSplitFunding({snapshot:s,ownerId,splitId:bill.payload.splitId,date:day,fx:bill.payload.fx,participantIds:bill.payload.participantIds,selectedPayments:bill.payload.fx.payments.map(p=>({paymentId:p.id,differenceRule:{mode:"proportional"}})),expectedWalletVersion:2,...overrides});
+}
+test("Wallet-funded multi-payment split quote releases weighted cost exactly once and never emits MYR cash or a second expense",()=>{
+ const s=fundedWallet(),original=structuredClone(s),p=walletSplitPlan(s);
+ assert.equal(p.previewOnly,true);assert.equal(p.before.foreignMinor,200000);assert.equal(p.before.costMinor,124000);
+ assert.deepEqual(p.rows.map(r=>r.bookCostMinor),[3720,2480]);assert.equal(p.bookCostMinor,6200);
+ assert.deepEqual(p.rows.map(r=>r.shares.find(a=>a.participantId==="self").minor),[1860,1240]);
+ assert.equal(p.after.foreignMinor,190000);assert.equal(p.after.costMinor,117800);assert.equal(p.after.version,4);
+ assert.equal(p.myrCashDeltaMinor,0);assert.equal(p.standaloneExpenseMinor,0);assert.deepEqual(s,original);
+ const reversed=walletSplitPlan(s,{selectedPayments:[{paymentId:id(8),differenceRule:{mode:"proportional"}},{paymentId:id(7),differenceRule:{mode:"proportional"}}]});
+ assert.deepEqual(reversed,p);
+ const selected=walletSplitPlan(s,{selectedPayments:[{paymentId:id(7),differenceRule:{mode:"self"}}]});
+ assert.equal(selected.bookCostMinor,3720);assert.equal(selected.rows[0].shares.find(a=>a.participantId==="self").minor,1920);
+});
+test("Wallet split quote rejects stale revisions, previous split, insufficient foreign cash, duplicate payment and nonowner payment",()=>{
+ const s=fundedWallet();
+ assert.throws(()=>walletSplitPlan(s,{expectedWalletVersion:1}),/revision conflict/);
+ assert.throws(()=>walletSplitPlan({...s,splits:snapshot().splits}),/new split preview/);
+ assert.throws(()=>walletSplitPlan({...s,ownerId:friend}),/owner wallet authority/);
+ assert.throws(()=>walletSplitPlan({...s,walletEvents:[],walletAuthority:1},{expectedWalletVersion:0}),/Insufficient foreign cash/);
+ assert.throws(()=>walletSplitPlan(s,{selectedPayments:[{paymentId:id(7),differenceRule:{mode:"equal"}},{paymentId:id(7),differenceRule:{mode:"equal"}}]}),/Duplicate/);
+ assert.throws(()=>walletSplitPlan(s,{date:"2026-12-01"}),/chronological/);
+ const other=build({...base,date:"2026-12-04",fx:{...base.fx,rateDate:"2026-12-04"}});
+ assert.throws(()=>walletSplitPlan(s,{fx:other.payload.fx,selectedPayments:[{paymentId:id(8),differenceRule:{mode:"equal"}}]}),/Only owner/);
+});
+function walletDebtStart(){
+ let s=fundedWallet({...foreignRefundStart(),walletAuthority:1,walletEvents:[]});
+ const debts=hydrateV3WorkspaceSnapshot(s).debt.obligations;
+ const rec=debts.find(d=>d.sourceType==="split"&&d.direction==="receivable"),pay=debts.find(d=>d.sourceType==="split"&&d.direction==="payable");
+ for(const [d,amount] of [[rec,"30"],[pay,"20"]]){
+  const e=nativeDraft(s,"denominate",{nativeDebtKey:d.key,nativeAmount:amount});s={...s,debtEvents:[...s.debtEvents,e]};
+ }
+ return {s,rec,pay};
+}
+test("Native wallet repayment uses actual foreign assets, book releases and separate gain or loss without MYR cash",()=>{
+ const {s,rec,pay}=walletDebtStart(),original=structuredClone(s);
+ const opts={snapshot:s,ownerId,contactId:friend,currency:"CNY",date:"2026-12-05",expectedWalletVersion:2,confirmed:true};
+ const out=planV3WalletNativeSettlement({...opts,direction:"payable",allocations:[{debtKey:pay.key,foreignMinor:2000,expectedVersion:2}]});
+ assert.equal(out.payBookMinor,1200);assert.equal(out.wallet.bookDeltaMinor,-1240);assert.equal(out.realizedFxMinor,-40);assert.equal(out.wallet.after.foreignMinor,198000);
+ const inc=planV3WalletNativeSettlement({...opts,direction:"receivable",allocations:[{debtKey:rec.key,foreignMinor:1000,expectedVersion:2}],receiptBookMinor:620});
+ assert.equal(inc.receiveBookMinor,600);assert.equal(inc.wallet.bookDeltaMinor,620);assert.equal(inc.realizedFxMinor,20);
+ assert.equal(inc.wallet.after.foreignMinor,201000);assert.equal(inc.wallet.after.costMinor,124620);
+ for(const p of [out,inc]){assert.equal(p.previewOnly,true);assert.equal(p.myrCashDeltaMinor,0);assert.equal(p.standaloneExpenseMinor,0);}
+ assert.deepEqual(s,original);
+ assert.throws(()=>planV3WalletNativeSettlement({...opts,direction:"receivable",allocations:[{debtKey:rec.key,foreignMinor:1000,expectedVersion:2}]}),/book basis required/);
+ assert.throws(()=>planV3WalletNativeSettlement({...opts,direction:"payable",allocations:[{debtKey:pay.key,foreignMinor:2000,expectedVersion:1}]}),/version conflict/);
+ assert.throws(()=>planV3WalletNativeSettlement({...opts,direction:"payable",allocations:[{debtKey:pay.key,foreignMinor:2001,expectedVersion:2}]}),/exceeds outstanding/);
+});
+test("Wallet merchant refund retains original caps, creates only appropriate new liability, and never fabricates bank receipt",()=>{
+ const s=fundedWallet(foreignRefundStartWithWallet()),original=structuredClone(s);
+ const args={snapshot:s,ownerId,splitId:s.splits[0].id,refundId:id(501),currency:"CNY",date:"2026-12-05",expectedWalletVersion:2,confirmed:true,shares:[{participantId:"self",foreignMinor:1000,bookMinor:550},{participantId:friend,foreignMinor:1000,bookMinor:550}]};
+ const p=planV3WalletMerchantRefund(args);
+ assert.equal(p.wallet.after.foreignMinor,202000);assert.equal(p.wallet.after.costMinor,125100);assert.equal(p.personalExpenseMinor,-550);
+ assert.deepEqual(p.obligations,[{contactId:friend,direction:"payable",minor:550}]);assert.equal(p.payableMinor,550);
+ assert.equal(p.myrCashDeltaMinor,0);assert.equal(p.standaloneExpenseMinor,0);assert.deepEqual(s,original);
+ assert.throws(()=>planV3WalletMerchantRefund({...args,shares:[{participantId:"self",foreignMinor:5001,bookMinor:550}]}),/exceeds original/);
+ assert.throws(()=>planV3WalletMerchantRefund({...args,shares:[{participantId:"self",foreignMinor:1000,bookMinor:2801}]}),/exceeds original/);
+ assert.throws(()=>planV3WalletMerchantRefund({...args,snapshot:{...s,fxConfirmations:[]}}),/Confirm every/);
+ const prior=foreignRefund(s);assert.throws(()=>planV3WalletMerchantRefund({...args,snapshot:prior.snapshot,shares:[{participantId:"self",foreignMinor:4001,bookMinor:2250}]}),/exceeds original/);
+});
+function foreignRefundStartWithWallet(){return {...foreignRefundStart(),walletAuthority:1,walletEvents:[]};}
