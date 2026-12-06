@@ -30,7 +30,7 @@ export function deriveV3ReportContext(snapshot){
  const settings=legacy.settingsRow??{},options=settings.custom_options??{};
  const methods=[...new Set([...baseMethods,...(options.expenseMethods??[]),...(options.incomeMethods??[])].map(v3AccountMethod).filter(Boolean))];
  const model=buildV3ReadModel({snapshot,ownerId,asOfDate,accountMethods:methods,openingBalances:settings.opening_balances??{},normalizeMethod:v3AccountMethod,readRevisions:{}});
- const projection=projectV3Splits(snapshot.splits,{ownerId,asOfDate,activities:legacy.activities,refunds:snapshot.refunds??[],fxConfirmations:snapshot.fxConfirmations??[]});
+ const projection=projectV3Splits(snapshot.splits,{ownerId,asOfDate,activities:legacy.activities,refunds:snapshot.refunds??[],fxConfirmations:snapshot.fxConfirmations??[],splitMoves:snapshot.splitMoves??[],debtEvents:snapshot.debtEvents});
  const cash=[];
  for(const r of legacy.records.filter(r=>r.date<=asOfDate)){
   const amount=cents(r.amount);
