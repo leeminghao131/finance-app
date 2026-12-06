@@ -4,6 +4,7 @@
 // are separate gates; this module never invokes a server or writes localStorage.
 import {v3Uuid,validateV3Contacts} from "./financeV3Contacts.js";
 import {verifyV3ActivityReceipt} from "./financeV3ActivityService.js";
+import {projectV3DebtStates} from "./financeV3DebtState.js";
 import {requireCalendarDate} from "./financeCalendar.js";
 import {projectV3Splits} from "./financeV3LedgerProjection.js";
 import {replayV3DebtEvents} from "./financeV3DebtProjection.js";
@@ -25,8 +26,12 @@ function verifySnapshot(s,ownerId){
  for(const k of ["records","deletedRecords","transfers","deletedTransfers","activities","activityLinks","claims","repayments","monthRows"])if(!Array.isArray(s.legacy[k]))throw Error("Incomplete confirmed legacy snapshot");
  if(!Object.hasOwn(s.legacy,"settingsRow"))throw Error("Incomplete confirmed settings snapshot");
  const projection=projectV3Splits(s.splits,{ownerId,asOfDate:s.asOfDate,activities:s.legacy.activities});
- replayV3DebtEvents(projection.obligations,s.debtEvents,{ownerId,asOfDate:s.asOfDate});
+ const debt=replayV3DebtEvents(projection.obligations,s.debtEvents,{ownerId,asOfDate:s.asOfDate});
  const ops=new Map();
+ if(s.notificationAuthority===1){
+  projectV3DebtStates(debt.obligations,s.debtStates,ownerId);
+  for(const r of s.debtStates){if(ops.has(r.operationId))throw Error("Duplicate notification operation");ops.set(r.operationId,{kind:"debt.state",intent:r.payload,entityId:r.debtKey});}
+ }else if(s.notificationAuthority!==undefined)throw Error("Unknown debt state schema");
  if(s.authoritySchema===1){
   const contacts=validateV3Contacts(s.contacts,ownerId);
   if(!Array.isArray(s.activityOperations))throw Error("Complete Activity operation history required");
@@ -91,7 +96,7 @@ export function validateV3OfflineJournal(journal,ownerId){
  canonical(journal);
  return journal;
 }
-function authorityOnly(s){return structuredClone({ownerId:s.ownerId,asOfDate:s.asOfDate,legacy:s.legacy,splits:s.splits,debtEvents:s.debtEvents,...(s.authoritySchema===1?{authoritySchema:1,contacts:s.contacts,activityOperations:s.activityOperations}:{})});}
+function authorityOnly(s){return structuredClone({ownerId:s.ownerId,asOfDate:s.asOfDate,legacy:s.legacy,splits:s.splits,debtEvents:s.debtEvents,...(s.authoritySchema===1?{authoritySchema:1,contacts:s.contacts,activityOperations:s.activityOperations,...(s.notificationAuthority===1?{notificationAuthority:1,debtStates:s.debtStates}:{})}:{})});}
 export function createV3OfflineJournal({ownerId,confirmedSnapshot}){
  return validateV3OfflineJournal({schema:1,ownerId,confirmedSnapshot:authorityOnly(confirmedSnapshot),operations:[],lastSyncAt:null},ownerId);
 }
@@ -158,6 +163,7 @@ export function retryV3FailedOperation(journal,id){
 export function reconcileV3OfflineSnapshot(journal,confirmedSnapshot,{syncedAt=null}={}){
  const j=structuredClone(validateV3OfflineJournal(journal,journal.ownerId)),old=verifySnapshot(j.confirmedSnapshot,j.ownerId),next=verifySnapshot(confirmedSnapshot,j.ownerId);
  for(const [id,prior] of old){const found=next.get(id);if(!found||!same(found,prior))throw Error("Confirmed immutable history regressed");}
+ if(j.confirmedSnapshot.notificationAuthority===1&&confirmedSnapshot.notificationAuthority!==1)throw Error("Confirmed notification history cannot regress");
  if(j.confirmedSnapshot.authoritySchema===1&&confirmedSnapshot.authoritySchema!==1)throw Error("Confirmed atomic snapshot cannot regress to older authority");
  if(confirmedSnapshot.asOfDate<j.confirmedSnapshot.asOfDate)throw Error("Confirmed snapshot date regressed");
  if(syncedAt!==null){if(!Number.isSafeInteger(syncedAt)||syncedAt<=0||(j.lastSyncAt!==null&&syncedAt<j.lastSyncAt))throw Error("Invalid synchronization timestamp");j.lastSyncAt=syncedAt;}
@@ -180,6 +186,7 @@ export function assertV3OfflineJournalTransition(before,after){
  validateV3OfflineJournal(before,ownerId);validateV3OfflineJournal(after,ownerId);
  const old=verifySnapshot(before.confirmedSnapshot,ownerId),next=verifySnapshot(after.confirmedSnapshot,ownerId);
  for(const [id,row] of old)if(!next.has(id)||!same(next.get(id),row))throw Error("Confirmed immutable history regressed");
+ if(before.confirmedSnapshot.notificationAuthority===1&&after.confirmedSnapshot.notificationAuthority!==1)throw Error("Confirmed notification history cannot regress");
  if(before.confirmedSnapshot.authoritySchema===1&&after.confirmedSnapshot.authoritySchema!==1)throw Error("Confirmed atomic snapshot cannot regress to older authority");
  if(after.confirmedSnapshot.asOfDate<before.confirmedSnapshot.asOfDate||(before.lastSyncAt!==null&&(after.lastSyncAt===null||after.lastSyncAt<before.lastSyncAt)))throw Error("Confirmed snapshot chronology regressed");
  if(after.operations.length<before.operations.length)throw Error("Offline operation history cannot be discarded");
