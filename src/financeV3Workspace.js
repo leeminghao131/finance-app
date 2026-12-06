@@ -67,7 +67,7 @@ export function createV3Workspace({client,target,ownerId,store,cryptoProvider,ow
     if(prior.kind!==kind||canonical(prior.intent)!==canonical(intent)||prior.status==="abandoned")throw Error("Frozen operation cannot be changed or replayed after abandonment");
     return inspectV3OfflineQueue(state.journal);
    }
-   if(kind==="fx.confirm"&&intent.date>localDateMY(new Date(now())))throw Error("Future FX confirmation date");
+   if((kind==="fx.confirm"||kind.startsWith("wallet."))&&intent.date>localDateMY(new Date(now())))throw Error("Future FX or foreign cash operation date");
    const queue=inspectV3OfflineQueue(state.journal);
    if(queue.hasUnconfirmed&&!(offline&&isV3IndependentCreate(kind)&&canStageIndependentV3Creates(queue)))throw Error("Resolve the existing pending operation before starting another");
    const next=await enqueueV3OfflineOperation(state.journal,{kind,id,intent,cryptoProvider});ensure();
