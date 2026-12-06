@@ -228,3 +228,52 @@ test("Wallet exact encrypted command and receipt reconcile only against verified
  j=reconcileV3OfflineSnapshot(j,a.snapshot);assert.equal(inspectV3OfflineQueue(j).hasUnconfirmed,false);
  assert.throws(()=>reconcileV3OfflineSnapshot(j,s),/regressed/);
 });
+
+import {buildV3RefundCommand,computeV3Refund,verifyV3RefundReceipt,v3RefundCapacity} from "../src/financeV3Refund.js";
+function foreignRefundStart(){
+ const s=snapshot(),a=confirmation(s),b=confirmation(s,{paymentId:id(8),actualDebitMinor:2100,feeMinor:0,confirmationId:id(22),operationId:id(23)});
+ return {...s,refundAuthority:1,refunds:[],fxConfirmations:[a.receipt,b.receipt]};
+}
+function foreignRefund(s,overrides={}){
+ const p=buildV3RefundCommand({snapshot:s,splitId:s.splits[0].id,refundId:id(300+s.refunds.length),operationId:id(310+s.refunds.length),date:"2026-12-04",recipientId:"self",method:"BANK",shares:[{participantId:"self",amount:"5.50"},{participantId:friend,amount:"5.50"}],foreignShares:[{participantId:"self",amount:"10"},{participantId:friend,amount:"10"}],actualMyrAmount:"11",...overrides});
+ const ack=verifyV3RefundReceipt(p,{status:"committed",ownerId,operationId:p.operationId,refundId:p.refundId,version:p.expectedVersion+1,payload:p,computed:computeV3Refund(p)},ownerId);
+ return {ack,snapshot:{...s,refunds:[...s.refunds,ack]}};
+}
+test("Converted foreign refund after existing repayment preserves original bill and reduces only actual personal cost",()=>{
+ const s=foreignRefundStart(),initial=hydrateV3WorkspaceSnapshot(s),debt=initial.debt.obligations.find(d=>d.direction==="receivable"&&d.sourceType==="split");
+ const repayment=buildV3SettlementDraft({ownerId,id:id(320),operationId:id(321),contactId:friend,date:"2026-12-03",kind:"settlement",direction:"receivable",method:"BANK",allocations:[{debtKey:debt.key,amount:"18"}]},{snapshot:initial,methods:["BANK"]});
+ const prior={...s,debtEvents:[repayment]},before=deriveV3ReportContext(prior),a=foreignRefund(prior),ctx=deriveV3ReportContext(a.snapshot);
+ assert.equal(a.ack.payload.originalMinor,2000);assert.equal(a.ack.payload.totalMinor,1100);
+ assert.equal(a.ack.computed.personalExpenseMinor,-550);assert.equal(a.ack.computed.cashMinor,1100);
+ assert.deepEqual(a.ack.computed.obligations,[{contactId:friend,direction:"payable",minor:550}]);
+ assert.equal(ctx.model.personal.expenseMinor,before.model.personal.expenseMinor-550);assert.equal(ctx.model.totalBalanceMinor,before.model.totalBalanceMinor+1100);
+ assert.deepEqual(a.snapshot.splits,s.splits);assert.deepEqual(a.snapshot.debtEvents,[repayment]);assert.deepEqual(a.snapshot.fxConfirmations,s.fxConfirmations);
+ assert.equal(ctx.model.debt.obligations.find(d=>d.key===debt.key).outstandingMinor,0);
+ assert.equal(ctx.model.refundTransactions[0].foreignTotalMinor,-2000);
+ assert.equal(v3BudgetForMonth(ctx,"2026-12").expenseMinor,-550);
+ assert.equal(v3CalendarMonth(ctx,"2026-12").daily.find(d=>d.date==="2026-12-04").cashSen,1100);
+ assert.equal(buildV3ActivityReport(ctx,activityId).personal.expenseMinor,before.model.personal.expenseMinor-550);
+ const report=buildV3ContactSettlementReport(ctx,{contactId:friend,first:date,last:asOfDate});
+ const row=report.rows.find(r=>r.sourceType==="refund");assert.equal(row.fxOriginalBill,-20);assert.equal(row.fxContactShare,-10);assert.equal(row.fxStatus,"actual-refund");
+ const b=foreignRefund(a.snapshot,{recipientId:friend,method:null,shares:[{participantId:"self",amount:"22.50"}],foreignShares:[{participantId:"self",amount:"40"}],actualMyrAmount:"22.50"});
+ assert.equal(b.ack.computed.cashMinor,0);assert.equal(b.ack.computed.receivableMinor,2250);assert.equal(deriveV3ReportContext(b.snapshot).model.personal.expenseMinor,2250);
+});
+test("Foreign refund rejects unconfirmed or later actual costs, nominal and MYR overrefund, and missing actual receipt",()=>{
+ const s=foreignRefundStart();
+ assert.throws(()=>foreignRefund({...s,fxConfirmations:[]}),/Confirm every/);
+ assert.throws(()=>foreignRefund(s,{date:"2026-12-02"}),/Confirm every/);
+ assert.throws(()=>foreignRefund(s,{actualMyrAmount:"10"}),/actual converted MYR/);
+ const a=foreignRefund(s);
+ assert.throws(()=>foreignRefund(a.snapshot,{shares:[{participantId:"self",amount:"1"}],foreignShares:[{participantId:"self",amount:"40.01"}],actualMyrAmount:"1"}),/original foreign participant share/);
+ assert.throws(()=>foreignRefund(a.snapshot,{shares:[{participantId:"self",amount:"22.51"}],foreignShares:[{participantId:"self",amount:"40"}],actualMyrAmount:"22.51"}),/original participant share/);
+ assert.throws(()=>foreignRefund(a.snapshot,{shares:[{participantId:"self",amount:"1"}],foreignShares:[{participantId:friend,amount:"1"}],actualMyrAmount:"1"}),/match MYR bearers/);
+});
+test("Foreign refund encrypted command preserves both currency evidence and exact acknowledgement",async()=>{
+ const s=foreignRefundStart(),a=foreignRefund(s),p=a.ack.payload;
+ let j=createV3OfflineJournal({ownerId,confirmedSnapshot:s});
+ j=await enqueueV3OfflineOperation(j,{kind:p.kind,id:p.operationId,intent:p,cryptoProvider:webcrypto});
+ const claim=claimV3OfflineOperation(j,{leaseId:id(330),now:Date.parse(stamp)});assert.deepEqual(claim.operation.intent.fx,p.fx);
+ j=await confirmV3OfflineOperation(claim.journal,{id:p.operationId,leaseId:id(330),receipt:a.ack,cryptoProvider:webcrypto});
+ j=reconcileV3OfflineSnapshot(j,a.snapshot);assert.equal(inspectV3OfflineQueue(j).hasUnconfirmed,false);
+ assert.throws(()=>reconcileV3OfflineSnapshot(j,s),/regressed/);
+});
