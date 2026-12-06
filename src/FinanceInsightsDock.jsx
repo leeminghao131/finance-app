@@ -37,7 +37,7 @@ export default function FinanceInsightsDock({
   activities=[],activityLinks=[],onCreateActivity,onUpdateActivity,onLinkActivity,onUnlinkActivity,
   claims=[],claimRepayments=[],methodsForClaims=[],onCreateClaim,onSubmitClaim,onCancelClaim,
   onRepayClaim,onVoidClaimRepayment,claimOpenRequest=null,onClaimOpenRequestHandled=()=>{},
-  activityOpenRequest=0,activityStatusTriggerRef=null,onActivityOpenRequestHandled=()=>{},
+  activityOpenRequest=0,activityStatusTriggerRef=null,onActivityOpenRequestHandled=()=>{},customSlots=null,
 }){
   const {language}=useFinanceLanguage(),zh=language==="zh";
   const [expanded,setExpanded]=useState(false);
@@ -197,7 +197,8 @@ export default function FinanceInsightsDock({
       <FinanceDataToolsLauncher disabled={disabled} onOpen={onOpenDataTool}/>}
 
   ];
-  const dragging=slots.find(s=>s.id===draggingId);
+  const visibleSlots=customSlots??slots;
+  const dragging=visibleSlots.find(s=>s.id===draggingId);
   return <>
     {!expanded&&<button type="button"
       className="mh-insights-dock__mobile-launcher"
@@ -224,7 +225,7 @@ export default function FinanceInsightsDock({
       <div ref={itemsRef} className="mh-insights-dock__items"
         onClickCapture={e=>{if(suppressClickRef.current){e.preventDefault();e.stopPropagation();suppressClickRef.current=false;}}}>
         {order.map(id=>{
-          const slot=slots.find(item=>item.id===id);
+          const slot=visibleSlots.find(item=>item.id===id);
           if(!slot)return null;
           return <div key={id} data-dock-id={id} className={"mh-insights-dock__sortable"+(draggingId===id?" is-dragging":"")}
             onPointerDown={e=>beginLongPress(e,id)}

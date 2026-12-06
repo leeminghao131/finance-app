@@ -5,6 +5,7 @@ import {requireCalendarDate} from "./financeCalendar.js";
 import {freezeV3SplitActivity,validateV3SplitActivityFields} from "./financeV3Activity.js";
 import {parseV3DraftMinor} from "./financeV3SplitDraft.js";
 import {cents} from "./financeStage1Analytics.js";
+import {makeFxSnapshot,normalizeFxRate} from "./financeFx.js";
 import {v3AccountMethod} from "./financeV3Reports.js";
 import {FINANCE_TEST_PROJECT_URL} from "./financeSupabaseTarget.js";
 const MAX=99999999999999;
@@ -22,10 +23,27 @@ function entityId(source,id){
  }
  return v3Uuid(id,"transfer ID");
 }
+const stripDecimal=s=>String(s).includes(".")?String(s).replace(/0+$/,"").replace(/\.$/,""):String(s);
+const fxKeys=["currency","foreignAmount","rate","rateDate","provider"];
+export function originalV3FxEvidence(row){
+ if(!row?.fx_currency)return null;
+ const evidence={currency:row.fx_currency,foreignAmount:stripDecimal(row.fx_amount),rate:normalizeFxRate(row.fx_rate),rateDate:row.fx_rate_date,provider:row.fx_provider};
+ return validateOriginalFx(evidence,row.date,cents(row.amount));
+}
+export function validateOriginalFx(fx,date,amountMinor){
+ if(!exact(fx,fxKeys)||typeof fx.foreignAmount!=="string"||typeof fx.rate!=="string"||
+  !/^\d+(?:\.\d{1,3})?$/.test(fx.foreignAmount)||!/^\d+(?:\.\d{1,12})?$/.test(fx.rate)||
+  stripDecimal(fx.foreignAmount)!==fx.foreignAmount||stripDecimal(fx.rate)!==fx.rate)throw Error("Invalid original FX evidence");
+ const safe=makeFxSnapshot({currency:fx.currency,foreignAmount:fx.foreignAmount,recordDate:date,quote:{currency:fx.currency,requestedDate:date,rate:fx.rate,date:fx.rateDate,source:fx.provider}});
+ if(cents(safe.amount)!==amountMinor||stripDecimal(safe.fx_amount)!==fx.foreignAmount||stripDecimal(safe.fx_rate)!==fx.rate)throw Error("Original FX amount disagrees with MYR equivalent");
+ return structuredClone(fx);
+}
 function validateValue(source,v,{historical=false}={}){
  const fields=source==="record"?["type","amountMinor","category","method","note","date"]:["amountMinor","fromMethod","toMethod","note","date"];
+ if(source==="record"&&!historical&&Object.hasOwn(v??{},"fx"))fields.push("fx");
  if(!exact(v,fields)||!Number.isSafeInteger(v.amountMinor)||v.amountMinor<1||v.amountMinor>MAX||typeof v.note!=="string"||(!historical&&[...v.note].length>1000))throw Error("Invalid original transaction fields");
  requireCalendarDate(v.date);
+ if(fields.includes("fx"))validateOriginalFx(v.fx,v.date,v.amountMinor);
  const label=x=>historical?typeof x==="string"&&x.trim().length>0:validText(x,100);
  if(source==="record"&&(!["income","expense"].includes(v.type)||!label(v.category)||!label(v.method)))throw Error("Invalid category, type or payment account");
  if(source==="transfer"&&(!label(v.fromMethod)||!label(v.toMethod)||(historical?v.fromMethod===v.toMethod:v3AccountMethod(v.fromMethod)===v3AccountMethod(v.toMethod))))throw Error("Transfer requires different accounts");
@@ -65,7 +83,7 @@ function findEntity(legacy,source,id){
  if(found.length!==1)throw Error("Original entity missing or duplicated");
  return found[0];
 }
-export function buildV3LegacyOperation({snapshot,kind,operationId,entityId:id=null,draft=null,amountMode="rm",activitySelection}){
+export function buildV3LegacyOperation({snapshot,kind,operationId,entityId:id=null,draft=null,amountMode="rm",activitySelection,fxSnapshot=null}){
  if(snapshot?.authoritySchema!==1||snapshot.legacyOperationAuthority!==1||!Array.isArray(snapshot.legacyOperations)||!V3_LEGACY_KINDS.includes(kind))throw Error("Verified original transaction authority required");
  const ownerId=snapshot.ownerId,[source,act]=kind.split(".");
  const row=act==="create"?null:findEntity(snapshot.legacy,source,id);
@@ -73,9 +91,13 @@ export function buildV3LegacyOperation({snapshot,kind,operationId,entityId:id=nu
  let value=null,association={activityMode:null,activityId:null,activityVersion:null};
  if(["create","edit"].includes(act)){
   if(!draft||typeof draft.amount!=="string")throw Error("Enter an amount");
-  const amountMinor=amountMode==="cents"?parseV3DraftMinor(draft.amount,{digits:0,allowZero:false}):amountMode==="rm"?parseV3DraftMinor(draft.amount,{allowZero:false}):(()=>{throw Error("Unknown amount input mode")})();
+  if(fxSnapshot&&source!=="record")throw Error("FX is only supported for ordinary income and expense");
+  const amountMinor=fxSnapshot?cents(fxSnapshot.amount):amountMode==="cents"?parseV3DraftMinor(draft.amount,{digits:0,allowZero:false}):amountMode==="rm"?parseV3DraftMinor(draft.amount,{allowZero:false}):(()=>{throw Error("Unknown amount input mode")})();
   value=source==="record"?{type:draft.type,amountMinor,category:draft.category,method:draft.method,note:String(draft.note??""),date:draft.date}:{amountMinor,fromMethod:draft.fromMethod,toMethod:draft.toMethod,note:String(draft.note??""),date:draft.date};
-  if(row&&source==="record"&&(row.fx_currency||row.type!==value.type))throw Error("Original type or FX details require their dedicated editor");
+  if(fxSnapshot)value.fx=originalV3FxEvidence({...fxSnapshot,date:value.date});
+  if(fxSnapshot&&!value.fx)throw Error("Missing original FX evidence");
+  if(row&&source==="record"&&(row.type!==value.type||Boolean(row.fx_currency)!==Boolean(value.fx)))throw Error("Original type or FX details require their dedicated editor");
+  if(row?.fx_currency&&row.fx_currency===value.fx?.currency&&row.date===value.date){const old=originalV3FxEvidence(row);if(old.rate!==value.fx.rate||old.rateDate!==value.fx.rateDate||old.provider!==value.fx.provider)throw Error("Original locked reference rate cannot be replaced");}
   if(kind==="record.create"&&value.type==="expense")association=freezeV3SplitActivity({ownerId,activities:snapshot.legacy.activities,selection:activitySelection});
  }
  if(act==="relink"){
@@ -86,16 +108,21 @@ export function buildV3LegacyOperation({snapshot,kind,operationId,entityId:id=nu
  return validateV3LegacyOperation({ownerId,operationId,kind,entityId:act==="create"?null:id,expectedVersion:row?Number(row.version):0,value,...association},ownerId);
 }
 export function verifyV3LegacyReceipt(p,r,ownerId){
- const cmd=validateV3LegacyOperation(p,ownerId),[source,act]=cmd.kind.split("."),result=r?.result;
- if(r?.status!=="committed"||r.ownerId!==ownerId||r.operationId!==cmd.operationId||!same(cmd,r.payload)||!exact(result,act==="relink"?["before","after","activityId","linkId","linkBefore","linkAfter"]:["before","after","activityId","linkId"]))throw Error("Unverified original transaction receipt");
+ const cmd=validateV3LegacyOperation(p,ownerId),[source,act]=cmd.kind.split("."),result=r?.result,fx=cmd.value?.fx??null;
+ const expectedResultKeys=act==="relink"?["before","after","activityId","linkId","linkBefore","linkAfter"]:["before","after","activityId","linkId"];
+ if(fx)expectedResultKeys.push("fxBefore","fxAfter");
+ const value=fx?Object.fromEntries(Object.entries(cmd.value).filter(([k])=>k!=="fx")):cmd.value;
+ if(r?.status!=="committed"||r.ownerId!==ownerId||r.operationId!==cmd.operationId||!same(cmd,r.payload)||!exact(result,expectedResultKeys))throw Error("Unverified original transaction receipt");
  const after=validateState(source,result.after);
  if(after.version!==cmd.expectedVersion+1||after.deleted!==(act==="trash")||result.activityId!==cmd.activityId)throw Error("Original receipt revision or status mismatch");
  if(result.activityId!==null)v3Uuid(result.linkId,"Activity link ID");else if(result.linkId!==null)throw Error("Unexpected Activity link");
- if(act==="create"){if(result.before!==null||after.fxCurrency!==null||!same(after.value,cmd.value))throw Error("Unverified new original transaction");}
+ if(fx){if(after.fxCurrency!==fx.currency||!same(validateOriginalFx(result.fxAfter,after.value.date,after.value.amountMinor),fx))throw Error("Unverified original FX receipt");}
+ if(act==="create"){if(result.before!==null||after.fxCurrency!==(fx?.currency??null)||!same(after.value,value)||fx&&result.fxBefore!==null)throw Error("Unverified new original transaction");}
  else{
   const before=validateState(source,result.before);
-  if(before.entityId!==cmd.entityId||after.entityId!==cmd.entityId||before.version!==cmd.expectedVersion||before.deleted!==(act==="restore")||before.fxCurrency!==after.fxCurrency)throw Error("Unverified original entity revision");
-  if(act==="edit"){if(before.fxCurrency!==null||!same(after.value,cmd.value)||(source==="record"&&before.value.type!==after.value.type))throw Error("Unverified original edit");}
+  if(before.entityId!==cmd.entityId||after.entityId!==cmd.entityId||before.version!==cmd.expectedVersion||before.deleted!==(act==="restore")||!fx&&before.fxCurrency!==after.fxCurrency)throw Error("Unverified original entity revision");
+  if(act==="edit"){if((fx?!before.fxCurrency:before.fxCurrency!==null)||!same(after.value,value)||(source==="record"&&before.value.type!==after.value.type))throw Error("Unverified original edit");
+   if(fx){const old=validateOriginalFx(result.fxBefore,before.value.date,before.value.amountMinor);if(old.currency!==before.fxCurrency||old.currency===fx.currency&&before.value.date===after.value.date&&(old.rate!==fx.rate||old.rateDate!==fx.rateDate||old.provider!==fx.provider))throw Error("Unverified previous FX evidence");}}
   else if(!same(before.value,after.value))throw Error(act==="relink"?"Activity reassociation changed financial data":"Soft deletion changed financial data");
   if(act==="relink"){
    const old=validateLinkProof(result.linkBefore),next=validateLinkProof(result.linkAfter);
@@ -119,7 +146,7 @@ export function verifyV3LegacyHistory(ops,{ownerId,legacy}){
  for(const op of ops){
   const r=verifyV3LegacyReceipt(op?.payload,op,ownerId),a=r.result.after,source=r.payload.kind.split(".")[0],key=source+":"+a.entityId,revision=key+":"+a.version,row=entities.get(key);
   if(ids.has(r.operationId)||versions.has(revision)||!row||Number(row.version)<a.version)throw Error("Original operation history exceeds current authority");
-  if(Number(row.version)===a.version&&!same(originalV3EntityState(source,row),a))throw Error("Original receipt disagrees with current revision");
+  if(Number(row.version)===a.version&&(!same(originalV3EntityState(source,row),a)||r.payload.value?.fx&&!same(originalV3FxEvidence(row),r.result.fxAfter)))throw Error("Original receipt disagrees with current revision");
   if(r.result.activityId!==null||r.payload.kind==="record.relink"){const proof=r.result.linkAfter,l=links.get(proof?.id??r.result.linkId);if(!l||l.userId!==ownerId||l.recordId!==a.entityId||proof&&(l.version<proof.version||l.version===proof.version&&!same(linkProof(l),proof)))throw Error("Original Activity link history missing or regressed");}
   ids.add(r.operationId);versions.add(revision);
  }
@@ -131,4 +158,16 @@ export async function submitV3LegacyOperationTest(client,{target,ownerId,command
  await verify();
  const {data,error}=await client.rpc("finance_v3_apply_legacy_operation",{p_payload:structuredClone(p)});
  if(error)throw error;const r=verifyV3LegacyReceipt(p,data,ownerId);await verify();return r;
+}
+
+// Capability reads only: an old or unreachable TEST server must fail closed.
+export async function checkV3OrdinaryFxCapability(client,ownerId){
+ if(client?.supabaseUrl!==FINANCE_TEST_PROJECT_URL)return false;
+ try{
+  v3Uuid(ownerId,"owner ID");
+  const first=await client.auth.getUser();if(first.error||first.data?.user?.id!==ownerId)return false;
+  const r=await client.rpc("finance_v3_ordinary_fx_capability",{p_expected_owner:ownerId});
+  if(r.error||r.data!==true)return false;
+  const last=await client.auth.getUser();return !last.error&&last.data?.user?.id===ownerId;
+ }catch{return false;}
 }

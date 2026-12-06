@@ -1,12 +1,18 @@
 // Online-only compatibility bridge for existing idempotent legacy features.
 // Never use legacy-only account totals or direct writes to Production.
 import {verifyV3OfflineOwnerTest} from "./financeV3OfflineVault.js";
+import {parseOpeningAmount,openingTotal} from "./financeOpeningBalance.js";
 import {deriveV3ReportContext} from "./financeV3Reports.js";
 import {validateBills,validateAccountChecks,withBillOccurrence} from "./financeStage2.js";
 import {checkBillPaymentEligibility,createBillPaymentExpense} from "./financeBillPayment.js";
 import {planReconciliationTransfers,writeReconciliationTransfer} from "./financeReconciliationTransfers.js";
 const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
-const validators={recurring_bills:validateBills,account_checks:validateAccountChecks};
+export function validateV3OpeningBalances(value){
+ if(!value||Object.getPrototypeOf(value)!==Object.prototype||Object.keys(value).length>300)throw Error("Invalid opening balance settings");
+ const out=Object.fromEntries(Object.entries(value).sort(([a],[b])=>a.localeCompare(b)).map(([k,v])=>{if(!k||k.trim()!==k||k.length>100)throw Error("Invalid opening balance method");return [k,parseOpeningAmount(v)];}));
+ openingTotal(out);return out;
+}
+const validators={recurring_bills:validateBills,account_checks:validateAccountChecks,opening_balances:validateV3OpeningBalances};
 export async function verifyV3OnlineTool(client,ownerId,guard){
  if(!guard())throw Error("Current TEST workspace required");
  await verifyV3OfflineOwnerTest(client,{target:"test",ownerId});
@@ -14,7 +20,7 @@ export async function verifyV3OnlineTool(client,ownerId,guard){
 }
 export async function saveV3OnlineSetting({client,ownerId,snapshot,column,value,baseline,guard}){
  const validate=validators[column];if(!validate||snapshot?.ownerId!==ownerId||snapshot.authoritySchema!==1)throw Error("Unsupported or incomplete settings authority");
- const row=snapshot.legacy.settingsRow,old=validate(row?.[column]??[]),next=validate(value);
+ const row=snapshot.legacy.settingsRow,old=validate(row?.[column]??(column==="opening_balances"?{}:[])),next=validate(value);
  if(JSON.stringify(old)!==baseline)throw Error("Settings changed; reopen and review");
  await verifyV3OnlineTool(client,ownerId,guard);
  const req=row?client.from("user_settings").update({[column]:next}).eq("user_id",ownerId).eq("version",row.version):client.from("user_settings").insert({user_id:ownerId,[column]:next});

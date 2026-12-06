@@ -7,16 +7,16 @@ import {compareFinanceMonths} from "./financePlanning.js";
 const formatter = new Intl.NumberFormat("en-MY",{style:"currency",currency:"MYR"});
 const money = n => formatter.format(n);
 function previousMonth(month){const [y,m]=month.split("-").map(Number);return m===1?(y-1)+"-12":y+"-"+String(m-1).padStart(2,"0");}
-export default function FinanceMonthComparison({records=[],asOfDate=localDateMY()}) {
+export default function FinanceMonthComparison({records=[],asOfDate=localDateMY(),compareMonths}) {
   const current=localMonthMY();
   const [firstMonth,setFirstMonth]=useState(()=>previousMonth(current));
   const [secondMonth,setSecondMonth]=useState(current);
   const [showCategories,setShowCategories]=useState(false);
   const categoryCompareTriggerRef=useRef(null);
   const comparison=useMemo(()=>{
-    try{return {value:compareFinanceMonths(records,firstMonth,secondMonth,asOfDate)};}
+    try{return {value:compareMonths?compareMonths(firstMonth,secondMonth):compareFinanceMonths(records,firstMonth,secondMonth,asOfDate)};}
     catch(e){return {error:e.message};}
-  },[records,firstMonth,secondMonth,asOfDate]);
+  },[records,firstMonth,secondMonth,asOfDate,compareMonths]);
   const value=comparison.value;
   const chart=value?[
     {metric:"Income",first:value.first.income,second:value.second.income},
@@ -47,7 +47,7 @@ export default function FinanceMonthComparison({records=[],asOfDate=localDateMY(
         {[
           ["Income",value.first.income,value.second.income,value.changes.income],
           ["Expense",value.first.expense,value.second.expense,value.changes.expense],
-          ["Net cash flow",value.first.net,value.second.net,value.changes.net],
+          [compareMonths?"Personal net income":"Net cash flow",value.first.net,value.second.net,value.changes.net],
         ].map(([name,a,b,change])=><div key={name} className="rounded-xl bg-slate-50 p-3 ring-1 ring-slate-100">
           <p className="text-sm font-semibold text-slate-700">{name}</p>
           <p className="mt-2 text-xs text-slate-500">{firstMonth}: <b className="text-slate-800">{money(a)}</b></p>
