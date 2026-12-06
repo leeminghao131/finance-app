@@ -7,7 +7,8 @@ insert into auth.users(id,aud,role,email,created_at,updated_at) values
 
 do $$
 begin
- if has_table_privilege('anon','public.finance_v3_contacts','SELECT') or
+ if has_function_privilege('anon','public.finance_v3_create_contact(uuid,uuid,text)','EXECUTE') or
+    has_table_privilege('anon','public.finance_v3_contacts','SELECT') or
     has_table_privilege('authenticated','public.finance_v3_contacts','DELETE') or
     has_table_privilege('authenticated','public.finance_v3_contacts','TRUNCATE') or
     has_column_privilege('authenticated','public.finance_v3_contacts','user_id','UPDATE') then
@@ -22,7 +23,18 @@ do $$
 declare n integer;
 begin
  if auth.uid() is distinct from 'd3000000-0000-4000-8000-000000000001'::uuid then raise exception 'Wrong simulated identity A'; end if;
- insert into public.finance_v3_contacts(id,name) values ('d3000000-0000-4000-8000-000000000010','Synthetic A');
+ perform public.finance_v3_create_contact('d3000000-0000-4000-8000-000000000001','d3000000-0000-4000-8000-000000000010','Synthetic A');
+ perform public.finance_v3_create_contact('d3000000-0000-4000-8000-000000000001','d3000000-0000-4000-8000-000000000010','Synthetic A');
+ begin
+  perform public.finance_v3_create_contact('d3000000-0000-4000-8000-000000000001','d3000000-0000-4000-8000-000000000010','Different');
+  raise exception 'Conflicting contact retry accepted';
+ exception when unique_violation then null;
+ end;
+ begin
+  perform public.finance_v3_create_contact('d3000000-0000-4000-8000-000000000002','d3000000-0000-4000-8000-000000000012','Wrong owner');
+  raise exception 'RPC owner mismatch accepted';
+ exception when insufficient_privilege then null;
+ end;
  select count(*) into n from public.finance_v3_contacts;
  if n <> 1 then raise exception 'A visibility incorrect'; end if;
  update public.finance_v3_contacts set name='Synthetic A renamed',version=2
