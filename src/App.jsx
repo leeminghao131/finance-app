@@ -1036,12 +1036,13 @@ function FinanceVisualizerAppContent() {
       }, 350);
     };
     const channel = supabase.channel("finance-updates-" + accountId);
-    const watchedTables=["records", "transfers", "user_settings", "monthly_budgets", "finance_activities", "finance_activity_links", "finance_claims", "finance_claim_repayments"];
-    if(isTestEnvironment)watchedTables.push("finance_v3_contacts","finance_v3_splits","finance_v3_debt_events","finance_v3_activity_operations");
-    for (const table of watchedTables) {
+    for (const table of ["records", "transfers", "user_settings", "monthly_budgets", "finance_activities", "finance_activity_links", "finance_claims", "finance_claim_repayments"]) {
       channel.on("postgres_changes", {
         event: "*", schema: "public", table, filter: "user_id=eq." + accountId,
       }, scheduleRefresh);
+    }
+    if(isTestEnvironment)for(const table of ["finance_v3_contacts","finance_v3_splits","finance_v3_debt_events","finance_v3_activity_operations"]){
+      channel.on("postgres_changes",{event:"*",schema:"public",table,filter:"user_id=eq."+accountId},scheduleRefresh);
     }
     channel.subscribe((status) => {
       if (status === "SUBSCRIBED") scheduleRefresh();
@@ -1141,8 +1142,15 @@ useEffect(() => {
       if(!loaded||!isCurrent())return;
       const snapshot=loaded.legacy;
       setV3Snapshot(loaded.v3);
-      setRecords(snapshot.records);
-      setDeletedRecords(snapshot.deletedRecords);
+      // Older Record writers compare numeric IDs. Preserve their historical
+      // in-memory type only where the exact bigint string fits a safe integer.
+      // Larger IDs are never rounded and require the protected V3 reader.
+      const legacyIdRows=rows=>loaded.v3?rows.map(row=>{
+        const id=Number(row.id);
+        return Number.isSafeInteger(id)&&String(id)===String(row.id)?{...row,id}:row;
+      }):rows;
+      setRecords(legacyIdRows(snapshot.records));
+      setDeletedRecords(legacyIdRows(snapshot.deletedRecords));
       setTransfers(snapshot.transfers);
       setDeletedTransfers(snapshot.deletedTransfers);
       setMonthRows(snapshot.monthRows);
@@ -2586,12 +2594,12 @@ async function addRecord(e) {
 // write controls when an atomic snapshot contains V3 financial authorities.
 // Only TEST can enter this path. Production remains on the original UI.
 const currentV3=isTestEnvironment&&v3Snapshot?.ownerId===user?.id?v3Snapshot:null;
-const v3NeedsUnifiedView=!!currentV3&&(currentV3.splits.length>0||currentV3.debtEvents.length>0||currentV3.activityOperations.length>0||currentV3.legacy.activities.some(a=>a.status==="planned"||a.plannedMonth!=null));
+const v3NeedsUnifiedView=!!currentV3&&(currentV3.splits.length>0||currentV3.debtEvents.length>0||currentV3.activityOperations.length>0||currentV3.legacy.activities.some(a=>a.status==="planned"||a.plannedMonth!=null)||[...currentV3.legacy.records,...currentV3.legacy.deletedRecords].some(r=>!Number.isSafeInteger(Number(r.id))||String(Number(r.id))!==String(r.id)));
 if(isTestEnvironment&&!currentV3)return <FinanceCosmicLoadingScreen phase="waiting" status="Verified TEST snapshot required" onRetry={()=>loadCloudData()} onSignOut={signOut} isTestEnvironment/>;
 if(v3NeedsUnifiedView)return <div className="mh-ui mh-cosmic-pilot min-h-screen bg-slate-50 p-3 text-slate-900 sm:p-6">
   <div className="mx-auto max-w-7xl space-y-4">
     <header className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-slate-900 px-4 py-3 text-white"><b>MH Finance · TEST</b><div className="flex gap-2"><FinanceLanguageButton compactOnMobile/><button type="button" onClick={()=>loadCloudData()} disabled={dataLoading}>{isChinese?"重新核对":"Refresh"}</button><button type="button" onClick={signOut}>{isChinese?"退出登录":"Sign out"}</button></div></header>
-    {dataLoading?<p role="status">{isChinese?"正在重新核对账本…":"Rechecking ledger…"}</p>:<React.Suspense fallback={<div role="status">Loading...</div>}><FinanceV3ReviewPanel key={user.id} snapshot={currentV3} guarded onCreateContact={createV3ContactFromUI} onChangeContact={changeV3ContactFromUI}/></React.Suspense>}
+    {dataLoading?<p role="status">{isChinese?"正在重新核对账本…":"Rechecking ledger…"}</p>:<React.Suspense fallback={<div role="status">Loading...</div>}><FinanceV3ReviewPanel key={user.id} snapshot={currentV3} guarded ownerIsCurrent={()=>liveUserIdRef.current===user.id} onCreateContact={createV3ContactFromUI} onChangeContact={changeV3ContactFromUI}/></React.Suspense>}
   </div>
 </div>;
 const balanceAlertLimitLabel = "RM" + Number(balanceLimit || 1500).toLocaleString("en-MY", { maximumFractionDigits: 2 });
@@ -2733,7 +2741,7 @@ return (
             {currentV3&&<button ref={v3ReviewTriggerRef} type="button" className="ml-3 min-h-11 rounded-xl border border-amber-600 px-3 py-2" disabled={dataLoading} onClick={()=>setV3ReviewOpen(true)}>{isChinese?"V3 内部核对 / 联系人":"V3 internal review / contacts"}</button>}
           </div>
         )}
-        {currentV3&&<FinanceOverlay open={v3ReviewOpen} title={isChinese?"V3 内部核对":"V3 internal review"} widthClass="max-w-6xl" triggerRef={v3ReviewTriggerRef} onClose={()=>setV3ReviewOpen(false)}><React.Suspense fallback={<div role="status">Loading...</div>}>{v3ReviewOpen&&<FinanceV3ReviewPanel key={user.id} snapshot={currentV3} disabled={dataLoading} onCreateContact={createV3ContactFromUI} onChangeContact={changeV3ContactFromUI}/>}</React.Suspense></FinanceOverlay>}
+        {currentV3&&<FinanceOverlay open={v3ReviewOpen} title={isChinese?"V3 内部核对":"V3 internal review"} widthClass="max-w-6xl" triggerRef={v3ReviewTriggerRef} onClose={()=>setV3ReviewOpen(false)}><React.Suspense fallback={<div role="status">Loading...</div>}>{v3ReviewOpen&&<FinanceV3ReviewPanel key={user.id} snapshot={currentV3} disabled={dataLoading} ownerIsCurrent={()=>liveUserIdRef.current===user.id} onCreateContact={createV3ContactFromUI} onChangeContact={changeV3ContactFromUI}/>}</React.Suspense></FinanceOverlay>}
         {undoDeleted && (
           <div role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-blue-50 p-4 text-sm text-blue-900 ring-1 ring-blue-200">
             <span><b>Moved to Recycle Bin:</b> {undoDeleted.category} · {money(undoDeleted.amount)}</span>
