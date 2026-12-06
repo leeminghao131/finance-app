@@ -48,13 +48,24 @@ export async function loadV3SplitsTest(client,{target,ownerId,cryptoProvider}){
  await verifyOwner(client,target,ownerId);
  return result;
 }
+// A future encrypted journal must persist this exact intent and fingerprint together.
+// On a lost ACK retry, do not rebuild the command from changed categories or contacts.
+export async function submitV3FrozenSplitCommandTest(client,{target,ownerId,command,expectedFingerprint,cryptoProvider}){
+ if(!command?.payload||command.payload.ownerId!==ownerId||command.payload.kind!=="split.create"||command.payload.currency!=="MYR")throw Error("Invalid frozen split command");
+ const intent=structuredClone({operationId:command.operationId,payload:command.payload});
+ v3Uuid(intent.operationId,"operation ID");v3Uuid(intent.payload.splitId,"split ID");
+ if(typeof expectedFingerprint!=="string"||!/^[0-9a-f]{64}$/.test(expectedFingerprint)||await fingerprintV3Command(intent,cryptoProvider)!==expectedFingerprint)throw Error("Frozen split fingerprint mismatch");
+ await verifyOwner(client,target,ownerId);
+ // Never send client computed amount, balance, debt or trusted server flags.
+ const {data,error}=await client.rpc("finance_v3_create_split",{p_operation_id:intent.operationId,p_payload:intent.payload});
+ if(error)throw error;
+ const receipt=await verifyV3CreateReceipt(intent,data,cryptoProvider);
+ await verifyOwner(client,target,ownerId);
+ return receipt;
+}
 export async function createV3SplitTest(client,{target,draft,context,cryptoProvider}){
  await verifyOwner(client,target,context.ownerId);
  const command=buildV3SplitCreateCommand(draft,context);
- // Never send client computed amount, balance, debt or trusted server flags.
- const {data,error}=await client.rpc("finance_v3_create_split",{p_operation_id:command.operationId,p_payload:command.payload});
- if(error)throw error;
- const receipt=await verifyV3CreateReceipt(command,data,cryptoProvider);
- await verifyOwner(client,target,context.ownerId);
- return receipt;
+ const expectedFingerprint=await fingerprintV3Command(command,cryptoProvider);
+ return submitV3FrozenSplitCommandTest(client,{target,ownerId:context.ownerId,command,expectedFingerprint,cryptoProvider});
 }
