@@ -3,7 +3,7 @@ import FinanceOverlay from "./FinanceOverlay.jsx";
 import {localizedFinanceConfirm} from "./FinanceLanguageLayer.jsx";
 import {parseOpeningAmount} from "./financeOpeningBalance.js";
 
-export default function FinanceOpeningBalancePanel({methods, balances, onSave, disabled}) {
+export default function FinanceOpeningBalancePanel({methods, balances, onSave, disabled, freezeBaseline=false}) {
   const [open, setOpen] = useState(false);
   const openingTriggerRef = useRef(null);
   const openingBalancesRef = useRef(null);
@@ -24,7 +24,7 @@ export default function FinanceOpeningBalancePanel({methods, balances, onSave, d
   async function save(event) {
     event.preventDefault();setError("");
     try {
-      const next = {...(openingBalancesRef.current??balances)};
+      const next = {...(freezeBaseline?(openingBalancesRef.current??balances):balances)};
       for (const method of methods) next[method] = parseOpeningAmount(draft[method] ?? "0");
       setBusy(true);
       const ok = await onSave(next,openingBalancesRef.current??balances);
