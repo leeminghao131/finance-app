@@ -73,11 +73,11 @@ export function buildV3FxConfirmation(draft,snapshot){
  if(snapshot.fxConfirmations.some(r=>r.payload.splitId===p.splitId&&r.payload.paymentId===p.paymentId))throw Error("Payment already confirmed");
  return {payload:p,computed:computeV3FxConfirmation(p,ctx.splits.find(s=>s.id===p.splitId),ctx.asOfDate)};
 }
-export function projectV3FxConfirmations(rows,{ownerId,asOfDate,splits,activities}){
+export function projectV3FxConfirmations(rows,{ownerId,asOfDate,splits,activities,associations}){
  const checked=verifyV3FxConfirmationHistory(rows,{ownerId,asOfDate,splits});
  const transactions=[],personalEntries=[],cashMovements=[],obligations=[];
  for(const r of checked){
-  const p=r.payload,c=r.computed,origin=splits.find(s=>s.id===p.splitId),activityId=verifyV3HistoricalSplitActivity(origin.payload,{ownerId,activities});
+  const p=r.payload,c=r.computed,origin=splits.find(s=>s.id===p.splitId),activityId=associations?.has(p.splitId)?associations.get(p.splitId).activityId:verifyV3HistoricalSplitActivity(origin.payload,{ownerId,activities});
   const source={sourceType:"fx-confirmation",sourceId:p.confirmationId,originalSplitId:p.splitId,ownerId,date:p.date,currency:"MYR",activityId};
   transactions.push({...source,key:"fx-confirmation:"+p.confirmationId,paymentId:p.paymentId,originalDate:origin.date,category:origin.payload.category,foreignCurrency:origin.payload.fx.currency,billMinor:c.merchantCostMinor,personalExpenseMinor:c.personalExpenseMinor,merchantPaidMinor:-c.cashMinor,method:c.method,payerId:c.payerId,referenceMinor:c.referenceMinor,actualMinor:c.actualMinor});
   // Expense is a correction to the original purchase date; cash difference
