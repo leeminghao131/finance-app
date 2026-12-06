@@ -84,7 +84,7 @@ export function projectV3FxConfirmations(rows,{ownerId,asOfDate,splits,activitie
   // and new debt occur on explicit actual debit confirmation date.
   if(c.personalExpenseMinor)personalEntries.push({...source,date:origin.date,key:"fx-confirmation:"+p.confirmationId+":expense",kind:"expense",minor:c.personalExpenseMinor,category:origin.payload.category,note:"",foreignCurrency:origin.payload.fx.currency});
   if(c.cashMinor)cashMovements.push({...source,key:"fx-confirmation:"+p.confirmationId+":cash",kind:"fx-payment-adjustment",method:c.method,minor:c.cashMinor});
-  for(const d of c.obligations)obligations.push({...source,key:"fx-confirmation:"+p.confirmationId+":debt:"+d.contactId+":"+d.direction,contactId:d.contactId,direction:d.direction,originalMinor:d.minor,outstandingMinor:d.minor,dueDate:null});
+  for(const d of c.obligations)obligations.push({...source,key:"fx-confirmation:"+p.confirmationId+":debt:"+d.contactId+":"+d.direction,contactId:d.contactId,direction:d.direction,originalMinor:d.minor,outstandingMinor:d.minor,associationVersion:associations?.get(p.splitId)?.version??1,dueDate:null});
  }
  return {transactions,personalEntries,cashMovements,obligations,confirmed:checked};
 }
