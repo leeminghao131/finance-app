@@ -23,11 +23,10 @@ export function validateV3ActivityOperation(p,ownerId){
  v3Uuid(ownerId,"owner ID");
  if(!p||p.ownerId!==ownerId)throw Error("Activity operation owner mismatch");
  v3Uuid(p.activityId,"Activity ID");v3Uuid(p.operationId,"operation ID");
- if(p.kind==="activity.plan"){
-  if(!exact(p,[...common,"title","budgetMinor","plannedMonth","plannedOn","defaultCurrency","contactIds"])||p.expectedVersion!==0||typeof p.title!=="string"||p.title!==validActivityTitle(p.title)||/[\u0000-\u001f\u007f]/u.test(p.title))throw Error("Invalid planned Activity operation");
+ if(["activity.plan","activity.edit"].includes(p.kind)){
+  if(!exact(p,[...common,"title","budgetMinor","plannedMonth","plannedOn","defaultCurrency","contactIds"])||(p.kind==="activity.plan"?p.expectedVersion!==0:!Number.isSafeInteger(p.expectedVersion)||p.expectedVersion<1||p.expectedVersion>=MAX)||typeof p.title!=="string"||p.title!==validActivityTitle(p.title)||/[\u0000-\u001f\u007f]/u.test(p.title))throw Error("Invalid planned Activity operation");
   if(p.budgetMinor!==null&&(!Number.isSafeInteger(p.budgetMinor)||p.budgetMinor<=0||p.budgetMinor>MAX))throw Error("Invalid budget");
-  if(typeof p.plannedMonth!=="string"||!/^\d{4}-(0[1-9]|1[0-2])$/.test(p.plannedMonth))throw Error("Invalid planned month");
-  requireCalendarDate(p.plannedMonth+"-01");
+  if(p.plannedMonth===null){if(p.kind==="activity.plan"||p.plannedOn!==null)throw Error("Invalid planned month");}else{if(typeof p.plannedMonth!=="string"||!/^\d{4}-(0[1-9]|1[0-2])$/.test(p.plannedMonth))throw Error("Invalid planned month");requireCalendarDate(p.plannedMonth+"-01");}
   if(p.plannedOn!==null&&(requireCalendarDate(p.plannedOn).slice(0,7)!==p.plannedMonth))throw Error("Planned date must be in planned month");
   if(typeof p.defaultCurrency!=="string"||!/^[A-Z]{3}$/.test(p.defaultCurrency))throw Error("Invalid default currency");
   if(!Array.isArray(p.contactIds)||p.contactIds.length>199||new Set(p.contactIds).size!==p.contactIds.length)throw Error("Invalid Activity contacts");
@@ -46,6 +45,17 @@ export function buildV3PlanActivity(draft,{ownerId,contacts,supportedCurrencies}
  const budget=validActivityBudget(draft.budget);
  return validateV3ActivityOperation({ownerId,operationId:draft.operationId,activityId:draft.activityId,expectedVersion:0,kind:"activity.plan",title:validActivityTitle(draft.title),budgetMinor:budget===null?null:cents(budget),plannedMonth:draft.plannedMonth,plannedOn:draft.plannedOn??null,defaultCurrency:draft.defaultCurrency,contactIds:[...draft.contactIds].sort()},ownerId);
 }
+export function buildV3ActivityEdit(draft,{ownerId,activities,contacts,supportedCurrencies}){
+ if(draft?.ownerId!==ownerId||!Array.isArray(activities))throw Error("Complete owner Activities required");
+ const current=activities.find(a=>a.id===draft.activityId&&a.userId===ownerId);
+ if(!current||current.version!==draft.expectedVersion)throw Error("Activity revision conflict");
+ if(!Array.isArray(supportedCurrencies)||!supportedCurrencies.includes(draft.defaultCurrency))throw Error("Unsupported Activity currency");
+ const allowed=new Set(validateV3Contacts(contacts,ownerId).filter(c=>!c.archivedAt||current.contactIds.includes(c.id)).map(c=>c.id));
+ if(!Array.isArray(draft.contactIds)||draft.contactIds.some(id=>!allowed.has(id)))throw Error("Activity contact not available");
+ const budget=validActivityBudget(draft.budget),plannedMonth=draft.plannedMonth??null;
+ if(current.status==="planned"&&!plannedMonth)throw Error("Planned Activity requires month");
+ return validateV3ActivityOperation({ownerId,operationId:draft.operationId,activityId:current.id,expectedVersion:current.version,kind:"activity.edit",title:validActivityTitle(draft.title),budgetMinor:budget===null?null:cents(budget),plannedMonth,plannedOn:draft.plannedOn??null,defaultCurrency:draft.defaultCurrency,contactIds:[...draft.contactIds].sort()},ownerId);
+}
 export function buildV3ActivityTransition(draft,{ownerId,activities,asOfDate}){
  if(draft?.ownerId!==ownerId||!Array.isArray(activities))throw Error("Complete owner Activities required");
  if(requireCalendarDate(draft.date)>requireCalendarDate(asOfDate))throw Error("Future actual Activity transition");
@@ -59,8 +69,8 @@ export function verifyV3ActivityReceipt(command,receipt,{ownerId,contacts}){
  const raw=receipt.result;
  const result=normalizeV3Activity(raw,{ownerId,contactRows:contacts,supportedCurrencies:[raw?.default_currency??"MYR"]});
  if(result.id!==p.activityId||result.version!==p.expectedVersion+1)throw Error("Activity result identity or version mismatch");
- if(p.kind==="activity.plan"){
-  if(result.status!=="planned"||result.title!==p.title||(result.budget===null?null:cents(result.budget))!==p.budgetMinor||result.plannedMonth!==p.plannedMonth||result.plannedOn!==p.plannedOn||result.defaultCurrency!==p.defaultCurrency||canonical([...result.contactIds].sort())!==canonical([...p.contactIds].sort()))throw Error("Planned Activity receipt mismatch");
+ if(["activity.plan","activity.edit"].includes(p.kind)){
+  if((p.kind==="activity.plan"&&result.status!=="planned")||result.title!==p.title||(result.budget===null?null:cents(result.budget))!==p.budgetMinor||result.plannedMonth!==p.plannedMonth||result.plannedOn!==p.plannedOn||result.defaultCurrency!==p.defaultCurrency||canonical([...result.contactIds].sort())!==canonical([...p.contactIds].sort()))throw Error("Planned Activity receipt mismatch");
  }else if(result.status!==p.nextStatus||(result.endedOn!==null&&result.endedOn!==p.date)||result.startedOn>p.date)throw Error("Activity transition receipt mismatch");
  return {status:"committed",ownerId,operationId:p.operationId,activityId:p.activityId,payload:p,result:structuredClone(raw)};
 }
