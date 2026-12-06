@@ -1042,7 +1042,7 @@ function FinanceVisualizerAppContent() {
         event: "*", schema: "public", table, filter: "user_id=eq." + accountId,
       }, scheduleRefresh);
     }
-    if(isTestEnvironment)for(const table of ["finance_v3_contacts","finance_v3_splits","finance_v3_debt_events","finance_v3_activity_operations","finance_v3_debt_state_events"]){
+    if(isTestEnvironment)for(const table of ["finance_v3_contacts","finance_v3_splits","finance_v3_debt_events","finance_v3_activity_operations","finance_v3_debt_state_events","finance_v3_receipts"]){
       channel.on("postgres_changes",{event:"*",schema:"public",table,filter:"user_id=eq."+accountId},scheduleRefresh);
     }
     channel.subscribe((status) => {
@@ -2596,6 +2596,38 @@ async function addRecord(e) {
     }
   }
 
+  function verifiedReceiptOwner(){
+    const owner=user?.id;
+    if(!isTestEnvironment||!owner||!initialDataReady||dataLoading||liveUserIdRef.current!==owner||v3Snapshot?.ownerId!==owner||v3Snapshot.receiptAuthority!==1)throw Error("Verified TEST receipt authority required");
+    return owner;
+  }
+  async function uploadV3ReceiptFromUI(intent){
+    const owner=verifiedReceiptOwner();
+    const {uploadV3ReceiptTest}=await import("./financeV3Receipts.js");
+    const result=await uploadV3ReceiptTest(supabase,{target:"test",ownerId:owner,...intent});
+    if(liveUserIdRef.current!==owner)throw Error("Account changed during receipt upload");
+    markLedgerWriteConfirmed();
+    const loaded=await loadCloudData({background:true});
+    if(loaded?.v3?.ownerId!==owner||!loaded.v3.receipts.some(r=>r.id===result.id&&r.status==="ready"&&r.sha256===result.sha256))throw Error("Receipt committed; retry verification of the same image");
+    return result;
+  }
+  async function downloadV3ReceiptFromUI(receipt){
+    const owner=verifiedReceiptOwner();
+    const {downloadV3ReceiptTest}=await import("./financeV3Receipts.js");
+    return downloadV3ReceiptTest(supabase,{target:"test",ownerId:owner,receipt});
+  }
+  async function archiveV3ReceiptFromUI(receipt,removeBlob=false){
+    const owner=verifiedReceiptOwner();
+    if(removeBlob&&receipt.status!=="archived")throw Error("Archive the attachment before removing its image");
+    const {archiveV3ReceiptTest}=await import("./financeV3Receipts.js");
+    const result=await archiveV3ReceiptTest(supabase,{target:"test",ownerId:owner,receipt,removeBlob});
+    if(liveUserIdRef.current!==owner)throw Error("Account changed during receipt update");
+    markLedgerWriteConfirmed();
+    const loaded=await loadCloudData({background:true});
+    if(loaded?.v3?.ownerId!==owner||!loaded.v3.receipts.some(r=>r.id===receipt.id&&r.status==="archived"))throw Error("Attachment updated; refresh to verify");
+    return result;
+  }
+
   async function signOut() {
     await supabase.auth.signOut();
   }
@@ -2622,7 +2654,7 @@ if(v3NeedsUnifiedView)return <div className="mh-ui mh-cosmic-pilot min-h-screen 
   <FinanceStage2Hub asOfDate={currentV3.asOfDate} disabled={dataLoading} debtNotifications={(currentV3.notifications??[]).map(n=>({...n,key:n.id.slice(5),contactName:currentV3.contacts.find(c=>c.id===n.contactId)?.name??"—",extra:"RM "+(n.outstandingMinor/100).toFixed(2)+" · "+(currentV3.legacy.activities.find(a=>a.id===n.activityId)?.title??"—")}))} onOpenDebt={key=>{setV3SelectedDebtKey(key);setV3DebtOpenRequest(n=>n+1);}}/>
   <div className="mx-auto max-w-7xl space-y-4">
     <header className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-slate-900 px-4 py-3 text-white"><b>MH Finance · TEST</b><div className="flex gap-2"><FinanceLanguageButton compactOnMobile/><button type="button" onClick={()=>loadCloudData()} disabled={dataLoading}>{isChinese?"重新核对":"Refresh"}</button><button type="button" onClick={signOut}>{isChinese?"退出登录":"Sign out"}</button></div></header>
-    {dataLoading?<p role="status">{isChinese?"正在重新核对账本…":"Rechecking ledger…"}</p>:<React.Suspense fallback={<div role="status">Loading...</div>}><FinanceV3ReviewPanel key={user.id} snapshot={currentV3} guarded selectedDebtKey={v3SelectedDebtKey} debtOpenRequest={v3DebtOpenRequest} onChangeDebtState={changeV3DebtStateFromUI} ownerIsCurrent={()=>liveUserIdRef.current===user.id} onCreateContact={createV3ContactFromUI} onChangeContact={changeV3ContactFromUI}/></React.Suspense>}
+    {dataLoading&&<p role="status">{isChinese?"正在重新核对账本…":"Rechecking ledger…"}</p>}<div hidden={dataLoading}><React.Suspense fallback={<div role="status">Loading...</div>}><FinanceV3ReviewPanel key={user.id} snapshot={currentV3} disabled={dataLoading} guarded selectedDebtKey={v3SelectedDebtKey} debtOpenRequest={v3DebtOpenRequest} onChangeDebtState={changeV3DebtStateFromUI} ownerIsCurrent={()=>liveUserIdRef.current===user.id} onCreateContact={createV3ContactFromUI} onChangeContact={changeV3ContactFromUI} receiptActions={{upload:uploadV3ReceiptFromUI,download:downloadV3ReceiptFromUI,archive:archiveV3ReceiptFromUI}}/></React.Suspense></div>
   </div>
 </div>;
 const balanceAlertLimitLabel = "RM" + Number(balanceLimit || 1500).toLocaleString("en-MY", { maximumFractionDigits: 2 });
@@ -2764,7 +2796,7 @@ return (
             {currentV3&&<button ref={v3ReviewTriggerRef} type="button" className="ml-3 min-h-11 rounded-xl border border-amber-600 px-3 py-2" disabled={dataLoading} onClick={()=>setV3ReviewOpen(true)}>{isChinese?"V3 内部核对 / 联系人":"V3 internal review / contacts"}</button>}
           </div>
         )}
-        {currentV3&&<FinanceOverlay open={v3ReviewOpen} title={isChinese?"V3 内部核对":"V3 internal review"} widthClass="max-w-6xl" triggerRef={v3ReviewTriggerRef} onClose={()=>setV3ReviewOpen(false)}><React.Suspense fallback={<div role="status">Loading...</div>}>{v3ReviewOpen&&<FinanceV3ReviewPanel key={user.id} snapshot={currentV3} disabled={dataLoading} ownerIsCurrent={()=>liveUserIdRef.current===user.id} onCreateContact={createV3ContactFromUI} onChangeContact={changeV3ContactFromUI}/>}</React.Suspense></FinanceOverlay>}
+        {currentV3&&<FinanceOverlay open={v3ReviewOpen} title={isChinese?"V3 内部核对":"V3 internal review"} widthClass="max-w-6xl" triggerRef={v3ReviewTriggerRef} onClose={()=>setV3ReviewOpen(false)}><React.Suspense fallback={<div role="status">Loading...</div>}>{v3ReviewOpen&&<FinanceV3ReviewPanel key={user.id} snapshot={currentV3} disabled={dataLoading} ownerIsCurrent={()=>liveUserIdRef.current===user.id} onCreateContact={createV3ContactFromUI} onChangeContact={changeV3ContactFromUI} receiptActions={{upload:uploadV3ReceiptFromUI,download:downloadV3ReceiptFromUI,archive:archiveV3ReceiptFromUI}}/>}</React.Suspense></FinanceOverlay>}
         {undoDeleted && (
           <div role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-blue-50 p-4 text-sm text-blue-900 ring-1 ring-blue-200">
             <span><b>Moved to Recycle Bin:</b> {undoDeleted.category} · {money(undoDeleted.amount)}</span>
