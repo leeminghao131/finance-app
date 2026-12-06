@@ -100,7 +100,8 @@ export function createV3IndexedDBVaultStore(indexedDB){
    tx.onerror=()=>reject(tx.error||Error("Offline storage write failed"));
   });
  }
- return {read,compareAndSwap};
+ async function close(){const p=opened;opened=null;if(p)try{(await p).close();}catch{}}
+ return {read,compareAndSwap,close};
 }
 export async function verifyV3OfflineOwnerTest(client,{target,ownerId}){
  v3Uuid(ownerId,"owner ID");
