@@ -1,6 +1,6 @@
 import React,{useEffect,useMemo,useRef,useState} from "react";
 import {useFinanceLanguage} from "./FinanceLanguageLayer.jsx";
-import {deriveV3ReportContext,buildV3PeriodReport,buildV3ActivityReport,buildV3ContactSettlementReport,v3ContactReportTable,v3Money} from "./financeV3Reports.js";
+import {deriveV3ReportContext,buildV3PeriodReport,buildV3ActivityReport,buildV3ContactSettlementReport,v3ContactReportTable,v3PersonalReportTable,v3ActivityReportTable,v3Money} from "./financeV3Reports.js";
 import {searchV3Contacts} from "./financeV3Contacts.js";
 import {previewV3Split} from "./financeV3SplitCore.js";
 const card="min-w-0 space-y-3 rounded-2xl border border-slate-200 bg-white p-4";
@@ -12,7 +12,7 @@ export default function FinanceV3ReviewPanel({snapshot,onCreateContact,onChangeC
  const {language}=useFinanceLanguage(),zh=language==="zh",t=(cn,en)=>zh?cn:en;
  const [tab,setTab]=useState(initialTab),[from,setFrom]=useState(snapshot.asOfDate.slice(0,7)+"-01"),[to,setTo]=useState(snapshot.asOfDate);
  const [search,setSearch]=useState(""),[showArchived,setShowArchived]=useState(false),[name,setName]=useState(""),[editId,setEditId]=useState(null),[editName,setEditName]=useState("");
- const [activityId,setActivityId]=useState(""),[contactId,setContactId]=useState(""),[debtFilter,setDebtFilter]=useState("open"),[detail,setDetail]=useState(null),[report,setReport]=useState(null);
+ const [activityId,setActivityId]=useState(""),[contactId,setContactId]=useState(""),[debtFilter,setDebtFilter]=useState("open"),[detail,setDetail]=useState(null),[report,setReport]=useState(null),[reportKind,setReportKind]=useState("contact"),[reportActivity,setReportActivity]=useState("");
  const [busy,setBusy]=useState(false),[message,setMessage]=useState("");
  const [dueDrafts,setDueDrafts]=useState({});
  useEffect(()=>{if(debtOpenRequest){setTab("debts");setDebtFilter("open");}},[debtOpenRequest]);
@@ -42,13 +42,13 @@ export default function FinanceV3ReviewPanel({snapshot,onCreateContact,onChangeC
   try{await onChangeDebtState(debtKey,patch);setMessage(t("提醒已更新，债务金额不变。","Reminder updated; debt amount unchanged."));}catch(e){setMessage(e.message||String(e));}finally{setBusy(false);}
  }
  function generate(){
-  try{setReport({snapshot,zh,rows:v3ContactReportTable(buildV3ContactSettlementReport(ctx,{contactId,first:from,last:to}),{zh})});setMessage("");}catch(e){setReport(null);setMessage(e.message);}
+  try{const rows=reportKind==="personal"?v3PersonalReportTable(ctx,{first:from,last:to,zh}):reportKind==="activity"?v3ActivityReportTable(ctx,{activityId:reportActivity,first:from,last:to,zh}):v3ContactReportTable(buildV3ContactSettlementReport(ctx,{contactId,first:from,last:to}),{zh});setReport({snapshot,zh,rows,kind:reportKind});setMessage("");}catch(e){setReport(null);setMessage(e.message);}
  }
  async function exportReport(format){
   if(!reportRows||busy||disabled||!ownerIsCurrent())return;
   const guard=()=>ownerIsCurrent()&&snapshotRef.current===snapshot;
   setBusy(true);setMessage("");
-  try{const f=await import("./financeV3ReportExport.js"),n="MH_Contact_Settlement_"+m.asOfDate;
+  try{const f=await import("./financeV3ReportExport.js"),n="MH_"+report.kind+"_Report_"+m.asOfDate;
    if(!guard())throw Error("Snapshot changed before export");
    await ({csv:f.downloadV3Csv,xlsx:f.downloadV3Excel,png:f.downloadV3Images,pdf:f.downloadV3Pdf}[format])(reportRows,n,guard);
    setMessage(t("已发起本地文件下载。","Local file download initiated."));
@@ -119,9 +119,11 @@ export default function FinanceV3ReviewPanel({snapshot,onCreateContact,onChangeC
     <button type="button" className={btn} disabled={disabled||busy||!onChangeContact} onClick={()=>contactAction(()=>onChangeContact(c,c.archivedAt?"restore":"archive"))}>{c.archivedAt?t("恢复","Restore"):t("归档","Archive")}</button>
    </div>)}
   </div>}
-  {tab==="reports"&&<div className={card}><h3 className="font-bold">{t("联系人结算报告","Contact settlement report")}</h3><p className="text-xs text-slate-600">{t("仅包含指定联系人的相关债务和结算，不导出工资、账户余额或其他联系人的资料。","Includes only the selected contact's related debts and settlements. Excludes salary, account balances and other contacts.")}</p>
-   <select className={input} value={contactId} onChange={e=>{setContactId(e.target.value);setReport(null);}}><option value="">{t("选择联系人","Choose contact")}</option>{snapshot.contacts.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select>
-   <button type="button" className={btn} disabled={!contactId||!!periodError||disabled} onClick={generate}>{t("预览报告","Preview report")}</button>
+  {tab==="reports"&&<div className={card}><h3 className="font-bold">{t("财务报告","Finance reports")}</h3><p className="text-xs text-slate-600">{t("仅包含指定联系人的相关债务和结算，不导出工资、账户余额或其他联系人的资料。","Includes only the selected contact's related debts and settlements. Excludes salary, account balances and other contacts.")}</p>
+   <select className={input} value={reportKind} onChange={e=>{setReportKind(e.target.value);setReport(null);}}>{[["contact",t("联系人结算","Contact settlement")],["activity",t("活动结算","Activity settlement")],["personal",t("个人收支","Personal finances")]].map(([k,v])=><option key={k} value={k}>{v}</option>)}</select>
+   {reportKind==="contact"&&<select className={input} value={contactId} onChange={e=>{setContactId(e.target.value);setReport(null);}}><option value="">{t("选择联系人","Choose contact")}</option>{snapshot.contacts.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select>}
+   {reportKind==="activity"&&<select className={input} value={reportActivity} onChange={e=>{setReportActivity(e.target.value);setReport(null);}}><option value="">{t("选择活动","Choose Activity")}</option>{activities.map(a=><option key={a.id} value={a.id}>{a.title}</option>)}</select>}
+   <button type="button" className={btn} disabled={(reportKind==="contact"&&!contactId)||(reportKind==="activity"&&!reportActivity)||!!periodError||disabled} onClick={generate}>{t("预览报告","Preview report")}</button>
    {reportRows&&<><Rows headers={[]} rows={reportRows}/><div className="flex flex-wrap gap-2">{["png","pdf","xlsx","csv"].map(f=><button key={f} type="button" className={btn} disabled={busy||disabled} onClick={()=>exportReport(f)}>{f.toUpperCase()}</button>)}</div></>}
   </div>}
   {message&&<p role="status" className="rounded-xl bg-slate-50 p-3 text-sm">{message}</p>}
