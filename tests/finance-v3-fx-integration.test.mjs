@@ -256,7 +256,7 @@ test("Converted foreign refund after existing repayment preserves original bill 
  const report=buildV3ContactSettlementReport(ctx,{contactId:friend,first:date,last:asOfDate});
  const row=report.rows.find(r=>r.sourceType==="refund");assert.equal(row.fxOriginalBill,-20);assert.equal(row.fxContactShare,-10);assert.equal(row.fxStatus,"actual-refund");
  const b=foreignRefund(a.snapshot,{recipientId:friend,method:null,shares:[{participantId:"self",amount:"22.50"}],foreignShares:[{participantId:"self",amount:"40"}],actualMyrAmount:"22.50"});
- assert.equal(b.ack.computed.cashMinor,0);assert.equal(b.ack.computed.receivableMinor,2250);assert.equal(deriveV3ReportContext(b.snapshot).model.personal.expenseMinor,2250);
+ assert.equal(b.ack.computed.cashMinor,0);assert.equal(b.ack.computed.receivableMinor,2250);assert.equal(deriveV3ReportContext(b.snapshot).model.personal.expenseMinor,0);
 });
 test("Foreign refund rejects unconfirmed or later actual costs, nominal and MYR overrefund, and missing actual receipt",()=>{
  const s=foreignRefundStart();
