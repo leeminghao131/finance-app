@@ -2,6 +2,8 @@
 import {allocateV3Split,previewV3Split} from "./financeV3SplitCore.js";
 import {buildV3SplitCreateCommand} from "./financeV3SplitCommand.js";
 import {V3_FX_DIGITS,verifyV3FxSplitPayload} from "./financeV3FxSplit.js";
+import {projectV3Wallet} from "./financeV3Wallet.js";
+import {disposeV3ForeignCash} from "./financeV3FxCost.js";
 const MAX=99999999999999;
 export function parseV3DraftMinor(raw,{digits=2,allowZero=true}={}){
  if(typeof raw!=="string"||!Number.isInteger(digits)||digits<0||digits>6)throw Error("Invalid amount input");
@@ -70,6 +72,17 @@ export function suggestV3DraftFunding(draft){
 export function buildV3DraftPreview(draft,context){
  if(draft.currency!=="MYR"&&!draft.fx)throw Error("Foreign currency requires explicit quote and payment cost");
  const {totalMinor,rule}=v3DraftAllocations(draft),payments=paymentRows(draft),funding=[];
+ const walletPayments=payments.filter(p=>p.methodId==="WALLET:"+draft.currency);
+ let walletFunding=null,walletBookMinor=null;
+ if(walletPayments.length){
+  const s=context.snapshot;
+  if(draft.currency==="MYR"||walletPayments.length!==1||s?.walletAuthority!==1||s.ownerId!==context.ownerId)throw Error("Select at most one foreign wallet payment with verified wallet history");
+  const wallet=projectV3Wallet(s.walletEvents,{ownerId:s.ownerId,asOfDate:s.asOfDate,activities:s.legacy.activities}).wallets.find(w=>w.currency===draft.currency);
+  if(!wallet||wallet.lastDate>draft.date)throw Error("Foreign wallet unavailable on this date");
+  walletBookMinor=disposeV3ForeignCash(wallet,{foreignMinor:walletPayments[0].minor,kind:"spend"}).bookCostReleasedMinor;
+  if(walletBookMinor<=0)throw Error("Wallet payment must release positive book cost");
+  walletFunding={paymentId:walletPayments[0].id,expectedVersion:wallet.version};
+ }
  if(draft.fundingReviewed!==true)throw Error("Review and confirm payment funding allocations");
  for(const p of payments)for(const participantId of draft.participantIds){
   const raw=draft.funding?.[p.id]?.[participantId]??"0";
@@ -79,13 +92,15 @@ export function buildV3DraftPreview(draft,context){
  const input={ownerId:draft.ownerId,splitId:draft.splitId,operationId:draft.operationId,date:draft.date,currency:draft.currency,category:draft.category,note:draft.note??"",totalMinor,participantIds:draft.participantIds,selfId:"self",rule,payments,funding,activitySelection:draft.activitySelection};
  if(draft.currency!=="MYR"){
   input.fx={rate:draft.fx.rate,rateDate:draft.fx.rateDate,source:draft.fx.source,costs:payments.map(p=>{
+   if(walletFunding?.paymentId===p.id)return {paymentId:p.id,status:"actual",actualDebitMinor:walletBookMinor,feeMinor:0,feeIncluded:false,rule:{mode:"proportional"}};
    const c=draft.fx.costs?.[p.id];if(!c||!["estimated","actual"].includes(c.status))throw Error("Choose each payment cost status");
    if(c.status==="estimated")return {paymentId:p.id,status:"estimated",actualDebitMinor:null,feeMinor:0,feeIncluded:false,rule:null};
    const rule=c.rule?.mode==="manual"?{mode:"manual",allocations:funding.filter(f=>f.paymentId===p.id).map(f=>({participantId:f.participantId,minor:parseV3DraftMinor(c.rule.values?.[f.participantId]??"")}))}:c.rule;
    return {paymentId:p.id,status:"actual",actualDebitMinor:parseV3DraftMinor(c.actualDebit,{allowZero:false}),feeMinor:parseV3DraftMinor(c.fee||"0"),feeIncluded:c.feeIncluded,rule};
   })};
  }
- const command=buildV3SplitCreateCommand(input,context);
+ const command=buildV3SplitCreateCommand(input,walletFunding?{...context,methodIds:[...context.methodIds,"WALLET:"+draft.currency]}:context);
+ if(walletFunding){if(walletFunding.paymentId===command.operationId)throw Error("Wallet and split operation IDs must differ");command.payload.walletFunding=walletFunding;}
  // Re-derive independently from the final wire payload.
  const computed=previewV3Split(command.payload);
  return {...command,computed,fxPreview:verifyV3FxSplitPayload(command.payload)};
