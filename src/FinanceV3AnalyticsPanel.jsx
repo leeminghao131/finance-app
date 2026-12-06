@@ -1,5 +1,6 @@
 import React,{useMemo,useState} from "react";
-import {useFinanceLanguage,builtInFinanceCategory} from "./FinanceLanguageLayer.jsx";
+import {useFinanceLanguage} from "./FinanceLanguageLayer.jsx";
+import {builtInFinanceCategory} from "./financeLanguage.js";
 import {v3Money} from "./financeV3Reports.js";
 import {v3BudgetForMonth,v3MerchantMethodRatio,v3CalendarMonth,v3CashForecast,v3SavingsAndChecks} from "./financeV3Analytics.js";
 import {financeCalendarDayGrid} from "./financeCalendarEvents.js";
