@@ -8,7 +8,7 @@ import {projectV3Splits,applyV3MerchantCash} from "./financeV3LedgerProjection.j
 import {replayV3DebtEvents,summarizeV3Debts,projectV3DebtNotifications} from "./financeV3DebtProjection.js";
 import {v3Uuid} from "./financeV3Contacts.js";
 import {projectV3DebtStates} from "./financeV3DebtState.js";
-import {projectV3Wallet} from "./financeV3Wallet.js";
+import {projectV3Wallet,reconcileV3WalletSplitFunding} from "./financeV3Wallet.js";
 const safe=(n,label)=>{if(!Number.isSafeInteger(n))throw Error(label+" exceeds integer precision");return n===0?0:n;};
 const sum=(rows,get)=>rows.reduce((s,r)=>safe(s+get(r),"Ledger total"),0);
 const idKey=(type,id)=>type+":"+encodeURIComponent(String(id));
@@ -78,7 +78,7 @@ export function buildV3ReadModel({snapshot,ownerId,asOfDate,accountMethods,openi
  const notificationState=snapshot.notificationAuthority===1?projectV3DebtStates(rawDebt.obligations,snapshot.debtStates,ownerId):null;
  const debt=notificationState?{...rawDebt,obligations:notificationState.obligations}:rawDebt;
  const debtSummary=summarizeV3Debts(debt.obligations,{ownerId,asOfDate});
- const wallet=projectV3Wallet(snapshot.walletEvents??[],{ownerId,asOfDate,activities:legacy.activities});
+ const wallet=reconcileV3WalletSplitFunding(projectV3Wallet(snapshot.walletEvents??[],{ownerId,asOfDate,activities:legacy.activities}),snapshot.splits);
  const personalEntries=[...readLegacyPersonal(legacy,ownerId,asOfDate),...projection.personalEntries,...debt.personalEntries,...wallet.personalEntries];
  const first=personalEntries.reduce((earliest,e)=>e.date<earliest?e.date:earliest,asOfDate);
  const personal=summarizeV3PersonalEntries(personalEntries,{ownerId,first,last:asOfDate});
@@ -98,7 +98,7 @@ export function buildV3ReadModel({snapshot,ownerId,asOfDate,accountMethods,openi
  const totalBalanceMinor=[cents(openingTotal(openingBalances)),legacyIncome,-legacyExpense,claimCashMinor,merchantCashMinor,settlementCashMinor,wallet.myrCashDeltaMinor].reduce((s,n)=>safe(s+n,"Cash balance"),0);
  if(sum(accounts,a=>cents(a.balance))!==totalBalanceMinor)throw Error("Account and aggregate cash totals disagree");
  const splitExpense=sum(projection.personalEntries,e=>e.minor)+sum(debt.personalEntries,e=>e.kind==="expense"?e.minor:-e.minor);
- if(safe(-merchantCashMinor-settlementCashMinor,"Split actual outflow")!==safe(splitExpense+debtSummary.receivableMinor-debtSummary.payableMinor-debt.fxGainMinor,"Split conservation"))throw Error("Split/debt conservation failure");
+ if(safe(-merchantCashMinor-settlementCashMinor+wallet.linkedBookMinor,"Split actual outflow")!==safe(splitExpense+debtSummary.receivableMinor-debtSummary.payableMinor-debt.fxGainMinor,"Split conservation"))throw Error("Split/debt conservation failure");
  const notifications=projectV3DebtNotifications(debt.obligations,{ownerId,asOfDate,readRevisions:notificationState?.readRevisions??readRevisions});
  return {ownerId,asOfDate,personalEntries,personal,accounts,totalBalanceMinor,wallet,totalAssetBookMinor:safe(totalBalanceMinor+wallet.bookCostMinor,"Total cash assets at book cost"),merchantCashMinor,settlementCashMinor,claimCashMinor,settlementFxGainMinor:debt.fxGainMinor,
   splitTransactions:projection.transactions,refundTransactions:projection.refundTransactions,fxConfirmationTransactions:projection.fxConfirmationTransactions,estimatedOwnerMinor:sum(projection.transactions,r=>r.estimatedOwnerMinor??0),hasEstimatedFx:projection.transactions.some(r=>r.estimated),debt, debtSummary,notifications};
