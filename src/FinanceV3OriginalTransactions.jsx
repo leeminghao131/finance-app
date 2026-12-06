@@ -20,7 +20,7 @@ export function OriginalEditor({opening,onSubmit,onClose,disabled}){
  const categoriesFor=type=>type==="income"?unique(baseIncome,strings(options.incomeCategories)):unique(baseExpense,strings(options.expenseCategories));
  const methodsFor=type=>unique(baseMethods,strings(type==="income"?options.incomeMethods:options.expenseMethods));
  const accountMethods=unique(baseMethods,strings(options.incomeMethods),strings(options.expenseMethods));
- const [draft,setDraft]=useState(()=>({type:initialType,category:row?.category??categoriesFor(initialType)[0],method:row?.method??baseMethods[0],amount:row?(row.amount).toFixed(2):"",date:row?.date??snapshot.asOfDate,note:row?.note??"",fromMethod:row?.fromMethod??"BANK",toMethod:row?.toMethod??"TNG"}));
+ const [draft,setDraft]=useState(()=>({type:initialType,category:row?.category??categoriesFor(initialType)[0],method:row?.method??baseMethods[0],amount:row?(row.amount).toFixed(2):"",date:row?.date??snapshot.asOfDate,note:row?.note??"",fromMethod:row?.fromMethod??"BANK",toMethod:row?.toMethod??"TNG",...(opening.prefill??{})}));
  const [amountMode,setAmountMode]=useState("rm"),[association,setAssociation]=useState(action==="relink"?"":"auto"),[activity,setActivity]=useState("");
  const [preview,setPreview]=useState(null),[busy,setBusy]=useState(false),[error,setError]=useState("");
  const pending=useRef(null),locked=disabled||busy||!!pending.current;
