@@ -6,12 +6,15 @@ import {previewV3Split} from "./financeV3SplitCore.js";
 import {verifyV3FxSplitPayload} from "./financeV3FxSplit.js";
 import {verifyV3HistoricalSplitActivity} from "./financeV3Activity.js";
 import {projectV3Refunds} from "./financeV3Refund.js";
+import {projectV3FxConfirmations} from "./financeV3FxConfirmation.js";
 const safe=(n,label)=>{if(!Number.isSafeInteger(n))throw Error(label+" exceeds integer precision");return n===0?0:n;};
 const sum=(rows,get)=>rows.reduce((s,r)=>safe(s+get(r),"Ledger total"),0);
 const key=(sourceType,id,...parts)=>[sourceType,id,...parts].map(encodeURIComponent).join(":");
-export function projectV3Splits(splits,{ownerId,asOfDate,activities=[],refunds=[]}){
+export function projectV3Splits(splits,{ownerId,asOfDate,activities=[],refunds=[],fxConfirmations=[]}){
  v3Uuid(ownerId,"owner ID");requireCalendarDate(asOfDate);
  if(!Array.isArray(splits))throw Error("Complete split snapshot required");
+ const confirmations=projectV3FxConfirmations(fxConfirmations,{ownerId,asOfDate,splits,activities});
+ const confirmedByPayment=new Map(confirmations.confirmed.map(c=>[c.payload.splitId+":"+c.payload.paymentId,c]));
  const ids=new Set(),ops=new Set(),transactions=[],personalEntries=[],cashMovements=[],obligations=[];
  for(const row of splits){
   const p=row?.payload;
@@ -21,22 +24,25 @@ export function projectV3Splits(splits,{ownerId,asOfDate,activities=[],refunds=[
   if(ids.has(row.id)||ops.has(row.operationId))throw Error("Duplicate split authority");
   ids.add(row.id);ops.add(row.operationId);
   const fx=verifyV3FxSplitPayload(p);
+  const fxDetails=fx?.details.map(d=>{const c=confirmedByPayment.get(row.id+":"+d.paymentId);return c?{...d,status:"actual",confirmationId:c.confirmationId,actualDebitMinor:c.payload.actualDebitMinor,feeMinor:c.payload.feeMinor,feeIncluded:c.payload.feeIncluded,recognizedMinor:c.computed.actualMinor,differenceMinor:c.computed.merchantCostMinor,rule:c.payload.rule,recognizedShares:d.referenceShares.map(r=>({participantId:r.participantId,minor:r.minor+(c.computed.deltaShares.find(x=>x.participantId===r.participantId)?.minor??0)}))}:d;})??null;
+  const estimated=fxDetails?.some(d=>d.status==="estimated")??false;
+  const estimatedOwnerMinor=sum((fxDetails??[]).filter(d=>d.payerId==="self"&&d.status==="estimated"),d=>d.recognizedMinor);
   const result=previewV3Split(p);
   if(!row.computed||row.computed.personalExpenseMinor!==result.personalExpenseMinor||row.computed.selfMerchantPaidMinor!==result.selfMerchantPaidMinor||row.computed.receivableMinor!==result.receivableMinor||row.computed.payableMinor!==result.payableMinor)throw Error("Unverified split totals");
   if(row.date>asOfDate)continue;
   const source={sourceType:"split",sourceId:row.id,ownerId,date:row.date,currency:"MYR"};
   const record={...source,key:key("split",row.id),category:p.category,note:p.note,personalExpenseMinor:result.personalExpenseMinor,
-    billMinor:p.totalMinor,merchantPaidMinor:result.selfMerchantPaidMinor,receivableMinor:result.receivableMinor,payableMinor:result.payableMinor,version:1,activityId,foreignCurrency:p.fx?.currency??null,foreignTotalMinor:p.fx?.totalMinor??null,estimated:fx?.estimated??false,estimatedOwnerMinor:fx?.estimatedOwnerMinor??0,fxDetails:fx?.details??null};
+    billMinor:p.totalMinor,merchantPaidMinor:result.selfMerchantPaidMinor,receivableMinor:result.receivableMinor,payableMinor:result.payableMinor,version:1,activityId,foreignCurrency:p.fx?.currency??null,foreignTotalMinor:p.fx?.totalMinor??null,estimated,estimatedOwnerMinor,fxDetails};
   transactions.push(record);
-  if(result.personalExpenseMinor>0)personalEntries.push({...source,key:key("split",row.id,"expense"),kind:"expense",minor:result.personalExpenseMinor,category:p.category,note:p.note,activityId,foreignCurrency:p.fx?.currency??null,estimated:fx?.estimated??false});
+  if(result.personalExpenseMinor>0)personalEntries.push({...source,key:key("split",row.id,"expense"),kind:"expense",minor:result.personalExpenseMinor,category:p.category,note:p.note,activityId,foreignCurrency:p.fx?.currency??null,estimated});
   // Keep each payment source separately auditable; method aggregation is downstream.
   for(const payment of p.payments.filter(x=>x.payerId==="self")){
-   cashMovements.push({...source,key:key("split",row.id,"payment",payment.id),paymentId:payment.id,kind:"merchant-payment",method:payment.methodId,minor:-payment.minor,activityId,estimated:fx?.details.find(x=>x.paymentId===payment.id)?.status==="estimated"});
+   cashMovements.push({...source,key:key("split",row.id,"payment",payment.id),paymentId:payment.id,kind:"merchant-payment",method:payment.methodId,minor:-payment.minor,activityId,estimated:fxDetails?.find(x=>x.paymentId===payment.id)?.status==="estimated"});
   }
   for(const debt of result.obligations)obligations.push({...source,key:key("split",row.id,"debt",debt.contactId,debt.direction),contactId:debt.contactId,direction:debt.direction,originalMinor:debt.minor,outstandingMinor:debt.minor,activityId,dueDate:null});
  }
  const adjustments=projectV3Refunds(refunds,{ownerId,asOfDate,splits,activities});
- return {transactions,personalEntries:[...personalEntries,...adjustments.personalEntries],cashMovements:[...cashMovements,...adjustments.cashMovements],obligations:[...obligations,...adjustments.obligations],refundTransactions:adjustments.transactions};
+ return {transactions,personalEntries:[...personalEntries,...adjustments.personalEntries,...confirmations.personalEntries],cashMovements:[...cashMovements,...adjustments.cashMovements,...confirmations.cashMovements],obligations:[...obligations,...adjustments.obligations,...confirmations.obligations],refundTransactions:adjustments.transactions,fxConfirmationTransactions:confirmations.transactions};
 }
 export function summarizeV3Projection(projection){
  if(!projection||!Array.isArray(projection.personalEntries)||!Array.isArray(projection.cashMovements)||!Array.isArray(projection.obligations))throw Error("Complete split projection required");
@@ -54,14 +60,15 @@ export function applyV3MerchantCash(baseRows,projection,normalize=x=>String(x||"
  for(const original of baseRows){
   const method=normalize(original.method),sen=Math.round(Number(original.balance)*100);
   if(!method||!Number.isFinite(Number(original.balance))||!Number.isSafeInteger(sen)||Math.abs(Number(original.balance)*100-sen)>.00001||rows.has(method))throw Error("Invalid base account balance");
-  rows.set(method,{...original,splitMerchantOutMinor:0,merchantRefundInMinor:0,balanceMinor:sen});
+  rows.set(method,{...original,splitMerchantOutMinor:0,merchantRefundInMinor:0,estimatedOwnerMinor:0,balanceMinor:sen});
  }
  for(const cash of projection.cashMovements){
-  if(!Number.isSafeInteger(cash.minor)||!(cash.sourceType==="split"&&cash.kind==="merchant-payment"&&cash.minor<0||cash.sourceType==="refund"&&cash.kind==="merchant-refund"&&cash.minor>0))throw Error("Invalid split merchant cash");
+  if(!Number.isSafeInteger(cash.minor)||!(cash.sourceType==="split"&&cash.kind==="merchant-payment"&&cash.minor<0||cash.sourceType==="refund"&&cash.kind==="merchant-refund"&&cash.minor>0||cash.sourceType==="fx-confirmation"&&cash.kind==="fx-payment-adjustment"&&cash.minor!==0))throw Error("Invalid split merchant cash");
   const method=normalize(cash.method);if(!method)throw Error("Invalid split payment method");
-  if(!rows.has(method))rows.set(method,{method,openingBalance:0,income:0,expense:0,transferIn:0,transferOut:0,claimIn:0,claimOut:0,splitMerchantOutMinor:0,merchantRefundInMinor:0,balanceMinor:0});
+  if(!rows.has(method))rows.set(method,{method,openingBalance:0,income:0,expense:0,transferIn:0,transferOut:0,claimIn:0,claimOut:0,splitMerchantOutMinor:0,merchantRefundInMinor:0,estimatedOwnerMinor:0,balanceMinor:0});
   const row=rows.get(method);
   if(cash.sourceType==="refund")row.merchantRefundInMinor=safe(row.merchantRefundInMinor+cash.minor,"Merchant refund inflow");else row.splitMerchantOutMinor=safe(row.splitMerchantOutMinor-cash.minor,"Split merchant outflow");
+  if(cash.estimated)row.estimatedOwnerMinor=safe(row.estimatedOwnerMinor-cash.minor,"Estimated account debit");
   row.balanceMinor=safe(row.balanceMinor+cash.minor,"Account balance");
  }
  return [...rows.values()].map(({balanceMinor,splitMerchantOutMinor,merchantRefundInMinor,...row})=>({...row,splitMerchantOut:splitMerchantOutMinor/100,merchantRefundIn:merchantRefundInMinor/100,balance:balanceMinor/100}));
