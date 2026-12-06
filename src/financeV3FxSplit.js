@@ -76,10 +76,17 @@ export function deriveV3FxBill(fx,participantIds,date){
  return {matrix,computed,original,details,estimated:details.some(p=>p.status==="estimated"),estimatedOwnerMinor:sum(details.filter(p=>p.status==="estimated"&&p.payerId==="self").map(p=>p.recognizedMinor))};
 }
 export function verifyV3FxSplitPayload(payload){
- if(!Object.hasOwn(payload,"fx"))return null;
+ if(!Object.hasOwn(payload,"fx")){if(Object.hasOwn(payload,"walletFunding"))throw Error("Wallet funding requires foreign bill");return null;}
  if(payload.currency!=="MYR")throw Error("FX ledger must be MYR");
  const derived=deriveV3FxBill(payload.fx,payload.participantIds,payload.date);
  const matrix={totalMinor:payload.totalMinor,rule:payload.rule,payments:sort(payload.payments,p=>p.id),funding:sort(payload.funding,f=>f.paymentId+":"+f.participantId)};
  if(canonical(matrix)!==canonical(derived.matrix))throw Error("FX original/payment evidence disagrees with MYR ledger");
+ if(Object.hasOwn(payload,"walletFunding")){
+  const w=payload.walletFunding;
+  if(!exact(w,["paymentId","expectedVersion"])||!Number.isSafeInteger(w.expectedVersion)||w.expectedVersion<0||w.expectedVersion>=MAX)throw Error("Invalid wallet funding revision");
+  v3Uuid(w.paymentId,"Wallet payment ID");
+  const p=derived.details.find(d=>d.paymentId===w.paymentId),cost=payload.fx.costs.find(c=>c.paymentId===w.paymentId);
+  if(!p||p.payerId!=="self"||p.methodId!=="WALLET:"+payload.fx.currency||p.status!=="actual"||cost.feeMinor!==0||cost.feeIncluded!==false||cost.rule?.mode!=="proportional"||derived.details.filter(d=>d.methodId==="WALLET:"+payload.fx.currency).length!==1)throw Error("Invalid linked wallet payment");
+ }
  return derived;
 }
