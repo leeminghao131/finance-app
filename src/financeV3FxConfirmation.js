@@ -45,6 +45,9 @@ export function computeV3FxConfirmation(p,origin,asOfDate){
  if(-cashMinor!==checked(personalExpenseMinor+recv-pay))throw Error("FX adjustment conservation failed");
  return {referenceMinor:old.referenceMinor,actualMinor:next.recognizedMinor,merchantCostMinor,personalExpenseMinor,cashMinor,method:old.methodId,payerId:old.payerId,deltaShares,obligations,receivableMinor:recv,payableMinor:pay};
 }
+// Validate a frozen command independently of an older confirmed snapshot date.
+// This does not advance the snapshot or bypass the server actual-date guard.
+export function v3FxIntentContext(snapshot,command){return {ownerId:snapshot.ownerId,splits:snapshot.splits,asOfDate:command.date>snapshot.asOfDate?command.date:snapshot.asOfDate};}
 export function verifyV3FxConfirmationReceipt(p,r,{ownerId,splits,asOfDate}){
  const cmd=validateV3FxConfirmation(p,ownerId),computed=computeV3FxConfirmation(cmd,splits.find(s=>s.id===cmd.splitId),asOfDate);
  if(r?.status!=="committed"||r.ownerId!==ownerId||r.operationId!==cmd.operationId||r.confirmationId!==cmd.confirmationId||r.version!==1||canonical(r.payload)!==canonical(cmd)||canonical(r.computed)!==canonical(computed))throw Error("Unverified FX confirmation receipt");
@@ -86,7 +89,7 @@ export function projectV3FxConfirmations(rows,{ownerId,asOfDate,splits,activitie
  return {transactions,personalEntries,cashMovements,obligations,confirmed:checked};
 }
 export async function submitV3FxConfirmationTest(client,{target,ownerId,command,snapshot}){
- const p=validateV3FxConfirmation(command,ownerId),ctx={ownerId,splits:snapshot.splits,asOfDate:snapshot.asOfDate};
+ const p=validateV3FxConfirmation(command,ownerId),ctx=v3FxIntentContext(snapshot,p);
  async function verify(){if(target!=="test"||client?.supabaseUrl!==FINANCE_TEST_PROJECT_URL)throw Error("FX confirmation is TEST only");const {data,error}=await client.auth.getUser();if(error)throw error;if(data?.user?.id!==ownerId)throw Error("FX confirmation owner not authenticated");}
  await verify();const {data,error}=await client.rpc("finance_v3_confirm_fx",{p_payload:p});if(error)throw error;
  const receipt=verifyV3FxConfirmationReceipt(p,data,ctx);await verify();return receipt;
