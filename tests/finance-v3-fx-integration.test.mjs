@@ -445,3 +445,25 @@ test("Wallet-paid split has one personal expense, one physical wallet debit and 
  j=await confirmV3OfflineOperation(claim.journal,{id:c.operationId,leaseId:id(900),receipt:ack,cryptoProvider:webcrypto});
  j=reconcileV3OfflineSnapshot(j,next);assert.equal(inspectV3OfflineQueue(j).hasUnconfirmed,false);
 });
+
+test("Foreign wallet refund credits only wallet assets, reverses personal cost once and retains friend obligation",async()=>{
+ const s=fundedWallet(foreignRefundStartWithWallet()),before=deriveV3ReportContext(s);
+ const a=foreignRefund(s,{walletReceipt:true,method:"WALLET:CNY"}),p=a.ack.payload;
+ assert.deepEqual(p.walletFunding,{expectedVersion:2});
+ const w=walletEvent(s,{operationId:p.refundId,kind:"wallet.refund",date:p.date,foreignMinor:p.originalMinor,myrMinor:p.totalMinor,method:null,category:null,note:"Linked refund: "+p.refundId});
+ const next={...a.snapshot,walletEvents:w.snapshot.walletEvents},ctx=deriveV3ReportContext(next);
+ assert.equal(ctx.model.wallet.bookCostMinor,before.model.wallet.bookCostMinor+1100);
+ assert.equal(ctx.model.wallet.wallets.find(w=>w.currency==="CNY").foreignMinor,202000);
+ assert.equal(ctx.model.totalBalanceMinor,before.model.totalBalanceMinor);
+ assert.equal(ctx.model.personal.expenseMinor,before.model.personal.expenseMinor-550);
+ assert.equal(ctx.model.debtSummary.payableMinor,before.model.debtSummary.payableMinor+550);
+ assert.equal(v3CalendarMonth(ctx,"2026-12").daily.find(d=>d.date===p.date).cashSen,0);
+ assert.equal(v3BudgetForMonth(ctx,"2026-12").expenseMinor,-550);
+ assert.throws(()=>deriveV3ReportContext(a.snapshot),/Missing or mismatched atomic wallet refund/);
+ assert.throws(()=>deriveV3ReportContext(w.snapshot),/Missing linked refund authority/);
+ let j=createV3OfflineJournal({ownerId,confirmedSnapshot:s});
+ j=await enqueueV3OfflineOperation(j,{kind:"refund.create",id:p.operationId,intent:p,cryptoProvider:webcrypto});
+ const claim=claimV3OfflineOperation(j,{leaseId:id(950),now:Date.parse(stamp)});
+ j=await confirmV3OfflineOperation(claim.journal,{id:p.operationId,leaseId:id(950),receipt:a.ack,cryptoProvider:webcrypto});
+ j=reconcileV3OfflineSnapshot(j,next);assert.equal(inspectV3OfflineQueue(j).hasUnconfirmed,false);
+});
