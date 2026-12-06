@@ -37,7 +37,7 @@ export default function FinanceInsightsDock({
   activities=[],activityLinks=[],onCreateActivity,onUpdateActivity,onLinkActivity,onUnlinkActivity,
   claims=[],claimRepayments=[],methodsForClaims=[],onCreateClaim,onSubmitClaim,onCancelClaim,
   onRepayClaim,onVoidClaimRepayment,claimOpenRequest=null,onClaimOpenRequestHandled=()=>{},
-  activityOpenRequest=0,activityStatusTriggerRef=null,onActivityOpenRequestHandled=()=>{},
+  activityOpenRequest=0,activityStatusTriggerRef=null,onActivityOpenRequestHandled=()=>{},customSlots=null,
 }){
   const {language}=useFinanceLanguage(),zh=language==="zh";
   const [expanded,setExpanded]=useState(false);
@@ -130,7 +130,7 @@ export default function FinanceInsightsDock({
     window.addEventListener("pointerup",finish);
     window.addEventListener("pointercancel",finish);
   };
-  const slots=[
+  const slots=customSlots??[
     {id:"wrapped",label:zh?"财务回顾":"Finance Wrapped",icon:"🎞️",node:
       <FinanceWrapped records={records} monthRows={monthRows}
         budgetTemplate={budgetTemplate} activities={activities} activityLinks={activityLinks}
