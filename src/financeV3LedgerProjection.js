@@ -16,7 +16,7 @@ export function projectV3Splits(splits,{ownerId,asOfDate,activities=[],refunds=[
  const associations=projectV3SplitMoves(splitMoves,{ownerId,splits,activities,refunds,fxConfirmations,debtEvents});
  const confirmations=projectV3FxConfirmations(fxConfirmations,{ownerId,asOfDate,splits,activities,associations});
  const confirmedByPayment=new Map(confirmations.confirmed.map(c=>[c.payload.splitId+":"+c.payload.paymentId,c]));
- const ids=new Set(),ops=new Set(),transactions=[],personalEntries=[],cashMovements=[],obligations=[];
+ const ids=new Set(),ops=new Set(),transactions=[],personalEntries=[],cashMovements=[],obligations=[];let walletBookMinor=0;
  for(const row of splits){
   const p=row?.payload;
   if(row?.sourceType!=="split"||row.ownerId!==ownerId||row.version!==1||p?.ownerId!==ownerId||p.splitId!==row.id||p.currency!=="MYR"||p.date!==row.date||p.selfId!=="self")throw Error("Unverified split authority");
@@ -38,13 +38,13 @@ export function projectV3Splits(splits,{ownerId,asOfDate,activities=[],refunds=[
   if(result.personalExpenseMinor>0)personalEntries.push({...source,key:key("split",row.id,"expense"),kind:"expense",minor:result.personalExpenseMinor,category:p.category,note:p.note,activityId,foreignCurrency:p.fx?.currency??null,estimated});
   // Keep each payment source separately auditable; method aggregation is downstream.
   for(const payment of p.payments.filter(x=>x.payerId==="self")){
-   if(p.walletFunding?.paymentId===payment.id)continue;
+   if(p.walletFunding?.paymentId===payment.id){walletBookMinor=safe(walletBookMinor+payment.minor,"Wallet split book cost");continue;}
     cashMovements.push({...source,key:key("split",row.id,"payment",payment.id),paymentId:payment.id,kind:"merchant-payment",method:payment.methodId,minor:-payment.minor,activityId,estimated:fxDetails?.find(x=>x.paymentId===payment.id)?.status==="estimated"});
   }
   for(const debt of result.obligations)obligations.push({...source,key:key("split",row.id,"debt",debt.contactId,debt.direction),contactId:debt.contactId,direction:debt.direction,originalMinor:debt.minor,outstandingMinor:debt.minor,activityId,associationVersion:association.version,dueDate:null});
  }
  const adjustments=projectV3Refunds(refunds,{ownerId,asOfDate,splits,activities,associations,fxConfirmations:confirmations.confirmed});
- return {transactions,personalEntries:[...personalEntries,...adjustments.personalEntries,...confirmations.personalEntries],cashMovements:[...cashMovements,...adjustments.cashMovements,...confirmations.cashMovements],obligations:[...obligations,...adjustments.obligations,...confirmations.obligations],refundTransactions:adjustments.transactions,fxConfirmationTransactions:confirmations.transactions};
+ return {transactions,walletBookMinor,personalEntries:[...personalEntries,...adjustments.personalEntries,...confirmations.personalEntries],cashMovements:[...cashMovements,...adjustments.cashMovements,...confirmations.cashMovements],obligations:[...obligations,...adjustments.obligations,...confirmations.obligations],refundTransactions:adjustments.transactions,fxConfirmationTransactions:confirmations.transactions};
 }
 export function summarizeV3Projection(projection){
  if(!projection||!Array.isArray(projection.personalEntries)||!Array.isArray(projection.cashMovements)||!Array.isArray(projection.obligations))throw Error("Complete split projection required");
@@ -52,7 +52,7 @@ export function summarizeV3Projection(projection){
  const cashMinor=sum(projection.cashMovements,x=>x.minor);
  const receivableMinor=sum(projection.obligations.filter(x=>x.direction==="receivable"),x=>x.outstandingMinor);
  const payableMinor=sum(projection.obligations.filter(x=>x.direction==="payable"),x=>x.outstandingMinor);
- if(-cashMinor!==safe(expenseMinor+receivableMinor-payableMinor,"Conservation"))throw Error("Split projection conservation failure");
+ if(-cashMinor+(projection.walletBookMinor??0)!==safe(expenseMinor+receivableMinor-payableMinor,"Conservation"))throw Error("Split projection conservation failure");
  return {expenseMinor,cashMinor,receivableMinor,payableMinor,incomeMinor:0};
 }
 // Explicit actual-cash adjustment, never feed split personal entries to the old cash engine.
