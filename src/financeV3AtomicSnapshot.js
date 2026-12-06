@@ -19,7 +19,8 @@ import {decodeV3DebtStateRow,projectV3DebtStates} from "./financeV3DebtState.js"
 import {decodeV3Receipt,validateV3Receipts} from "./financeV3Receipts.js";
 import {decodeV3SettingsOperation,verifyV3SettingsHistory} from "./financeV3SettingsService.js";
 import {decodeV3LegacyOperation,verifyV3LegacyHistory} from "./financeV3LegacyService.js";
-const arrays=["records","transfers","activities","activityLinks","claims","repayments","monthRows","contacts","splits","debtEvents","activityOperations","debtStates","receipts","settingsOperations","legacyOperations"];
+import {decodeV3RefundRow,verifyV3RefundHistory} from "./financeV3Refund.js";
+const arrays=["records","transfers","activities","activityLinks","claims","repayments","monthRows","contacts","splits","debtEvents","activityOperations","debtStates","receipts","settingsOperations","legacyOperations","refunds"];
 const settingsFields=["category_budgets","custom_options","version","forecast_plans","opening_balances","savings_goals","saved_filters","recurring_bills","review_state","account_checks"];
 function versioned(r){if(!Number.isSafeInteger(Number(r.version))||Number(r.version)<1)throw Error("Invalid source version");}
 function checkRows(rows,ownerId,key,cap){
@@ -85,15 +86,16 @@ export async function decodeV3AtomicSnapshot(raw,{ownerId,asOfDate,cryptoProvide
  const contactIds=new Set(contacts.map(c=>c.id));
  for(const row of splits)if(row.payload.participantIds.some(id=>id!=="self"&&!contactIds.has(id)))throw Error("Split participant missing from owner contacts");
  const debtEvents=s.debtEvents.map(r=>validateV3SavedDebtEvent(r,ownerId)).sort((a,b)=>a.sequence-b.sequence);
- const projection=projectV3Splits(splits,{ownerId,asOfDate,activities});
+ const refunds=verifyV3RefundHistory(s.refunds.map(r=>decodeV3RefundRow(r,ownerId)),{ownerId,asOfDate,splits});
+ const projection=projectV3Splits(splits,{ownerId,asOfDate,activities,refunds});
  const splitSummary=summarizeV3Projection(projection),originalDebt=replayV3DebtEvents(projection.obligations,debtEvents,{ownerId,asOfDate});
  const debtStates=s.debtStates.map(r=>decodeV3DebtStateRow(r,ownerId));
  const state=projectV3DebtStates(originalDebt.obligations,debtStates,ownerId),debt={...originalDebt,obligations:state.obligations};
  const notifications=projectV3DebtNotifications(debt.obligations,{ownerId,asOfDate,readRevisions:state.readRevisions});
  // Cross-table operation UUID collisions fail closed; journal uses one namespace.
- const ops=[...splits.map(r=>r.operationId),...debtEvents.map(r=>r.operationId),...activityOperations.map(r=>r.operationId),...debtStates.map(r=>r.operationId),...settingsOperations.map(r=>r.operationId),...legacyOperations.map(r=>r.operationId)];
+ const ops=[...splits.map(r=>r.operationId),...debtEvents.map(r=>r.operationId),...activityOperations.map(r=>r.operationId),...debtStates.map(r=>r.operationId),...settingsOperations.map(r=>r.operationId),...legacyOperations.map(r=>r.operationId),...refunds.map(r=>r.operationId)];
  if(new Set(ops).size!==ops.length)throw Error("Duplicate owner operation identity across authorities");
- return {authoritySchema:1,notificationAuthority:1,receiptAuthority:1,settingsAuthority:1,legacyOperationAuthority:1,ownerId,asOfDate,legacy,contacts,activityOperations,splits,debtEvents,debtStates,receipts,settingsOperations,legacyOperations,projection,splitSummary,debt,notifications};
+ return {authoritySchema:1,notificationAuthority:1,receiptAuthority:1,settingsAuthority:1,legacyOperationAuthority:1,refundAuthority:1,ownerId,asOfDate,legacy,contacts,activityOperations,splits,debtEvents,debtStates,receipts,settingsOperations,legacyOperations,refunds,projection,splitSummary,debt,notifications};
 }
 export async function fetchV3AtomicSnapshotTest(client,{target,ownerId,asOfDate,cryptoProvider,onProgress}){
  v3Uuid(ownerId,"owner ID");requireCalendarDate(asOfDate);
