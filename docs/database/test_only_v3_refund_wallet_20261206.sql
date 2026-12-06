@@ -58,7 +58,7 @@ begin
   if k='wallet.spend' then expense_delta:=released;
   else cash_delta:=amount_minor;fx_delta:=amount_minor-released;end if;
  end if;
- if new_qty<0 or new_cost<0 or new_qty>99999999999999 or new_cost>99999999999999 or new_qty=0 and new_cost<>0 or new_cost-old_cost+cash_delta<>fx_delta-expense_delta+case when k='wallet.refund' then amount_minor else 0 end then raise exception 'Foreign cash conservation failure';end if;
+ if new_qty<0 or new_cost<0 or new_qty>99999999999999 or new_cost>99999999999999 or new_qty=0 and new_cost<>0 or new_cost-old_cost+cash_delta<>fx_delta-expense_delta+(case when k='wallet.refund' then amount_minor else 0 end) then raise exception 'Foreign cash conservation failure';end if;
  new.id:=(p->>'operationId')::uuid;new.currency:=curr;new.version:=expected+1;new.event_date:=day;
  after_state:=jsonb_build_object('currency',curr,'foreignMinor',new_qty::bigint,'costMinor',new_cost::bigint,'version',new.version,'lastDate',day);
  new.computed:=jsonb_build_object('before',before_state,'after',after_state,'myrCashDeltaMinor',cash_delta,'bookCostReleasedMinor',released,'personalExpenseMinor',expense_delta,'realizedFxDeltaMinor',fx_delta);
