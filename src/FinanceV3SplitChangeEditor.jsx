@@ -12,7 +12,7 @@ export default function FinanceV3SplitChangeEditor({snapshot,methods,categories,
  const locked=disabled||busy||!!pending.current;
  async function save(replacement=null){
   if(disabled||busy)return;
-  try{const p=pending.current??buildV3SplitChange({snapshot,splitId:id,operationId:crypto.randomUUID(),kind:mode,replacement});pending.current=p;setBusy(true);setMessage("");await onSubmit(p);pending.current=null;setId("");setMode("");setConfirmed(false);setMessage(t("已保存更正操作。","Correction saved."));}catch(e){setMessage(e.message||String(e));}finally{setBusy(false);}
+  try{const p=pending.current??buildV3SplitChange({snapshot,splitId:id,operationId:crypto.randomUUID(),kind:mode,replacement});pending.current=p;setBusy(true);setMessage("");await onSubmit(p);pending.current=null;setId("");setMode("");setConfirmed(false);setMessage(t("已保存更正操作。","Correction saved."));}catch(e){setMessage(e.message||String(e));if(replacement)throw e;}finally{setBusy(false);}
  }
  return <section className="space-y-3 rounded-xl border bg-white p-4 text-slate-900">
  <h3 className="font-bold">{t("分账编辑与回收站","Edit splits and recycle bin")}</h3>
