@@ -1,0 +1,74 @@
+// Independent foreign cash book-cost authority. MYR account movements and
+// foreign nominal balances are distinct. Never apply a reference rate to balances.
+import {acquireV3ForeignCash,disposeV3ForeignCash} from "./financeV3FxCost.js";
+import {V3_FX_DIGITS} from "./financeV3FxSplit.js";
+import {requireCalendarDate} from "./financeCalendar.js";
+import {v3Uuid} from "./financeV3Contacts.js";
+import {FINANCE_TEST_PROJECT_URL} from "./financeSupabaseTarget.js";
+const MAX=99999999999999;
+const exact=(v,keys)=>v&&Object.getPrototypeOf(v)===Object.prototype&&Object.keys(v).length===keys.length&&keys.every(k=>Object.hasOwn(v,k));
+const text=(v,max)=>typeof v==="string"&&v.length>0&&v.trim()===v&&[...v].length<=max&&!/[\u0000-\u001f\u007f]/u.test(v);
+const money=(n,min=0)=>Number.isSafeInteger(n)&&n>=min&&n<=MAX;
+const canonical=v=>v===null||typeof v!=="object"?JSON.stringify(v):Array.isArray(v)?"["+v.map(canonical).join(",")+"]":"{"+Object.keys(v).sort().map(k=>JSON.stringify(k)+":"+canonical(v[k])).join(",")+"}";
+const same=(a,b)=>canonical(a)===canonical(b);
+const sum=xs=>xs.reduce((n,x)=>{const v=n+x;if(!Number.isSafeInteger(v))throw Error("Wallet total exceeds precision");return v;},0);
+export function validateV3WalletCommand(p,ownerId){
+ v3Uuid(ownerId,"owner ID");
+ if(!exact(p,["ownerId","operationId","kind","currency","expectedVersion","date","foreignMinor","myrMinor","method","category","note"])||p.ownerId!==ownerId||!["wallet.acquire","wallet.spend","wallet.exchange-back"].includes(p.kind)||!Object.hasOwn(V3_FX_DIGITS,p.currency)||!money(p.expectedVersion)||p.expectedVersion>=MAX||!money(p.foreignMinor,1)||typeof p.note!=="string"||[...p.note].length>1000)throw Error("Invalid foreign cash command");
+ v3Uuid(p.operationId,"operation ID");requireCalendarDate(p.date);
+ if(p.kind==="wallet.spend"){
+  if(p.method!==null||p.myrMinor!==null||!text(p.category,120))throw Error("Foreign cash spending needs expense category, not MYR debit");
+ }else if(p.category!==null||!text(p.method,120)||!money(p.myrMinor,p.kind==="wallet.acquire"?1:0))throw Error("Exchange requires actual MYR account and amount, not expense category");
+ return structuredClone(p);
+}
+const empty=currency=>({currency,foreignMinor:0,costMinor:0,version:0,lastDate:null});
+export function computeV3WalletOperation(p,before,{ownerId,asOfDate}){
+ const cmd=validateV3WalletCommand(p,ownerId);
+ requireCalendarDate(asOfDate);
+ if(!exact(before,["currency","foreignMinor","costMinor","version","lastDate"])||before.currency!==p.currency||!money(before.foreignMinor)||!money(before.costMinor)||!money(before.version)||before.version!==p.expectedVersion||before.foreignMinor===0&&before.costMinor!==0||before.version===0&&(before.lastDate!==null||before.foreignMinor!==0||before.costMinor!==0)||before.version>0&&!before.lastDate)throw Error("Foreign cash revision or opening balance conflict");
+ if(before.lastDate)requireCalendarDate(before.lastDate);
+ if(p.date>asOfDate||before.lastDate&&p.date<before.lastDate)throw Error("Foreign cash operations must follow actual chronological dates");
+ const r=p.kind==="wallet.acquire"?acquireV3ForeignCash(before,{foreignMinor:p.foreignMinor,myrCostMinor:p.myrMinor}):disposeV3ForeignCash(before,{foreignMinor:p.foreignMinor,myrReceivedMinor:p.myrMinor,kind:p.kind==="wallet.spend"?"spend":"exchange-back"});
+ return {before:structuredClone(before),after:{...r.state,version:before.version+1,lastDate:p.date},myrCashDeltaMinor:r.myrCashDeltaMinor,bookCostReleasedMinor:r.bookCostReleasedMinor??0,personalExpenseMinor:r.personalExpenseMinor??0,realizedFxDeltaMinor:r.realizedFxDeltaMinor??0};
+}
+export function verifyV3WalletReceipt(p,r,ownerId){
+ const cmd=validateV3WalletCommand(p,ownerId);
+ if(r?.status!=="committed"||r.ownerId!==ownerId||r.operationId!==cmd.operationId||r.version!==cmd.expectedVersion+1||!same(r.payload,cmd)||!r.computed)throw Error("Unverified foreign cash receipt");
+ const computed=computeV3WalletOperation(cmd,r.computed.before,{ownerId,asOfDate:cmd.date});
+ if(!same(r.computed,computed))throw Error("Foreign cash receipt disagrees with weighted book cost");
+ return {status:"committed",ownerId,operationId:cmd.operationId,version:r.version,payload:cmd,computed};
+}
+export function decodeV3WalletRow(row,ownerId){
+ if(row?.user_id!==ownerId||row.id!==row.payload?.operationId||row.currency!==row.payload?.currency||row.event_date!==row.payload?.date||!Number.isFinite(Date.parse(row.created_at)))throw Error("Invalid saved foreign cash operation");
+ return verifyV3WalletReceipt(row.payload,{status:"committed",ownerId,operationId:row.id,version:Number(row.version),payload:row.payload,computed:row.computed},ownerId);
+}
+export function projectV3Wallet(rows,{ownerId,asOfDate}){
+ v3Uuid(ownerId,"owner ID");requireCalendarDate(asOfDate);
+ if(!Array.isArray(rows))throw Error("Complete foreign cash authority required");
+ const events=rows.map(r=>verifyV3WalletReceipt(r.payload,r,ownerId)).sort((a,b)=>a.payload.currency.localeCompare(b.payload.currency)||a.version-b.version);
+ const states=new Map(),ids=new Set(),cashMovements=[],personalEntries=[];
+ for(const e of events){
+  const p=e.payload,prior=states.get(p.currency)??empty(p.currency);
+  if(ids.has(e.operationId)||p.date>asOfDate||!same(prior,e.computed.before))throw Error("Foreign cash history missing, duplicated or regressed");
+  ids.add(e.operationId);states.set(p.currency,e.computed.after);
+  const source={sourceType:"wallet",sourceId:e.operationId,ownerId,date:p.date,activityId:null,foreignCurrency:p.currency};
+  if(e.computed.myrCashDeltaMinor)cashMovements.push({...source,key:"wallet:"+e.operationId+":cash",kind:p.kind,minor:e.computed.myrCashDeltaMinor,method:p.method});
+  if(e.computed.personalExpenseMinor)personalEntries.push({...source,key:"wallet:"+e.operationId+":expense",currency:"MYR",kind:"expense",category:p.category,note:p.note,minor:e.computed.personalExpenseMinor,method:null});
+ }
+ const wallets=[...states.values()];
+ const bookCostMinor=sum(wallets.map(w=>w.costMinor)),myrCashDeltaMinor=sum(cashMovements.map(m=>m.minor)),expenseMinor=sum(personalEntries.map(r=>r.minor)),realizedFxMinor=sum(events.map(e=>e.computed.realizedFxDeltaMinor));
+ if(bookCostMinor+myrCashDeltaMinor!==realizedFxMinor-expenseMinor)throw Error("Foreign cash conservation failure");
+ return {events,wallets,bookCostMinor,myrCashDeltaMinor,expenseMinor,realizedFxMinor,cashMovements,personalEntries};
+}
+export function buildV3WalletCommand(draft,snapshot){
+ if(snapshot?.walletAuthority!==1||snapshot.ownerId!==draft.ownerId)throw Error("Complete confirmed foreign cash snapshot required");
+ const projected=projectV3Wallet(snapshot.walletEvents,{ownerId:snapshot.ownerId,asOfDate:snapshot.asOfDate});
+ const before=projected.wallets.find(w=>w.currency===draft.currency)??empty(draft.currency);
+ const payload=validateV3WalletCommand({...draft,expectedVersion:before.version},snapshot.ownerId);
+ return {payload,computed:computeV3WalletOperation(payload,before,{ownerId:snapshot.ownerId,asOfDate:snapshot.asOfDate})};
+}
+export async function submitV3WalletTest(client,{target,ownerId,command}){
+ const p=validateV3WalletCommand(command,ownerId);
+ async function verify(){if(target!=="test"||client?.supabaseUrl!==FINANCE_TEST_PROJECT_URL)throw Error("Foreign cash operations are TEST only");const {data,error}=await client.auth.getUser();if(error)throw error;if(data?.user?.id!==ownerId)throw Error("Foreign cash owner mismatch");}
+ await verify();const {data,error}=await client.rpc("finance_v3_apply_wallet",{p_payload:p});if(error)throw error;const receipt=verifyV3WalletReceipt(p,data,ownerId);await verify();return receipt;
+}
