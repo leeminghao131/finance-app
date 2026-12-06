@@ -588,3 +588,33 @@ test("Custom options, savings and saved filters use immutable versioned settings
  assert.equal(v3SearchTransactions(after,s.legacy.settingsRow.saved_filters[0].filters).length,1);
  assert.throws(()=>buildV3SettingsOperation({snapshot:s,kind:"options.custom",operationId:id(1020),value:{...cases[0][2],expenseMethods:["X","X"]}}),/duplicate custom option/);
 });
+
+import {buildV3CompleteWorkbook} from "../src/financeV3CompleteExport.js";
+import {saveV3OnlineSetting,reconcileV3OnlineTransfers} from "../src/financeV3OnlineTools.js";
+import {planReconciliationTransfers} from "../src/financeReconciliationTransfers.js";
+import * as XLSX from "xlsx";
+test("Complete V3 workbook roundtrips all sources and distinguishes personal expenses from actual MYR cash",()=>{
+ const s=fundedWallet({...foreignRefundStartWithWallet(),splitChangeAuthority:1,splitChanges:[]});
+ const model=deriveV3ReportContext(s).model;
+ const {bytes,stats}=buildV3CompleteWorkbook(s);
+ const wb=XLSX.read(bytes,{type:"array"});
+ const summary=Object.fromEntries(XLSX.utils.sheet_to_json(wb.Sheets["Unified Summary"],{header:1,raw:true}).slice(1));
+ assert.equal(summary["MYR cash balance"],model.totalBalanceMinor/100);
+ assert.equal(summary["Personal expense MYR"],model.personal.expenseMinor/100);
+ assert.equal(summary["Total cash assets book MYR"],model.totalAssetBookMinor/100);
+ assert.equal(stats.splitCount,s.splits.length);
+ assert.ok(wb.Sheets["V3 Wallet events"]);assert.ok(wb.Sheets["V3 Split history"]);assert.ok(wb.Sheets["V3 Refunds"]);
+ const walletRows=XLSX.utils.sheet_to_json(wb.Sheets["V3 Wallet events"],{header:1,raw:true}).slice(1);
+ assert.deepEqual(walletRows.map(r=>JSON.parse(r[4])),s.walletEvents);
+});
+test("Online account correction rejects stale or Production writes before any table mutation",async()=>{
+ const s=fundedWallet(),m=deriveV3ReportContext(s).model;
+ let writes=0;
+ const client={supabaseUrl:"https://hlkciowyusbhwcwjzfsr.supabase.co",auth:{getUser:async()=>({data:{user:{id:ownerId}}})},from(){writes++;throw Error("Unexpected table write");}};
+ const plan=planReconciliationTransfers(m.accounts,Object.fromEntries(m.accounts.map(a=>[a.method,a.balance+(a.method==="BANK"?-10:a.method==="CASH"?10:0)])));
+ assert.equal(plan.transfers.length,1);
+ const wrong=structuredClone(plan);wrong.rows[0].ledger+=1;
+ await assert.rejects(()=>reconcileV3OnlineTransfers({client,ownerId,snapshot:s,plan:wrong,guard:()=>true}),/Reconciliation changed/);
+ await assert.rejects(()=>saveV3OnlineSetting({client,ownerId,snapshot:s,column:"account_checks",value:[],baseline:"[]",guard:()=>true}),/TEST only/);
+ assert.equal(writes,0);
+});
