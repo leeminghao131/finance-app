@@ -771,7 +771,8 @@ function FinanceVisualizerAppContent() {
   const [v3ReviewOpen,setV3ReviewOpen]=useState(false);
   const [v3SplitOpen,setV3SplitOpen]=useState(false);
   const v3ReviewTriggerRef=useRef(null),v3SplitTriggerRef=useRef(null);
-  const v3ContactCreateIntentRef=useRef(null);
+  const v3ContactCreateIntentRef=useRef(null),v3DebtStateIntentRef=useRef(null);
+  const [v3SelectedDebtKey,setV3SelectedDebtKey]=useState(null),[v3DebtOpenRequest,setV3DebtOpenRequest]=useState(0);
   const [deletedRecords, setDeletedRecords] = useState([]);
   const [transfers, setTransfers] = useState([]);
   const [deletedTransfers, setDeletedTransfers] = useState([]);
@@ -975,7 +976,7 @@ function FinanceVisualizerAppContent() {
   }, []);
 
   useEffect(() => {
-    setV3Snapshot(null);setV3ReviewOpen(false);setV3SplitOpen(false);v3ContactCreateIntentRef.current=null;
+    setV3Snapshot(null);setV3ReviewOpen(false);setV3SplitOpen(false);v3ContactCreateIntentRef.current=null;v3DebtStateIntentRef.current=null;setV3SelectedDebtKey(null);setV3DebtOpenRequest(0);
     if (user) {
       liveUserIdRef.current = user.id;
       setVerifiedDataOwnerId(null);
@@ -1041,7 +1042,7 @@ function FinanceVisualizerAppContent() {
         event: "*", schema: "public", table, filter: "user_id=eq." + accountId,
       }, scheduleRefresh);
     }
-    if(isTestEnvironment)for(const table of ["finance_v3_contacts","finance_v3_splits","finance_v3_debt_events","finance_v3_activity_operations"]){
+    if(isTestEnvironment)for(const table of ["finance_v3_contacts","finance_v3_splits","finance_v3_debt_events","finance_v3_activity_operations","finance_v3_debt_state_events"]){
       channel.on("postgres_changes",{event:"*",schema:"public",table,filter:"user_id=eq."+accountId},scheduleRefresh);
     }
     channel.subscribe((status) => {
@@ -2574,6 +2575,27 @@ async function addRecord(e) {
     }catch(error){if(liveUserIdRef.current===owner)await loadCloudData({background:true});throw error;}
   }
 
+  async function changeV3DebtStateFromUI(debtKey,patch){
+    const owner=user?.id;
+    if(!isTestEnvironment||!owner||!initialDataReady||dataLoading||liveUserIdRef.current!==owner||v3Snapshot?.ownerId!==owner)throw Error("Verified TEST account required");
+    const {buildV3DebtStateCommand,submitV3DebtStateTest}=await import("./financeV3DebtState.js");
+    const signature=JSON.stringify([debtKey,patch]),prior=v3DebtStateIntentRef.current;
+    if(prior&&prior.ownerId===owner&&prior.signature!==signature)throw Error("Another reminder update awaits verification; retry that same update first");
+    const command=prior?.ownerId===owner?prior.command:buildV3DebtStateCommand({snapshot:v3Snapshot,debtKey,operationId:globalThis.crypto.randomUUID(),...patch});
+    v3DebtStateIntentRef.current={ownerId:owner,signature,command};
+    try{
+      await submitV3DebtStateTest(supabase,{target:"test",ownerId:owner,command});
+      if(liveUserIdRef.current!==owner)throw Error("Account changed during reminder update");
+      markLedgerWriteConfirmed();
+      const loaded=await loadCloudData({background:true});
+      if(loaded?.v3?.ownerId!==owner||!loaded.v3.debtStates.some(r=>r.operationId===command.operationId))throw Error("Reminder committed; retry verification of the same operation");
+      v3DebtStateIntentRef.current=null;
+    }catch(error){
+      if(liveUserIdRef.current===owner&&["40001","23505","42501","22007","22008","P0001"].includes(error?.code)){v3DebtStateIntentRef.current=null;await loadCloudData({background:true});}
+      throw error;
+    }
+  }
+
   async function signOut() {
     await supabase.auth.signOut();
   }
@@ -2597,9 +2619,10 @@ const currentV3=isTestEnvironment&&v3Snapshot?.ownerId===user?.id?v3Snapshot:nul
 const v3NeedsUnifiedView=!!currentV3&&(currentV3.splits.length>0||currentV3.debtEvents.length>0||currentV3.activityOperations.length>0||currentV3.legacy.activities.some(a=>a.status==="planned"||a.plannedMonth!=null)||[...currentV3.legacy.records,...currentV3.legacy.deletedRecords].some(r=>!Number.isSafeInteger(Number(r.id))||String(Number(r.id))!==String(r.id)));
 if(isTestEnvironment&&!currentV3)return <FinanceCosmicLoadingScreen phase="waiting" status="Verified TEST snapshot required" onRetry={()=>loadCloudData()} onSignOut={signOut} isTestEnvironment/>;
 if(v3NeedsUnifiedView)return <div className="mh-ui mh-cosmic-pilot min-h-screen bg-slate-50 p-3 text-slate-900 sm:p-6">
+  <FinanceStage2Hub asOfDate={currentV3.asOfDate} disabled={dataLoading} debtNotifications={(currentV3.notifications??[]).map(n=>({...n,key:n.id.slice(5),contactName:currentV3.contacts.find(c=>c.id===n.contactId)?.name??"—",extra:"RM "+(n.outstandingMinor/100).toFixed(2)+" · "+(currentV3.legacy.activities.find(a=>a.id===n.activityId)?.title??"—")}))} onOpenDebt={key=>{setV3SelectedDebtKey(key);setV3DebtOpenRequest(n=>n+1);}}/>
   <div className="mx-auto max-w-7xl space-y-4">
     <header className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-slate-900 px-4 py-3 text-white"><b>MH Finance · TEST</b><div className="flex gap-2"><FinanceLanguageButton compactOnMobile/><button type="button" onClick={()=>loadCloudData()} disabled={dataLoading}>{isChinese?"重新核对":"Refresh"}</button><button type="button" onClick={signOut}>{isChinese?"退出登录":"Sign out"}</button></div></header>
-    {dataLoading?<p role="status">{isChinese?"正在重新核对账本…":"Rechecking ledger…"}</p>:<React.Suspense fallback={<div role="status">Loading...</div>}><FinanceV3ReviewPanel key={user.id} snapshot={currentV3} guarded ownerIsCurrent={()=>liveUserIdRef.current===user.id} onCreateContact={createV3ContactFromUI} onChangeContact={changeV3ContactFromUI}/></React.Suspense>}
+    {dataLoading?<p role="status">{isChinese?"正在重新核对账本…":"Rechecking ledger…"}</p>:<React.Suspense fallback={<div role="status">Loading...</div>}><FinanceV3ReviewPanel key={user.id} snapshot={currentV3} guarded selectedDebtKey={v3SelectedDebtKey} debtOpenRequest={v3DebtOpenRequest} onChangeDebtState={changeV3DebtStateFromUI} ownerIsCurrent={()=>liveUserIdRef.current===user.id} onCreateContact={createV3ContactFromUI} onChangeContact={changeV3ContactFromUI}/></React.Suspense>}
   </div>
 </div>;
 const balanceAlertLimitLabel = "RM" + Number(balanceLimit || 1500).toLocaleString("en-MY", { maximumFractionDigits: 2 });
