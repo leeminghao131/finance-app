@@ -23,7 +23,7 @@ function verifySnapshot(s,ownerId){
  requireCalendarDate(s.asOfDate);
  for(const k of ["records","deletedRecords","transfers","deletedTransfers","activities","activityLinks","claims","repayments","monthRows"])if(!Array.isArray(s.legacy[k]))throw Error("Incomplete confirmed legacy snapshot");
  if(!Object.hasOwn(s.legacy,"settingsRow"))throw Error("Incomplete confirmed settings snapshot");
- const projection=projectV3Splits(s.splits,{ownerId,asOfDate:s.asOfDate});
+ const projection=projectV3Splits(s.splits,{ownerId,asOfDate:s.asOfDate,activities:s.legacy.activities});
  replayV3DebtEvents(projection.obligations,s.debtEvents,{ownerId,asOfDate:s.asOfDate});
  const ops=new Map();
  for(const row of s.splits){
@@ -78,7 +78,7 @@ export function validateV3OfflineJournal(journal,ownerId){
  canonical(journal);
  return journal;
 }
-function authorityOnly(s){return structuredClone({ownerId:s.ownerId,asOfDate:s.asOfDate,legacy:s.legacy,splits:s.splits,debtEvents:s.debtEvents});}
+function authorityOnly(s){return structuredClone({ownerId:s.ownerId,asOfDate:s.asOfDate,legacy:s.legacy,splits:s.splits,debtEvents:s.debtEvents,...(s.authoritySchema===1?{authoritySchema:1,contacts:s.contacts,activityOperations:s.activityOperations}:{})});}
 export function createV3OfflineJournal({ownerId,confirmedSnapshot}){
  return validateV3OfflineJournal({schema:1,ownerId,confirmedSnapshot:authorityOnly(confirmedSnapshot),operations:[],lastSyncAt:null},ownerId);
 }
