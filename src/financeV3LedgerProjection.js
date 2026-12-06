@@ -4,15 +4,17 @@ import {requireCalendarDate} from "./financeCalendar.js";
 import {v3Uuid} from "./financeV3Contacts.js";
 import {previewV3Split} from "./financeV3SplitCore.js";
 import {verifyV3FxSplitPayload} from "./financeV3FxSplit.js";
+import {projectV3SplitChanges} from "./financeV3SplitChange.js";
 import {projectV3SplitMoves} from "./financeV3SplitMove.js";
 import {projectV3Refunds} from "./financeV3Refund.js";
 import {projectV3FxConfirmations} from "./financeV3FxConfirmation.js";
 const safe=(n,label)=>{if(!Number.isSafeInteger(n))throw Error(label+" exceeds integer precision");return n===0?0:n;};
 const sum=(rows,get)=>rows.reduce((s,r)=>safe(s+get(r),"Ledger total"),0);
 const key=(sourceType,id,...parts)=>[sourceType,id,...parts].map(encodeURIComponent).join(":");
-export function projectV3Splits(splits,{ownerId,asOfDate,activities=[],refunds=[],fxConfirmations=[],splitMoves=[],debtEvents=[]}){
+export function projectV3Splits(splits,{ownerId,asOfDate,activities=[],refunds=[],fxConfirmations=[],splitMoves=[],debtEvents=[],splitChanges=[],debtStates=[],receipts=[]}){
  v3Uuid(ownerId,"owner ID");requireCalendarDate(asOfDate);
  if(!Array.isArray(splits))throw Error("Complete split snapshot required");
+ const lifecycle=projectV3SplitChanges(splits,splitChanges,{ownerId,refunds,fxConfirmations,splitMoves,debtEvents,debtStates,receipts});
  const associations=projectV3SplitMoves(splitMoves,{ownerId,splits,activities,refunds,fxConfirmations,debtEvents});
  const confirmations=projectV3FxConfirmations(fxConfirmations,{ownerId,asOfDate,splits,activities,associations});
  const confirmedByPayment=new Map(confirmations.confirmed.map(c=>[c.payload.splitId+":"+c.payload.paymentId,c]));
@@ -30,7 +32,7 @@ export function projectV3Splits(splits,{ownerId,asOfDate,activities=[],refunds=[
   const estimatedOwnerMinor=sum((fxDetails??[]).filter(d=>d.payerId==="self"&&d.status==="estimated"),d=>d.recognizedMinor);
   const result=previewV3Split(p);
   if(!row.computed||row.computed.personalExpenseMinor!==result.personalExpenseMinor||row.computed.selfMerchantPaidMinor!==result.selfMerchantPaidMinor||row.computed.receivableMinor!==result.receivableMinor||row.computed.payableMinor!==result.payableMinor)throw Error("Unverified split totals");
-  if(row.date>asOfDate)continue;
+  if(row.date>asOfDate||lifecycle.get(row.id).status!=="active")continue;
   const source={sourceType:"split",sourceId:row.id,ownerId,date:row.date,currency:"MYR"};
   const record={...source,key:key("split",row.id),category:p.category,note:p.note,personalExpenseMinor:result.personalExpenseMinor,
     billMinor:p.totalMinor,merchantPaidMinor:result.selfMerchantPaidMinor,receivableMinor:result.receivableMinor,payableMinor:result.payableMinor,version:1,activityId,associationVersion:association.version,foreignCurrency:p.fx?.currency??null,foreignTotalMinor:p.fx?.totalMinor??null,estimated,estimatedOwnerMinor,fxDetails};
