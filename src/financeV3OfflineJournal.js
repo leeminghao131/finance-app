@@ -37,7 +37,7 @@ function verifySnapshot(s,ownerId){
  if(s.receiptAuthority===1)validateV3Receipts(s.receipts,{ownerId,records:s.legacy.records,deletedRecords:s.legacy.deletedRecords,splits:s.splits});
  else if(s.receiptAuthority!==undefined)throw Error("Unknown receipt authority");
  const ops=new Map();
- if(s.splitMoveAuthority===1){for(const r of s.splitMoves){const v=verifyV3SplitMoveReceipt(r.payload,r,ownerId);if(ops.has(v.operationId))throw Error("Duplicate split move operation");ops.set(v.operationId,{kind:"split.relink",intent:v.payload,entityId:v.splitId});}}
+ if(s.splitMoveAuthority===1){for(const r of s.splitMoves){const v=verifyV3SplitMoveReceipt(r.payload,r,ownerId);if(ops.has(v.operationId))throw Error("Duplicate split move operation");ops.set(v.operationId,{kind:"split.relink",intent:v.payload,entityId:v.splitId,version:v.version,debtSequence:v.debtSequence});}}
  else if(s.splitMoveAuthority!==undefined||s.splitMoves?.length)throw Error("Unknown split move authority");
  if(s.refundAuthority===1){for(const r of verifyV3RefundHistory(s.refunds,{ownerId,asOfDate:s.asOfDate,splits:s.splits})){if(ops.has(r.operationId))throw Error("Duplicate refund operation");ops.set(r.operationId,{kind:"refund.create",intent:r.payload,entityId:r.refundId});}}
  else if(s.refundAuthority!==undefined||s.refunds?.length)throw Error("Unknown refund authority");
@@ -149,6 +149,7 @@ export function validateV3OfflineJournal(journal,ownerId){
   if(op.status==="synced"&&op.kind.startsWith("activity."))verifyV3ActivityReceipt(op.intent,op.receipt,{ownerId,contacts:journal.confirmedSnapshot.contacts});
   const saved=confirmed.get(op.id);
   if(saved&&(saved.kind!==op.kind||!same(saved.intent,op.intent)))throw Error("Cloud operation differs from frozen intent");
+  if(saved&&op.kind==="split.relink"&&op.status==="synced"&&(saved.version!==op.receipt.version||saved.debtSequence!==op.receipt.debtSequence))throw Error("Cloud split move receipt differs from frozen acknowledgement");
   if(saved&&op.status==="abandoned")throw Error("Previously abandoned operation appeared in cloud; verify before continuing");
   seen.set(op.id,op);if(op.status!=="abandoned")entities.add(entity);
  }
