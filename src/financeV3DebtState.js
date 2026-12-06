@@ -17,7 +17,7 @@ export function validateV3DebtStateCommand(p,ownerId){
  v3Uuid(p.operationId,"operation ID");
  if(typeof p.debtKey!=="string")throw Error("Invalid debt key");
  const parts=p.debtKey.split(":");
- if(parts.length!==5||!["split","refund","overpayment"].includes(parts[0])||parts[2]!=="debt"||!["receivable","payable"].includes(parts[4]))throw Error("Invalid debt key");
+ if(parts.length!==5||!["split","refund","overpayment","fx-confirmation"].includes(parts[0])||parts[2]!=="debt"||!["receivable","payable"].includes(parts[4]))throw Error("Invalid debt key");
  v3Uuid(parts[1],"split ID");v3Uuid(parts[3],"contact ID");
  if(!Number.isSafeInteger(p.expectedVersion)||p.expectedVersion<0||p.expectedVersion>=MAX)throw Error("Invalid notification version");
  if(p.dueDate!==null)requireCalendarDate(p.dueDate);
