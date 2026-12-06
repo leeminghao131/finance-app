@@ -26,7 +26,8 @@ export function v3BudgetForMonth(ctx,month){
  const rows=ctx.snapshot.legacy.monthRows.filter(r=>r.month===month);
  if(rows.length>1)throw Error("Duplicate monthly budget");
  const settings=ctx.snapshot.legacy.settingsRow??{};
- const raw=rows.length?rows[0].category_budgets:{...defaults,...settings.category_budgets};
+ const historicalMissing=!rows.length&&month<ctx.model.asOfDate.slice(0,7);
+ const raw=rows.length?rows[0].category_budgets:historicalMissing?{}:{...defaults,...settings.category_budgets};
  if(!raw||typeof raw!=="object"||Array.isArray(raw))throw Error("Complete month budget required");
  const configured=new Map(Object.entries(raw).map(([k,v])=>[k,budgetMinor(v)]));
  const spent=new Map();
@@ -41,7 +42,7 @@ export function v3BudgetForMonth(ctx,month){
  });
  const budgetTotalMinor=sum(items,r=>r.limitMinor),expenseMinor=sum(items,r=>r.spentMinor),trackedMinor=sum(items.filter(r=>r.limitMinor>0),r=>r.spentMinor);
  const reserveMinor=sum(items,r=>Math.max(0,r.limitMinor-r.spentMinor));
- return {month,source:rows.length?"saved":"template",items,budgetTotalMinor,expenseMinor,trackedMinor,unbudgetedMinor:expenseMinor-trackedMinor,reserveMinor,remainingMinor:budgetTotalMinor-trackedMinor};
+ return {month,source:rows.length?"saved":historicalMissing?"missing":"template",items,budgetTotalMinor,expenseMinor,trackedMinor,unbudgetedMinor:expenseMinor-trackedMinor,reserveMinor,remainingMinor:budgetTotalMinor-trackedMinor};
 }
 // Own merchant cash outflows, not personal shares. A friend-only payment
 // contributes zero, an advance with zero personal share contributes its cash.
