@@ -3,8 +3,8 @@
 // Legacy writers, optimistic financial projection, and browser lifecycle integration
 // are separate gates; this module never invokes a server or writes localStorage.
 import {v3Uuid,validateV3Contacts} from "./financeV3Contacts.js";
-import {verifyV3ActivityReceipt} from "./financeV3ActivityService.js";
-import {projectV3DebtStates} from "./financeV3DebtState.js";
+import {verifyV3ActivityReceipt,validateV3ActivityOperation} from "./financeV3ActivityService.js";
+import {projectV3DebtStates,validateV3DebtStateCommand,verifyV3DebtStateReceipt} from "./financeV3DebtState.js";
 import {validateV3Receipts} from "./financeV3Receipts.js";
 import {requireCalendarDate} from "./financeCalendar.js";
 import {projectV3Splits} from "./financeV3LedgerProjection.js";
@@ -71,6 +71,11 @@ function validateOperation(op,ownerId){
   v3Uuid(p.splitId,"split ID");
  }else if(op.kind==="debt.append"){
   if(validateV3DebtEventEnvelope(op.intent,ownerId).operationId!==op.id||op.fingerprint!==null)throw Error("Invalid frozen debt intent");
+ }else if(["activity.plan","activity.transition"].includes(op.kind)){
+  const p=validateV3ActivityOperation(op.intent,ownerId);
+  if(p.kind!==op.kind||p.operationId!==op.id||op.fingerprint!==null)throw Error("Invalid frozen Activity intent");
+ }else if(op.kind==="debt.state"){
+  if(validateV3DebtStateCommand(op.intent,ownerId).operationId!==op.id||op.fingerprint!==null)throw Error("Invalid frozen reminder intent");
  }else throw Error("Offline operation kind not implemented");
  if(op.lastError!==null&&!ERRORS.includes(op.lastError))throw Error("Invalid offline failure reason");
  if(op.status==="syncing"){v3Uuid(op.leaseId,"sync lease ID");if(!Number.isSafeInteger(op.leaseExpiresAt)||op.leaseExpiresAt<=0)throw Error("Invalid sync lease");}
@@ -79,6 +84,8 @@ function validateOperation(op,ownerId){
   if(!op.receipt||op.receipt.operationId!==op.id||op.receipt.ownerId!==ownerId||op.receipt.status!=="committed")throw Error("Missing committed receipt");
   if(op.kind==="split.create"&&(op.receipt.splitId!==op.intent.splitId||op.receipt.fingerprint!==op.fingerprint||op.receipt.version!==1))throw Error("Unverified stored split receipt");
   if(op.kind==="debt.append"&&(op.receipt.id!==op.intent.id||op.receipt.sequence!==op.intent.sequence||!same(op.receipt.payload,op.intent)))throw Error("Unverified stored debt receipt");
+  if(["activity.plan","activity.transition"].includes(op.kind)&&(op.receipt.activityId!==op.intent.activityId||Number(op.receipt.result?.version)!==op.intent.expectedVersion+1||!same(op.receipt.payload,op.intent)))throw Error("Unverified stored Activity receipt");
+  if(op.kind==="debt.state")verifyV3DebtStateReceipt(op.intent,op.receipt,ownerId);
  }else if(op.receipt!==null)throw Error("Unexpected operation receipt");
  canonical(op.intent);return op;
 }
@@ -89,9 +96,10 @@ export function validateV3OfflineJournal(journal,ownerId){
  if(journal.operations.filter(o=>o.status==="syncing").length>1)throw Error("Multiple in-flight owner operations");
  for(const op of journal.operations){
   validateOperation(op,ownerId);
-  const entity=op.kind+":"+(op.kind==="split.create"?op.intent.splitId:op.intent.id);
+  const entity=op.kind==="split.create"?"split:"+op.intent.splitId:op.kind==="debt.append"?"debt:"+op.intent.id:op.kind.startsWith("activity.")?"activity:"+op.intent.activityId+":"+op.intent.expectedVersion:"reminder:"+op.intent.debtKey+":"+op.intent.expectedVersion;
   if(seen.has(op.id)||entities.has(entity))throw Error("Duplicate offline operation or entity");
   for(const id of op.dependencies)if(!seen.has(id)&&!confirmed.has(id))throw Error("Missing or forward dependency");
+  if(op.status==="synced"&&op.kind.startsWith("activity."))verifyV3ActivityReceipt(op.intent,op.receipt,{ownerId,contacts:journal.confirmedSnapshot.contacts});
   const saved=confirmed.get(op.id);
   if(saved&&(saved.kind!==op.kind||!same(saved.intent,op.intent)))throw Error("Cloud operation differs from frozen intent");
   seen.set(op.id,op);entities.add(entity);
@@ -146,7 +154,9 @@ export async function confirmV3OfflineOperation(journal,{id,leaseId,receipt,cryp
  if(op.kind==="split.create"){
   const verified=await verifyV3CreateReceipt({operationId:op.id,payload:op.intent},r,cryptoProvider);
   if(verified.fingerprint!==op.fingerprint)throw Error("Frozen split receipt mismatch");
- }else if(!r||r.ownerId!==j.ownerId||r.operationId!==op.id||r.id!==op.intent.id||r.sequence!==op.intent.sequence||r.status!=="committed"||!same(r.payload,op.intent))throw Error("Unverified debt receipt");
+ }else if(op.kind.startsWith("activity."))verifyV3ActivityReceipt(op.intent,r,{ownerId:j.ownerId,contacts:j.confirmedSnapshot.contacts});
+ else if(op.kind==="debt.state")verifyV3DebtStateReceipt(op.intent,r,j.ownerId);
+ else if(!r||r.ownerId!==j.ownerId||r.operationId!==op.id||r.id!==op.intent.id||r.sequence!==op.intent.sequence||r.status!=="committed"||!same(r.payload,op.intent))throw Error("Unverified debt receipt");
  op.status="synced";op.lastError=null;op.receipt=r;op.leaseId=null;op.leaseExpiresAt=null;
  return validateV3OfflineJournal(j,j.ownerId);
 }
