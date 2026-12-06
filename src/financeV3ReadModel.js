@@ -73,7 +73,7 @@ export function buildV3ReadModel({snapshot,ownerId,asOfDate,accountMethods,openi
  const legacy=snapshot.legacy;
  for(const k of ["records","deletedRecords","transfers","deletedTransfers","activities","activityLinks","claims","repayments","monthRows"])if(!Array.isArray(legacy[k]))throw Error("Incomplete legacy snapshot");
  if(!Array.isArray(accountMethods)||!openingBalances||typeof openingBalances!=="object"||Array.isArray(openingBalances))throw Error("Complete account configuration required");
- const projection=projectV3Splits(snapshot.splits,{ownerId,asOfDate,activities:legacy.activities,refunds:snapshot.refunds??[],fxConfirmations:snapshot.fxConfirmations??[],splitMoves:snapshot.splitMoves??[],debtEvents:snapshot.debtEvents});
+ const projection=projectV3Splits(snapshot.splits,{ownerId,asOfDate,activities:legacy.activities,refunds:snapshot.refunds??[],fxConfirmations:snapshot.fxConfirmations??[],splitMoves:snapshot.splitMoves??[],debtEvents:snapshot.debtEvents,splitChanges:snapshot.splitChanges??[],debtStates:snapshot.debtStates??[],receipts:snapshot.receipts??[]});
  const rawDebt=replayV3DebtEvents(projection.obligations,snapshot.debtEvents,{ownerId,asOfDate});
  const notificationState=snapshot.notificationAuthority===1?projectV3DebtStates(rawDebt.obligations,snapshot.debtStates,ownerId):null;
  const debt=notificationState?{...rawDebt,obligations:notificationState.obligations}:rawDebt;
