@@ -63,7 +63,7 @@ function validateOperation(op,ownerId){
 }
 export function validateV3OfflineJournal(journal,ownerId){
  v3Uuid(ownerId,"owner ID");
- if(journal?.schema!==1||journal.ownerId!==ownerId||!Array.isArray(journal.operations)||journal.operations.length>MAX_OPS)throw Error("Invalid owner offline journal");
+ if(journal?.schema!==1||journal.ownerId!==ownerId||!Array.isArray(journal.operations)||journal.operations.length>MAX_OPS||(journal.lastSyncAt!==null&&(!Number.isSafeInteger(journal.lastSyncAt)||journal.lastSyncAt<=0)))throw Error("Invalid owner offline journal");
  const confirmed=verifySnapshot(journal.confirmedSnapshot,ownerId),seen=new Map(),entities=new Set();
  if(journal.operations.filter(o=>o.status==="syncing").length>1)throw Error("Multiple in-flight owner operations");
  for(const op of journal.operations){
@@ -80,7 +80,7 @@ export function validateV3OfflineJournal(journal,ownerId){
 }
 function authorityOnly(s){return structuredClone({ownerId:s.ownerId,asOfDate:s.asOfDate,legacy:s.legacy,splits:s.splits,debtEvents:s.debtEvents});}
 export function createV3OfflineJournal({ownerId,confirmedSnapshot}){
- return validateV3OfflineJournal({schema:1,ownerId,confirmedSnapshot:authorityOnly(confirmedSnapshot),operations:[]},ownerId);
+ return validateV3OfflineJournal({schema:1,ownerId,confirmedSnapshot:authorityOnly(confirmedSnapshot),operations:[],lastSyncAt:null},ownerId);
 }
 export async function enqueueV3OfflineOperation(journal,{kind,id,intent,dependencies=[],cryptoProvider}){
  const j=structuredClone(validateV3OfflineJournal(journal,journal.ownerId)),ownerId=j.ownerId;
@@ -142,16 +142,18 @@ export function retryV3FailedOperation(journal,id){
 }
 // Snapshot replacement is explicit and must come from verified online readers.
 // Never quietly discard a confirmed immutable operation or mismatching intent.
-export function reconcileV3OfflineSnapshot(journal,confirmedSnapshot){
+export function reconcileV3OfflineSnapshot(journal,confirmedSnapshot,{syncedAt=null}={}){
  const j=structuredClone(validateV3OfflineJournal(journal,journal.ownerId)),old=verifySnapshot(j.confirmedSnapshot,j.ownerId),next=verifySnapshot(confirmedSnapshot,j.ownerId);
  for(const [id,prior] of old){const found=next.get(id);if(!found||!same(found,prior))throw Error("Confirmed immutable history regressed");}
+ if(confirmedSnapshot.asOfDate<j.confirmedSnapshot.asOfDate)throw Error("Confirmed snapshot date regressed");
+ if(syncedAt!==null){if(!Number.isSafeInteger(syncedAt)||syncedAt<=0||(j.lastSyncAt!==null&&syncedAt<j.lastSyncAt))throw Error("Invalid synchronization timestamp");j.lastSyncAt=syncedAt;}
  j.confirmedSnapshot=authorityOnly(confirmedSnapshot);
  return validateV3OfflineJournal(j,j.ownerId);
 }
 export function inspectV3OfflineQueue(journal){
  const j=validateV3OfflineJournal(journal,journal.ownerId),confirmed=verifySnapshot(j.confirmedSnapshot,j.ownerId);
  const outstanding=j.operations.filter(o=>!confirmed.has(o.id));
- return {outstanding:outstanding.map(o=>structuredClone(o)),pendingCount:outstanding.filter(o=>o.status==="pending"||o.status==="syncing").length,
+ return {lastSyncAt:j.lastSyncAt,outstanding:outstanding.map(o=>structuredClone(o)),pendingCount:outstanding.filter(o=>o.status==="pending"||o.status==="syncing").length,
  failedCount:outstanding.filter(o=>o.status==="failed").length,conflictCount:outstanding.filter(o=>o.status==="conflict").length,
  awaitingSnapshotCount:outstanding.filter(o=>o.status==="synced").length,hasUnconfirmed:outstanding.length>0};
 }
@@ -164,6 +166,7 @@ export function assertV3OfflineJournalTransition(before,after){
  validateV3OfflineJournal(before,ownerId);validateV3OfflineJournal(after,ownerId);
  const old=verifySnapshot(before.confirmedSnapshot,ownerId),next=verifySnapshot(after.confirmedSnapshot,ownerId);
  for(const [id,row] of old)if(!next.has(id)||!same(next.get(id),row))throw Error("Confirmed immutable history regressed");
+ if(after.confirmedSnapshot.asOfDate<before.confirmedSnapshot.asOfDate||(before.lastSyncAt!==null&&(after.lastSyncAt===null||after.lastSyncAt<before.lastSyncAt)))throw Error("Confirmed snapshot chronology regressed");
  if(after.operations.length<before.operations.length)throw Error("Offline operation history cannot be discarded");
  const fields=o=>({ownerId:o.ownerId,id:o.id,kind:o.kind,intent:o.intent,fingerprint:o.fingerprint,dependencies:o.dependencies});
  for(let i=0;i<before.operations.length;i++){
