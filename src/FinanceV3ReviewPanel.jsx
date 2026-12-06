@@ -4,12 +4,15 @@ import {deriveV3ReportContext,buildV3PeriodReport,buildV3ActivityReport,buildV3C
 import {searchV3Contacts} from "./financeV3Contacts.js";
 import {previewV3Split} from "./financeV3SplitCore.js";
 const FinanceV3ReceiptPanel=React.lazy(()=>import("./FinanceV3ReceiptPanel.jsx"));
+const FinanceV3AnalyticsPanel=React.lazy(()=>import("./FinanceV3AnalyticsPanel.jsx"));
+const FinanceV3PeriodCharts=React.lazy(()=>import("./FinanceV3AnalyticsPanel.jsx").then(m=>({default:m.FinanceV3PeriodCharts})));
+const FinanceV3TransactionSearch=React.lazy(()=>import("./FinanceV3TransactionSearch.jsx"));
 const card="min-w-0 space-y-3 rounded-2xl border border-slate-200 bg-white p-4";
 const btn="min-h-11 rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-bold text-slate-800 disabled:opacity-40";
 const input="min-h-11 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900";
 function Amount({name,n}){return <div className="min-w-0 rounded-xl bg-slate-50 p-3"><p className="text-xs text-slate-600">{name}</p><p className="break-all text-lg font-bold text-slate-900">{n===null?"—":v3Money(n)}</p></div>;}
 function Rows({headers,rows}){return <div className="max-w-full overflow-x-auto"><table className="w-full border-collapse text-left text-sm"><thead><tr>{headers.map((h,i)=><th key={i} className="border-b px-2 py-2 text-xs text-slate-500">{h}</th>)}</tr></thead><tbody>{rows.map((r,i)=><tr key={i}>{r.map((v,j)=><td key={j} className="border-b border-slate-100 px-2 py-2 align-top break-words" data-i18n-ignore>{v}</td>)}</tr>)}</tbody></table></div>;}
-export default function FinanceV3ReviewPanel({snapshot,onCreateContact,onChangeContact,disabled=false,initialTab="overview",selectedDebtKey=null,debtOpenRequest=0,guarded=false,ownerIsCurrent=()=>false,onChangeDebtState,receiptActions}){
+export default function FinanceV3ReviewPanel({snapshot,onCreateContact,onChangeContact,disabled=false,initialTab="overview",selectedDebtKey=null,debtOpenRequest=0,guarded=false,ownerIsCurrent=()=>false,onChangeDebtState,receiptActions,balanceLimit=1500}){
  const {language}=useFinanceLanguage(),zh=language==="zh",t=(cn,en)=>zh?cn:en;
  const [tab,setTab]=useState(initialTab),[from,setFrom]=useState(snapshot.asOfDate.slice(0,7)+"-01"),[to,setTo]=useState(snapshot.asOfDate);
  const [search,setSearch]=useState(""),[showArchived,setShowArchived]=useState(false),[name,setName]=useState(""),[editId,setEditId]=useState(null),[editName,setEditName]=useState("");
@@ -58,14 +61,14 @@ export default function FinanceV3ReviewPanel({snapshot,onCreateContact,onChangeC
  return <div className="space-y-4 text-slate-900">
   {guarded&&<div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">{t("内部保护模式：已存在 V3 权威资料。旧版统计和写入入口暂时隐藏，以免遗漏分账、债务或 Planned Activity。此界面不是完整验收版。","Internal protection mode: V3 authorities exist. Legacy totals and writers are withheld to prevent omission of splits, debts or Planned Activities. This is not the acceptance build.")}</div>}
   <div className="flex flex-wrap gap-2" role="group" aria-label={t("V3 财务视图","V3 finance views")}>{[
-   ["overview",t("总览","Overview")],["records",t("交易明细","Transactions")],["activities",t("活动","Activities")],["debts",t("债务中心","Debt Center")],["contacts",t("联系人","Contacts")],["reports",t("结算报告","Reports")],...(snapshot.receiptAuthority===1?[["receipts",t("收据","Receipts")]]:[])
+   ["overview",t("总览","Overview")],["analytics",t("预算与分析","Budgets and analytics")],["search",t("交易查询","Search")],["records",t("交易明细","Transactions")],["activities",t("活动","Activities")],["debts",t("债务中心","Debt Center")],["contacts",t("联系人","Contacts")],["reports",t("结算报告","Reports")],...(snapshot.receiptAuthority===1?[["receipts",t("收据","Receipts")]]:[])
   ].map(([k,v])=><button type="button" key={k} className={btn+(tab===k?" ring-2 ring-blue-500":"")} aria-pressed={tab===k} onClick={()=>{setTab(k);setMessage("");}}>{v}</button>)}</div>
   <p className="text-xs text-slate-500">{t("已核对云端快照日期：","Confirmed snapshot date: ")}{m.asOfDate}</p>
-  {["overview","records","reports"].includes(tab)&&<div className="grid grid-cols-2 gap-2">
+  {["overview","records","reports","search"].includes(tab)&&<div className="grid grid-cols-2 gap-2">
    <label className="text-xs">{t("起始日期","From")}<input type="date" className={input} value={from} max={m.asOfDate} onChange={e=>changeRange(setFrom,e.target.value)}/></label>
    <label className="text-xs">{t("结束日期","To")}<input type="date" className={input} value={to} max={m.asOfDate} onChange={e=>changeRange(setTo,e.target.value)}/></label>
   </div>}
-  {periodError&&["overview","records","reports"].includes(tab)&&<p role="alert" className="text-sm text-red-700">{periodError}</p>}
+  {periodError&&["overview","records","reports","search"].includes(tab)&&<p role="alert" className="text-sm text-red-700">{periodError}</p>}
   {tab==="overview"&&<>
    <div className={card}><h3 className="font-bold">{t("截至今日 · 全账户","Through today · all accounts")}</h3>
     <div className="grid grid-cols-2 gap-2 sm:grid-cols-3"><Amount name={t("实际账户余额","Actual cash balance")} n={m.totalBalanceMinor}/><Amount name={t("个人收入","Personal income")} n={m.personal.incomeMinor}/><Amount name={t("个人消费","Personal expense")} n={m.personal.expenseMinor}/><Amount name={t("未结应收","Receivable")} n={m.debtSummary.receivableMinor}/><Amount name={t("未结应付","Payable")} n={m.debtSummary.payableMinor}/><Amount name={t("分账结算现金净流量","Settlement net cash")} n={m.settlementCashMinor}/></div>
@@ -75,6 +78,9 @@ export default function FinanceV3ReviewPanel({snapshot,onCreateContact,onChangeC
     <h4 className="font-semibold">{t("个人消费分类","Personal spending categories")}</h4><Rows headers={[t("分类","Category"),t("金额","Amount")]} rows={period.personal.categories.map(r=>[r.category,v3Money(r.minor)])}/>
     <h4 className="font-semibold">{t("每日财务变化","Daily financial changes")}</h4><Rows headers={[t("日期","Date"),t("收入","Income"),t("消费","Expense"),t("真实现金变化","Cash change"),t("余额","Balance")]} rows={period.daily.map(r=>[r.date,v3Money(r.incomeMinor),v3Money(r.expenseMinor),v3Money(r.cashMinor),v3Money(r.balanceMinor)])}/></div>}
   </>}
+  {tab==="overview"&&period&&<React.Suspense fallback={<p role="status">Loading...</p>}><FinanceV3PeriodCharts ctx={ctx} period={period} balanceLimit={balanceLimit}/></React.Suspense>}
+  {tab==="analytics"&&<React.Suspense fallback={<p role="status">Loading...</p>}><FinanceV3AnalyticsPanel ctx={ctx}/></React.Suspense>}
+  {tab==="search"&&period&&<React.Suspense fallback={<p role="status">Loading...</p>}><FinanceV3TransactionSearch ctx={ctx} first={from} last={to} onSelect={r=>{setTab("records");setDetail(r.sourceType==="split"?r.sourceId:null);}}/></React.Suspense>}
   {tab==="records"&&period&&<div className={card}>
    <h3 className="font-bold">{t("普通交易","Ordinary transactions")}</h3><Rows headers={[t("日期","Date"),t("类型","Type"),t("分类","Category"),t("账户","Method"),t("金额","Amount")]} rows={period.entries.filter(r=>r.sourceType==="record").map(r=>[r.date,r.kind,r.category,r.method,v3Money(r.minor)])}/>
    <h3 className="font-bold">{t("分账交易（包括零个人消费）","Split transactions, including zero personal share")}</h3>
