@@ -1,3 +1,4 @@
+import {activeV3Splits} from "./financeV3SplitChange.js";
 import React,{useRef,useState} from "react";
 import {useFinanceLanguage} from "./FinanceLanguageLayer.jsx";
 import {buildV3SplitMove,canV3MoveSplit,projectV3SplitMoves} from "./financeV3SplitMove.js";
@@ -25,7 +26,7 @@ export default function FinanceV3SplitMoveEditor({snapshot,onSubmit,disabled=fal
  <h3 className="font-bold">{t("调整分账活动关联","Change split Activity")}</h3>
  <p className="text-sm text-slate-600">{t("仅调整活动关联及债务所属范围，不修改原始交易、金额、付款或欠款。已有结算、抵消或撤销历史的分账暂不允许移动。","Changes only Activity association and debt scope, never original transactions, amounts, payments or principal. Splits with settlement, offset or reversal history cannot yet be moved.")}</p>
  <fieldset disabled={locked} className="space-y-2">
- <label>{t("选择分账","Select split")}<select className={input} value={choice} onChange={e=>edit(()=>{setChoice(e.target.value);setDestination("");})}><option value="">{t("请选择","Choose")}</option>{snapshot.splits.map(s=><option key={s.id} value={s.id}>{s.date} · {s.payload.category} · {v3Money(s.payload.totalMinor)} · {title(states.get(s.id)?.activityId)}</option>)}</select></label>
+ <label>{t("选择分账","Select split")}<select className={input} value={choice} onChange={e=>edit(()=>{setChoice(e.target.value);setDestination("");})}><option value="">{t("请选择","Choose")}</option>{activeV3Splits(snapshot).map(s=><option key={s.id} value={s.id}>{s.date} · {s.payload.category} · {v3Money(s.payload.totalMinor)} · {title(states.get(s.id)?.activityId)}</option>)}</select></label>
  {selected&&<><p>{t("当前活动","Current Activity")}: <span data-i18n-ignore>{title(state.activityId)}</span> · {t("关联版本","Association revision")} {state.version}</p>{!movable?<p className="text-sm text-amber-900">{t("此分账存在结算历史，关联已锁定。","This split has settlement history; association is locked.")}</p>:<label>{t("选择目标活动或解除关联","Choose destination or unlink")}<select className={input} value={destination} onChange={e=>edit(()=>setDestination(e.target.value))}><option value="">{t("请选择","Choose")}</option>{state.activityId!==null&&<option value="none">{t("解除关联","Unlink")}</option>}{snapshot.legacy.activities.filter(a=>a.id!==state.activityId).map(a=><option key={a.id} value={a.id}>{a.title} · {a.status}</option>)}</select></label>}</>}
  </fieldset>
  <button type="button" className={btn} disabled={locked||!movable||!destination||snapshot.splitMoveAuthority!==1} onClick={prepare}>{t("核对并预览","Validate and preview")}</button>
