@@ -14,12 +14,12 @@ function initialState(rows,ownerId,asOfDate){
  if(!Array.isArray(rows))throw Error("Complete obligations required");
  const map=new Map();
  for(const r of rows){
-  if(r?.sourceType!=="split"||r.ownerId!==ownerId||r.currency!=="MYR")throw Error("Unsupported or foreign-owner debt");
+  if(!["split","refund"].includes(r?.sourceType)||r.ownerId!==ownerId||r.currency!=="MYR")throw Error("Unsupported or foreign-owner debt");
   v3Uuid(r.sourceId,"split ID");v3Uuid(r.contactId,"contact ID");requireCalendarDate(r.date);
   direction(r.direction);activity(r.activityId);
   if(r.dueDate!==null)requireCalendarDate(r.dueDate);
   const key=textKey(r.key);
-  if(key!==["split",r.sourceId,"debt",r.contactId,r.direction].map(encodeURIComponent).join(":")||map.has(key))throw Error("Duplicate or mismatched debt identity");
+  if(key!==[r.sourceType,r.sourceId,"debt",r.contactId,r.direction].map(encodeURIComponent).join(":")||map.has(key))throw Error("Duplicate or mismatched debt identity");
   const n=positive(r.originalMinor,"original debt");
   if(r.outstandingMinor!==n||r.date>asOfDate)throw Error("Unverified starting obligation");
   map.set(key,{...r,originalMinor:n,outstandingMinor:n,version:1});
@@ -82,7 +82,7 @@ export function summarizeV3Debts(obligations,{ownerId,asOfDate}){
  const groups=new Map(),ids=new Set();
  let receivableMinor=0,payableMinor=0;
  for(const d of obligations){
-  if(d.ownerId!==ownerId||d.sourceType!=="split"||d.currency!=="MYR"||ids.has(textKey(d.key)))throw Error("Unverified debt identity");
+  if(d.ownerId!==ownerId||!["split","refund"].includes(d.sourceType)||d.currency!=="MYR"||ids.has(textKey(d.key)))throw Error("Unverified debt identity");
   ids.add(d.key);v3Uuid(d.contactId,"contact ID");activity(d.activityId);direction(d.direction);
   requireCalendarDate(d.date);if(d.date>asOfDate)throw Error("Future debt");
   positive(d.originalMinor,"original debt");
