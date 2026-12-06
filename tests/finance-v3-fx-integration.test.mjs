@@ -182,3 +182,46 @@ test("Split Activity move, unlink and relink preserve original FX bill, adjustme
  j=reconcileV3OfflineSnapshot(j,{...s,splitMoves:[ack]});
  assert.equal(inspectV3OfflineQueue(j).hasUnconfirmed,false);assert.throws(()=>reconcileV3OfflineSnapshot(j,s),/regressed/);
 });
+
+import {buildV3WalletCommand,verifyV3WalletReceipt,projectV3Wallet} from "../src/financeV3Wallet.js";
+import {v3PersonalReportTable} from "../src/financeV3Reports.js";
+function walletStart(){const s=snapshot();return {...s,splits:[],walletAuthority:1,walletEvents:[],legacy:{...s.legacy,settingsRow:{...s.legacy.settingsRow,opening_balances:{BANK:2000}}}};}
+function walletEvent(s,fields){const draft={ownerId,operationId:id(200+s.walletEvents.length),kind:"wallet.acquire",currency:"CNY",date:"2026-12-01",foreignMinor:100000,myrMinor:60000,method:"BANK",category:null,note:"",...fields};const p=buildV3WalletCommand(draft,s),r=verifyV3WalletReceipt(p.payload,{status:"committed",ownerId,operationId:p.payload.operationId,version:p.payload.expectedVersion+1,payload:p.payload,computed:p.computed},ownerId);return {event:r,snapshot:{...s,walletEvents:[...s.walletEvents,r]}};}
+test("Foreign cash acquisition, weighted consumption, Activity budget and exchange-back conserve total assets",()=>{
+ const start=walletStart(),a=walletEvent(start,{}),b=walletEvent(a.snapshot,{date:"2026-12-02",myrMinor:64000});
+ const m=deriveV3ReportContext(b.snapshot).model;
+ assert.equal(m.totalBalanceMinor,76000);assert.equal(m.wallet.bookCostMinor,124000);assert.equal(m.totalAssetBookMinor,200000);assert.equal(m.personal.expenseMinor,0);
+ const c=walletEvent(b.snapshot,{kind:"wallet.spend",date:"2026-12-03",foreignMinor:50000,myrMinor:null,method:null,category:"饮食",activitySelection:{mode:"explicit",activityId}}),ctx=deriveV3ReportContext(c.snapshot);
+ assert.equal(ctx.model.totalBalanceMinor,76000);assert.equal(ctx.model.wallet.bookCostMinor,93000);assert.equal(ctx.model.totalAssetBookMinor,169000);assert.equal(ctx.model.personal.expenseMinor,31000);
+ assert.equal(v3BudgetForMonth(ctx,"2026-12").expenseMinor,31000);
+ assert.equal(buildV3ActivityReport(ctx,activityId).personal.expenseMinor,31000);
+ assert.equal(v3CalendarMonth(ctx,"2026-12").daily.find(d=>d.date==="2026-12-03").expenseSen,31000);
+ assert.equal(v3CalendarMonth(ctx,"2026-12").daily.find(d=>d.date==="2026-12-03").cashSen,0);
+ assert.equal(v3SearchTransactions(ctx,{sourceType:"wallet"})[0].personalMinor,31000);
+ const d=walletEvent(c.snapshot,{kind:"wallet.exchange-back",date:"2026-12-04",foreignMinor:150000,myrMinor:95000}),end=deriveV3ReportContext(d.snapshot);
+ assert.equal(end.model.totalBalanceMinor,171000);assert.equal(end.model.totalAssetBookMinor,171000);assert.equal(end.model.wallet.bookCostMinor,0);assert.equal(end.model.wallet.realizedFxMinor,2000);assert.equal(end.model.personal.expenseMinor,31000);assert.equal(end.model.personal.incomeMinor,0);
+ assert.equal(buildV3PeriodReport(end,{first:"2026-12-01",last:asOfDate}).cashDeltaMinor,-29000);
+ assert.equal(buildV3PeriodReport(end,{first:"2026-12-01",last:asOfDate}).walletFxGainMinor,2000);
+ assert.equal(v3CashForecast(end).currentMinor,171000);
+ assert.ok(JSON.stringify(v3PersonalReportTable(end,{first:"2026-12-01",last:asOfDate})).includes("wallet.exchange-back"));
+ assert.equal(d.snapshot.legacy.records.length,0);
+});
+test("Foreign cash rejects stale or missing history, overspending, double debit and future dates",()=>{
+ const s=walletStart(),a=walletEvent(s,{}),ctx={ownerId,asOfDate,activities:s.legacy.activities};
+ assert.throws(()=>walletEvent(a.snapshot,{kind:"wallet.spend",foreignMinor:100001,myrMinor:null,method:null,category:"饮食",activitySelection:{mode:"exclude"}}),/Insufficient/);
+ assert.throws(()=>walletEvent(a.snapshot,{kind:"wallet.spend",foreignMinor:100,myrMinor:60,method:"BANK",category:"饮食",activitySelection:{mode:"exclude"}}),/not MYR debit/);
+ assert.throws(()=>walletEvent(a.snapshot,{date:"2026-11-30"}),/chronological/);
+ assert.throws(()=>walletEvent(a.snapshot,{date:"2026-12-07"}),/chronological/);
+ const b=walletEvent(a.snapshot,{date:"2026-12-02"});assert.throws(()=>projectV3Wallet([b.event],ctx),/missing/);
+ assert.throws(()=>projectV3Wallet([a.event,a.event],ctx),/duplicated/);
+ assert.throws(()=>verifyV3WalletReceipt(a.event.payload,{...a.event,computed:{...a.event.computed,myrCashDeltaMinor:-1}},ownerId),/disagrees/);
+});
+test("Wallet exact encrypted command and receipt reconcile only against verified history",async()=>{
+ const s=walletStart(),a=walletEvent(s,{}),p=a.event.payload;
+ let j=createV3OfflineJournal({ownerId,confirmedSnapshot:s});j=await enqueueV3OfflineOperation(j,{kind:p.kind,id:p.operationId,intent:p,cryptoProvider:webcrypto});
+ assert.equal(j.confirmedSnapshot.walletEvents.length,0);
+ const claim=claimV3OfflineOperation(j,{leaseId:id(220),now:Date.parse(stamp)});
+ j=await confirmV3OfflineOperation(claim.journal,{id:p.operationId,leaseId:id(220),receipt:a.event,cryptoProvider:webcrypto});
+ j=reconcileV3OfflineSnapshot(j,a.snapshot);assert.equal(inspectV3OfflineQueue(j).hasUnconfirmed,false);
+ assert.throws(()=>reconcileV3OfflineSnapshot(j,s),/regressed/);
+});
