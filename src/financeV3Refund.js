@@ -39,7 +39,7 @@ export function computeV3Refund(p){
  return {personalExpenseMinor:-selfMinor||0,cashMinor,receivableMinor,payableMinor,obligations};
 }
 function verifyAgainstBill(p,origin,used,asOfDate){
- if(!origin||origin.ownerId!==p.ownerId||origin.id!==p.splitId||origin.payload.currency!=="MYR"||p.date<origin.date||p.date>asOfDate||!origin.payload.participantIds.includes(p.recipientId))throw Error("Refund outside original bill or actual date scope");
+ if(!origin||origin.ownerId!==p.ownerId||origin.id!==p.splitId||origin.payload.currency!=="MYR"||origin.payload.fx||p.date<origin.date||p.date>asOfDate||!origin.payload.participantIds.includes(p.recipientId))throw Error("Refund outside original bill or actual date scope");
  const limits=new Map(previewV3Split(origin.payload).allocations.map(s=>[s.participantId,s.minor]));
  for(const s of p.shares){const next=add(used.get(s.participantId)??0,s.minor);if(!limits.has(s.participantId)||next>limits.get(s.participantId))throw Error("Refund exceeds original participant share");used.set(s.participantId,next);}
  return computeV3Refund(p);
