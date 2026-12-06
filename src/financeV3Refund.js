@@ -77,11 +77,11 @@ export function buildV3RefundCommand({snapshot,splitId,refundId,operationId,date
  verifyV3RefundHistory([...snapshot.refunds,r],ctx);
  return command;
 }
-export function projectV3Refunds(refunds,{ownerId,asOfDate,splits,activities}){
+export function projectV3Refunds(refunds,{ownerId,asOfDate,splits,activities,associations}){
  const rows=verifyV3RefundHistory(refunds,{ownerId,asOfDate,splits}),origins=new Map(splits.map(s=>[s.id,s]));
  const transactions=[],personalEntries=[],cashMovements=[],obligations=[];
  for(const r of rows){
-  const p=r.payload,c=r.computed,origin=origins.get(p.splitId),activityId=verifyV3HistoricalSplitActivity(origin.payload,{ownerId,activities});
+  const p=r.payload,c=r.computed,origin=origins.get(p.splitId),activityId=associations?.has(p.splitId)?associations.get(p.splitId).activityId:verifyV3HistoricalSplitActivity(origin.payload,{ownerId,activities});
   const source={sourceType:"refund",sourceId:r.refundId,ownerId,date:p.date,currency:"MYR",activityId,originalSplitId:p.splitId};
   transactions.push({...source,key:"refund:"+r.refundId,category:origin.payload.category,note:p.note,billMinor:-p.totalMinor,personalExpenseMinor:c.personalExpenseMinor,merchantPaidMinor:-c.cashMinor,recipientId:p.recipientId,method:p.method,version:r.version,receivableMinor:c.receivableMinor,payableMinor:c.payableMinor});
   if(c.personalExpenseMinor)personalEntries.push({...source,key:"refund:"+r.refundId+":expense",kind:"expense",minor:c.personalExpenseMinor,category:origin.payload.category,note:p.note});
