@@ -3,6 +3,8 @@ import {useFinanceLanguage,localizedFinanceConfirm} from "./FinanceLanguageLayer
 import {createBrowserV3Workspace} from "./financeV3Workspace.js";
 import FinanceV3ReviewPanel from "./FinanceV3ReviewPanel.jsx";
 import {localDateMY} from "./financeCalendar.js";
+import {canStageIndependentV3Creates,isV3IndependentCreate,projectV3PendingCreates,V3_OFFLINE_CREATE_LIMIT} from "./financeV3PendingCreates.js";
+import {v3Money} from "./financeV3Reports.js";
 const SplitEditor=React.lazy(()=>import("./FinanceV3SplitEditor.jsx"));
 const ActivityEditor=React.lazy(()=>import("./FinanceV3ActivityEditor.jsx"));
 const SettlementEditor=React.lazy(()=>import("./FinanceV3SettlementEditor.jsx"));
@@ -31,7 +33,11 @@ export default function FinanceV3Workspace({client,ownerId,cloudSnapshot,ownerIs
  useEffect(()=>{if(debtOpenRequest)setMode("review");},[debtOpenRequest]);
  useEffect(()=>{const change=()=>setOnline(navigator.onLine);window.addEventListener("online",change);window.addEventListener("offline",change);return()=>{window.removeEventListener("online",change);window.removeEventListener("offline",change);};},[]);
  useEffect(()=>{if(!unlocked||!leaseExpiresAt)return;const check=()=>{if(Date.now()>=leaseExpiresAt){controller.current?.lock();controller.current=null;setUnlocked(false);setCachedSnapshot(null);setQueue(null);setMessage(t("本机离线授权已过期，请联网验证后解锁。","Local offline authorization expired; verify online before unlocking."));}};check();const id=window.setInterval(check,15000);window.addEventListener("focus",check);return()=>{window.clearInterval(id);window.removeEventListener("focus",check);};},[unlocked,leaseExpiresAt,language]);
- const blocked=disabled||busy||!unlocked||!snapshot||queue?.hasUnconfirmed!==false||(offline&&online);
+ const baseBlocked=disabled||busy||!unlocked||!snapshot||!queue||(offline&&online);
+ const blocked=baseBlocked||queue?.hasUnconfirmed!==false;
+ const createBlocked=baseBlocked||(queue?.hasUnconfirmed!==false&&!(offline&&!online&&canStageIndependentV3Creates(queue)));
+ let pendingEstimate=null,pendingEstimateError="";
+ try{if(queue?.hasUnconfirmed)pendingEstimate=projectV3PendingCreates(queue,{ownerId,asOfDate:today});}catch(e){pendingEstimateError=e.message;}
  const pendingRef=useRef(false),autoAttemptRef=useRef(null);
  async function unlock(){
   if(busy||disabled||!safe()||passphrase.length<12)return;
@@ -52,17 +58,22 @@ export default function FinanceV3Workspace({client,ownerId,cloudSnapshot,ownerIs
  async function synchronize(){
   // First look for an already committed operation in a new verified snapshot.
   let q=await refresh();
-  if(!q.hasUnconfirmed)return q;
-  const result=await controller.current.sync();
-  if(!safe())throw Error("Workspace owner changed");
-  setQueue(result.queue);
-  if(result.status==="synced"||result.status==="idle")q=await refresh();
-  else q=result.queue;
-  if(q.hasUnconfirmed)throw Error("Operation remains "+result.status+"; encrypted intent retained. Use Synchronize after checking connectivity.");
+  // Drain independent operations in order. Verify each receipt against a
+  // complete fresh snapshot before issuing the next RPC. Never skip a conflict.
+  for(let step=0;q.hasUnconfirmed&&step<V3_OFFLINE_CREATE_LIMIT;step++){
+   if(q.failedCount||q.conflictCount)throw Error("Resolve the rejected operation before continuing synchronization");
+   const result=await controller.current.sync();
+   if(!safe())throw Error("Workspace owner changed");
+   setQueue(result.queue);
+   if(result.status==="synced"||result.status==="idle")q=await refresh();
+   else q=result.queue;
+   if(q.hasUnconfirmed&&result.status!=="synced")throw Error("Operation remains "+result.status+"; encrypted intent retained. Use Synchronize after checking connectivity.");
+  }
+  if(q.hasUnconfirmed)throw Error("More pending operations remain. Synchronize again.");
   return q;
  }
  async function submit(kind,id,intent){
-  if(blocked||pendingRef.current||!safe()||!controller.current)throw Error("Unlock and resolve existing operations first");
+  if((isV3IndependentCreate(kind)?createBlocked:blocked)||pendingRef.current||!safe()||!controller.current)throw Error("Unlock and resolve existing operations first");
   pendingRef.current=true;setBusy(true);setMessage("");
   try{
    const q=offline?await controller.current.enqueueOffline({kind,id,intent}):await controller.current.enqueue({kind,id,intent,snapshot});if(!safe())throw Error("Workspace owner changed");setQueue(q);
@@ -81,7 +92,7 @@ export default function FinanceV3Workspace({client,ownerId,cloudSnapshot,ownerIs
  }
  // Only one automatic attempt for a pending operation on verified reconnect;
  // transport failures remain pending for an explicit retry, never a tight loop.
- useEffect(()=>{if(!online){autoAttemptRef.current=null;return;}if(!unlocked||!cloudSnapshot||disabled||busy||pendingRef.current)return;const op=queue?.outstanding.find(o=>o.status==="pending");if(!op||autoAttemptRef.current===op.id)return;autoAttemptRef.current=op.id;void manualSync();},[online,unlocked,cloudSnapshot,disabled,busy,queue]);
+ useEffect(()=>{if(!online){autoAttemptRef.current=null;return;}if(!unlocked||!cloudSnapshot||disabled||busy||pendingRef.current||queue?.failedCount||queue?.conflictCount)return;const op=queue?.outstanding[0]?.status==="pending"?queue.outstanding[0]:null;if(!op||autoAttemptRef.current===op.id)return;autoAttemptRef.current=op.id;void manualSync();},[online,unlocked,cloudSnapshot,disabled,busy,queue]);
  async function retryFailed(id){
   if(disabled||busy||!unlocked||!safe()||!online)return;
   setBusy(true);
@@ -110,12 +121,14 @@ export default function FinanceV3Workspace({client,ownerId,cloudSnapshot,ownerIs
  <div className="flex flex-wrap items-center gap-2"><button type="button" className={btn} disabled={busy||disabled} onClick={signOut}>{t("安全退出登录","Sign out safely")}</button></div>
  {!unlocked?<div className="space-y-2 rounded-xl border bg-white p-3"><b>{t("加密操作队列","Encrypted operation queue")}</b><p className="text-xs">{t("输入本机专用密码（至少 12 个字符）。首次创建或解锁已有队列；不会重置或覆盖已有资料。不是 Supabase 登录密码。","Use a device-only passphrase of at least 12 characters. Initialize or unlock existing queue; never reset or overwrite. Not your Supabase password.")}</p><input type="password" className={input} value={passphrase} onChange={e=>setPassphrase(e.target.value)} autoComplete="off" minLength={12} maxLength={256}/><button type="button" className={btn} disabled={busy||disabled||passphrase.length<12} onClick={unlock}>{offline?t("离线解锁已有队列","Unlock existing offline vault"):t("创建／解锁","Initialize / unlock")}</button></div>:<div className="space-y-2 rounded-xl border bg-white p-3"><b>{t("已解锁加密队列","Encrypted queue unlocked")}</b><p>{t("待同步","Pending")}: {queue?.pendingCount??0} · {t("失败","Failed")}: {queue?.failedCount??0} · {t("冲突","Conflict")}: {queue?.conflictCount??0} · {t("等待读取核对","Awaiting snapshot")}: {queue?.awaitingSnapshotCount??0} · {t("已放弃（留存历史）","Abandoned (audit retained)")}: {queue?.abandonedCount??0}</p><button type="button" className={btn} disabled={busy||disabled||!online} onClick={manualSync}>{t("同步并重新核对","Synchronize and verify")}</button>
  {queue?.outstanding.map(op=><div key={op.id} className="rounded-xl bg-slate-50 p-2 text-xs"><b>{op.kind} · {op.status}</b><p>{op.id}</p>{op.lastError&&<p>{op.lastError}</p>}{op.status==="failed"&&<button type="button" className={btn} disabled={busy||disabled||!online} onClick={()=>retryFailed(op.id)}>{t("重试原操作","Retry original")}</button>}{["failed","conflict"].includes(op.status)&&<button type="button" className={btn} disabled={busy||disabled||!online} onClick={()=>keepCloud(op)}>{t("核对并保留云端版本","Verify and keep cloud")}</button>}</div>)}
+ {pendingEstimate&&<div className="space-y-1 rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950"><b>{t("待同步新增交易的预计影响（不是已确认金额）","Estimated impact of pending creates (not confirmed money)")}</b><p>{pendingEstimate.count} · {pendingEstimate.asOfDate} · {t("未来日期暂不计入","Future-dated excluded")}: {pendingEstimate.futureCount}</p><p>{t("预计个人收入","Estimated income")}: {v3Money(pendingEstimate.incomeMinor)} · {t("预计个人消费","Estimated expense")}: {v3Money(pendingEstimate.expenseMinor)}</p><p>{t("预计现金净变化","Estimated cash change")}: {v3Money(pendingEstimate.cashMinor)} · {t("预计新增应收／应付","Estimated new receivable / payable")}: {v3Money(pendingEstimate.receivableMinor)} / {v3Money(pendingEstimate.payableMinor)}</p>{pendingEstimate.accounts.map(a=><p className="text-xs" key={a.method}>{a.method}: {v3Money(a.minor)}</p>)}<p className="text-xs">{t("仅假设这些操作全部获云端接受，不代表已记账；未确认回执或云端版本冲突可能改变结果。","Assumes all listed operations are accepted. Unverified acknowledgements or cloud conflicts may change the result.")}</p></div>}
+ {pendingEstimateError&&<p role="alert" className="text-xs text-red-800">{pendingEstimateError}</p>}
  {queue?.conflictCount>0&&<p className="text-xs text-red-800">{t("冲突需人工核对，原操作不会被自动覆盖或删除。新写入暂时阻止。","Conflict requires review; original intent is never automatically overwritten or discarded. New writes blocked.")}</p>}</div>}
  {snapshot&&<><div className="flex flex-wrap gap-2">{[["review",t("核对与资料","Review and data")],["ordinary",t("普通记账与转账","Ordinary records and transfers")],["split",t("新增分账","New split")],["activity",t("活动管理","Manage Activities")],["debt",t("债务结算","Settle debts")]].map(([k,v])=><button key={k} type="button" className={btn+(mode===k?" ring-2 ring-blue-500":"")} disabled={busy||disabled} onClick={()=>setMode(k)}>{v}</button>)}</div>
  <div hidden={disabled||mode!=="review"}><FinanceV3ReviewPanel onSettingsSubmit={cmd=>submit(cmd.kind,cmd.operationId,cmd)} settingsDisabled={blocked} balanceLimit={balanceLimit} snapshot={snapshot} guarded disabled={blocked||offline} ownerIsCurrent={safe} selectedDebtKey={selectedDebtKey} debtOpenRequest={debtOpenRequest} onCreateContact={onCreateContact} onChangeContact={onChangeContact} onChangeDebtState={(debtKey,patch)=>import("./financeV3DebtState.js").then(({buildV3DebtStateCommand})=>{const command=buildV3DebtStateCommand({snapshot,debtKey,operationId:crypto.randomUUID(),...patch});return submit("debt.state",command.operationId,command);})} receiptActions={receiptActions}/></div>
  <React.Suspense fallback={<p role="status">Loading...</p>}>
- {mode==="ordinary"&&<OriginalTransactions key={splitRevision} snapshot={draftSnapshot} disabled={blocked} onSubmit={cmd=>submit(cmd.kind,cmd.operationId,cmd)}/>}
- {mode==="split"&&<SplitEditor key={splitRevision} snapshot={draftSnapshot} form={{date:draftSnapshot.asOfDate,category:usableCategories[0],note:"",amount:""}} categories={usableCategories} methods={usableMethods} disabled={blocked} writeEnabled={true} onConfirm={cmd=>submit("split.create",cmd.operationId,cmd.payload)} onClose={()=>{setMode("review");setSplitRevision(n=>n+1);}}/>}
+ {mode==="ordinary"&&<OriginalTransactions key={splitRevision} snapshot={draftSnapshot} disabled={blocked} createDisabled={createBlocked} onSubmit={cmd=>submit(cmd.kind,cmd.operationId,cmd)}/>}
+ {mode==="split"&&<SplitEditor key={splitRevision} snapshot={draftSnapshot} form={{date:draftSnapshot.asOfDate,category:usableCategories[0],note:"",amount:""}} categories={usableCategories} methods={usableMethods} disabled={createBlocked} writeEnabled={true} onConfirm={cmd=>submit("split.create",cmd.operationId,cmd.payload)} onClose={()=>{setMode("review");setSplitRevision(n=>n+1);}}/>}
  {mode==="activity"&&<ActivityEditor snapshot={draftSnapshot} disabled={blocked} onSubmit={cmd=>submit(cmd.kind,cmd.operationId,cmd)}/>}
  {mode==="debt"&&<SettlementEditor snapshot={draftSnapshot} methods={usableMethods} disabled={blocked} onSubmit={e=>submit("debt.append",e.operationId,e)}/>}
  </React.Suspense></>}
