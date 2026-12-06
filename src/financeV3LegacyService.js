@@ -5,7 +5,7 @@ import {requireCalendarDate} from "./financeCalendar.js";
 import {freezeV3SplitActivity,validateV3SplitActivityFields} from "./financeV3Activity.js";
 import {parseV3DraftMinor} from "./financeV3SplitDraft.js";
 import {cents} from "./financeStage1Analytics.js";
-import {makeFxSnapshot} from "./financeFx.js";
+import {makeFxSnapshot,normalizeFxRate} from "./financeFx.js";
 import {v3AccountMethod} from "./financeV3Reports.js";
 import {FINANCE_TEST_PROJECT_URL} from "./financeSupabaseTarget.js";
 const MAX=99999999999999;
@@ -27,7 +27,7 @@ const stripDecimal=s=>String(s).includes(".")?String(s).replace(/0+$/,"").replac
 const fxKeys=["currency","foreignAmount","rate","rateDate","provider"];
 export function originalV3FxEvidence(row){
  if(!row?.fx_currency)return null;
- const evidence={currency:row.fx_currency,foreignAmount:stripDecimal(row.fx_amount),rate:stripDecimal(row.fx_rate),rateDate:row.fx_rate_date,provider:row.fx_provider};
+ const evidence={currency:row.fx_currency,foreignAmount:stripDecimal(row.fx_amount),rate:normalizeFxRate(row.fx_rate),rateDate:row.fx_rate_date,provider:row.fx_provider};
  return validateOriginalFx(evidence,row.date,cents(row.amount));
 }
 export function validateOriginalFx(fx,date,amountMinor){
@@ -158,4 +158,16 @@ export async function submitV3LegacyOperationTest(client,{target,ownerId,command
  await verify();
  const {data,error}=await client.rpc("finance_v3_apply_legacy_operation",{p_payload:structuredClone(p)});
  if(error)throw error;const r=verifyV3LegacyReceipt(p,data,ownerId);await verify();return r;
+}
+
+// Capability reads only: an old or unreachable TEST server must fail closed.
+export async function checkV3OrdinaryFxCapability(client,ownerId){
+ if(client?.supabaseUrl!==FINANCE_TEST_PROJECT_URL)return false;
+ try{
+  v3Uuid(ownerId,"owner ID");
+  const first=await client.auth.getUser();if(first.error||first.data?.user?.id!==ownerId)return false;
+  const r=await client.rpc("finance_v3_ordinary_fx_capability",{p_expected_owner:ownerId});
+  if(r.error||r.data!==true)return false;
+  const last=await client.auth.getUser();return !last.error&&last.data?.user?.id===ownerId;
+ }catch{return false;}
 }

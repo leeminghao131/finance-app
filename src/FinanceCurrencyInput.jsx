@@ -2,7 +2,7 @@ import React,{useEffect,useState} from "react";
 import {FX_FAVORITES,normalizeFxInput,convertForeignToMYR,getReferenceFxRate,getSupportedFxCurrencies} from "./financeFx.js";
 import {useFinanceLanguage} from "./FinanceLanguageLayer.jsx";
 /** Never allows manual exchange-rate substitution or pretending a live bank debit. */
-export default function FinanceCurrencyInput({date,currency,onCurrency,foreignAmount,onForeignAmount,quote,onQuote,disabled=false,compact=false}){
+export default function FinanceCurrencyInput({date,currency,onCurrency,foreignAmount,onForeignAmount,quote,onQuote,disabled=false,compact=false,originalRecord=null,foreignOnly=false}){
   const {language}=useFinanceLanguage(),zh=language==="zh";
   const [busy,setBusy]=useState(false),[error,setError]=useState("");
   const [currencies,setCurrencies]=useState(FX_FAVORITES);
@@ -14,7 +14,8 @@ export default function FinanceCurrencyInput({date,currency,onCurrency,foreignAm
     return ()=>ctrl.abort();
   },[]);
   useEffect(()=>{
-    if(currency==="MYR"){onQuote(null);setError("");return;}
+    if(currency==="MYR"){onQuote(null);setError("");setBusy(false);return;}
+    if(originalRecord?.fx_currency===currency&&originalRecord.date===date){onQuote({currency,requestedDate:date,date:originalRecord.fx_rate_date,rate:String(originalRecord.fx_rate),source:originalRecord.fx_provider});setError("");setBusy(false);return;}
     const ctrl=new AbortController();
     onQuote(null);setBusy(true);setError("");
     getReferenceFxRate(currency,date,fetch,ctrl.signal)
@@ -22,7 +23,7 @@ export default function FinanceCurrencyInput({date,currency,onCurrency,foreignAm
       .catch(e=>{if(!ctrl.signal.aborted)setError(e.message||String(e));})
       .finally(()=>{if(!ctrl.signal.aborted)setBusy(false);});
     return ()=>ctrl.abort();
-  },[currency,date]);
+  },[currency,date,originalRecord?.id]);
   const valid=quote?.currency===currency&&quote?.requestedDate===date;
   let converted=null,inputError="";
   if(currency!=="MYR"&&valid&&foreignAmount){
@@ -36,7 +37,7 @@ export default function FinanceCurrencyInput({date,currency,onCurrency,foreignAm
       <select aria-label={zh?"交易货币":"Transaction currency"} value={currency} disabled={disabled}
         onChange={e=>onCurrency(e.target.value)}
         className={compact?"mh-entry-fx-direct__select":"mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5"}>
-        {[...new Set([...currencies,currency])].map(code=><option key={code} value={code}>{code}{code==="MYR"?" · RM":""}</option>)}
+        {[...new Set([...currencies,currency])].filter(code=>!foreignOnly||code!=="MYR").map(code=><option key={code} value={code}>{code}{code==="MYR"?" · RM":""}</option>)}
       </select>
     </label>
     {currency!=="MYR"&&<div className={compact?"mh-entry-fx-direct__details mt-2 space-y-2":"mt-3 space-y-2"}>

@@ -4,6 +4,8 @@ import {readFileSync} from "node:fs";
 import {v3LegacyRange,calculateV3Entry,compareV3Months,buildV3Wrapped,simulateV3PersonalScenario} from "../src/financeV3LegacyParity.js";
 import {discoverSpendingPatterns} from "../src/financeSpendingPatterns.js";
 import {validateV3OpeningBalances,saveV3OnlineSetting} from "../src/financeV3OnlineTools.js";
+import {buildV3LegacyOperation,verifyV3LegacyReceipt,originalV3EntityState,validateV3LegacyOperation,verifyV3LegacyHistory,checkV3OrdinaryFxCapability} from "../src/financeV3LegacyService.js";
+import {makeFxSnapshot} from "../src/financeFx.js";
 import {FINANCE_TEST_PROJECT_URL} from "../src/financeSupabaseTarget.js";
 
 const owner="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",today="2026-12-07";
@@ -86,4 +88,37 @@ test("Original two-column dashboard is wired to V3 encrypted entry paths",()=>{
  assert.match(read("FinanceV3Dashboard.jsx"),/lg:grid-cols-\[380px_minmax\(0,1fr\)\]/);
  assert.match(read("FinanceV3Workspace.jsx"),/inlineEntry=.*OriginalEditor/);
  assert.match(read("FinanceV3Dashboard.jsx"),/simulate=\{scenarioReport\}/);
+});
+
+const fxOp="11111111-1111-4111-8111-111111111111";
+const fxDraft={type:"expense",amount:"",category:"Food",method:"BANK",note:"synthetic",date:today};
+const refQuote={currency:"CNY",requestedDate:today,date:today,rate:"0.6",source:"frankfurter-v2"};
+const quote=(amount,rate="0.6")=>makeFxSnapshot({currency:"CNY",foreignAmount:amount,recordDate:today,quote:{...refQuote,rate}});
+function fxContext(row=null){return {authoritySchema:1,legacyOperationAuthority:1,ownerId:owner,asOfDate:today,legacyOperations:[],legacy:{records:row?[row]:[],deletedRecords:[],transfers:[],deletedTransfers:[],activities:[],activityLinks:[]}};}
+test("06: foreign create freezes the exact MYR equivalent and full reference proof, no cents reinterpretation",()=>{
+ const cmd=buildV3LegacyOperation({snapshot:fxContext(),kind:"record.create",operationId:fxOp,draft:fxDraft,fxSnapshot:quote("100.00"),amountMode:"cents",activitySelection:{mode:"exclude"}});
+ assert.equal(cmd.value.amountMinor,6000);assert.equal(cmd.value.fx.foreignAmount,"100");
+ const row={...fxDraft,...quote("100.00"),id:"12",version:1};
+ const receipt={status:"committed",ownerId:owner,operationId:fxOp,payload:cmd,result:{before:null,after:originalV3EntityState("record",row),activityId:null,linkId:null,fxBefore:null,fxAfter:cmd.value.fx}};
+ assert.equal(verifyV3LegacyReceipt(cmd,receipt,owner).result.after.value.amountMinor,6000);
+ assert.throws(()=>validateV3LegacyOperation({...cmd,value:{...cmd.value,amountMinor:600}},owner),/disagrees/);
+ assert.throws(()=>verifyV3LegacyReceipt(cmd,{...receipt,result:{...receipt.result,fxAfter:{...cmd.value.fx,rate:"0.7"}}},owner));
+ assert.equal(verifyV3LegacyHistory([receipt],{ownerId:owner,legacy:fxContext(row).legacy}).length,1);
+ assert.throws(()=>verifyV3LegacyHistory([receipt],{ownerId:owner,legacy:fxContext({...row,fx_amount:"120",fx_rate:"0.5"}).legacy}),/disagrees/);
+});
+test("07: foreign edit keeps original row ID, locked rate and expected revision",()=>{
+ const row={...fxDraft,...quote("100"),id:"12",version:8};
+ const input={snapshot:fxContext(row),kind:"record.edit",operationId:fxOp,entityId:"12",draft:fxDraft};
+ const cmd=buildV3LegacyOperation({...input,fxSnapshot:quote("120")});
+ assert.equal(cmd.expectedVersion,8);assert.equal(cmd.entityId,"12");assert.equal(cmd.value.amountMinor,7200);
+ assert.throws(()=>buildV3LegacyOperation({...input,fxSnapshot:quote("120","0.7")}),/locked reference rate/);
+ assert.throws(()=>buildV3LegacyOperation({...input,draft:{...fxDraft,amount:"72"}}),/dedicated editor/);
+});
+test("06/07: capability is false on old server, other owner or non-test target",async()=>{
+ let calls=0;const make=(url,who,data,error=null)=>({supabaseUrl:url,auth:{getUser:async()=>({data:{user:{id:who}}})},rpc:async()=>{calls++;return {data,error};}});
+ assert.equal(await checkV3OrdinaryFxCapability(make(FINANCE_TEST_PROJECT_URL,owner,true),owner),true);
+ assert.equal(await checkV3OrdinaryFxCapability(make(FINANCE_TEST_PROJECT_URL,owner,null,{message:"not found"}),owner),false);
+ assert.equal(await checkV3OrdinaryFxCapability(make(FINANCE_TEST_PROJECT_URL,"other",true),owner),false);
+ assert.equal(await checkV3OrdinaryFxCapability(make("https://example.com",owner,true),owner),false);
+ assert.equal(calls,2);
 });
