@@ -45,16 +45,16 @@ function wrappedSummary(ctx,first,last,activityId=null){
  const purchases=entries.filter(e=>e.kind==="expense"&&e.minor>0&&["record","split","wallet"].includes(e.sourceType));
  for(const e of purchases){if(e.note)notes.set(e.note,(notes.get(e.note)||0)+1);}
  // Actual owner merchant payment methods, not inferred from another person's share.
- const inside=e=>e.date>=first&&e.date<=last&&(!activityId||e.activityId===activityId);
+ const inside=e=>e.date>=first&&e.date<=last&&(!activityId||(e.sourceType==="record"?ctx.model.personalEntries.find(p=>p.sourceType==="record"&&p.sourceId===e.sourceId)?.activityId:e.activityId)===activityId);
  for(const e of ctx.cash.filter(inside)){
   if(e.sourceType==="record"&&e.kind==="expense"||e.sourceType==="split"&&e.kind==="merchant-payment"){
-   const k=e.method;if(k)methods.set(k,sum(methods.get(k)||0,-e.minor));
+   const k=e.method,actual=e.sourceType==="split"?ctx.model.splitTransactions.find(s=>s.sourceId===e.sourceId)?.fxDetails?.find(d=>d.paymentId===e.paymentId)?.recognizedMinor:undefined;if(k)methods.set(k,sum(methods.get(k)||0,actual??-e.minor));
   }
  }
  for(const e of ctx.model.wallet.events){
   const p=e.payload;
   if(p.kind!=="wallet.spend"||p.date<first||p.date>last)continue;
-  const linked=ctx.snapshot.splits.find(s=>s.payload.walletFunding?.operationId===e.operationId);
+  const linked=ctx.snapshot.splits.find(s=>s.payload.walletFunding?.paymentId===e.operationId);
   const activity=linked?ctx.model.splitTransactions.find(s=>s.sourceId===linked.id)?.activityId:p.activityId;
   if(activityId&&activity!==activityId)continue;
   const k=p.currency+" CASH",n=e.computed.personalExpenseMinor;
