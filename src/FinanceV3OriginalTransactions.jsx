@@ -8,6 +8,9 @@ import {parseV3DraftMinor,draftMinorText} from "./financeV3SplitDraft.js";
 import {v3Money} from "./financeV3Reports.js";
 import {cents} from "./financeStage1Analytics.js";
 import FinanceOverlay from "./FinanceOverlay.jsx";
+import FinanceCalculatorKeypad from "./FinanceCalculatorKeypad.jsx";
+import {nextCalculatorText} from "./financeCalculatorKeypad.js";
+import {calculateV3Entry} from "./financeV3LegacyParity.js";
 const input="min-h-11 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900";
 const btn="min-h-11 rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-semibold disabled:opacity-40";
 const baseMethods=["TNG","CASH","BANK","GRAB PAY"],baseExpense=["饮食","教育","住房","日用","交通","娱乐","运动","医疗","美容"],baseIncome=["Salary","Allowance","Part-time","Gift","Others"];
@@ -24,6 +27,8 @@ export function OriginalEditor({opening,onSubmit,onClose,disabled}){
  const [amountMode,setAmountMode]=useState("rm"),[association,setAssociation]=useState(action==="relink"?"":"auto"),[activity,setActivity]=useState("");
  const [preview,setPreview]=useState(null),[busy,setBusy]=useState(false),[error,setError]=useState("");
  const pending=useRef(null),locked=disabled||busy||!!pending.current;
+ const calcTrigger=useRef(null),[calcOpen,setCalcOpen]=useState(false),[expression,setExpression]=useState(""),[calcResult,setCalcResult]=useState(null),[calcError,setCalcError]=useState("");
+ function calculate(fill=false){try{const n=calculateV3Entry(expression);setCalcResult(n/100);setCalcError("");if(fill&&!locked){patch({amount:amountMode==="cents"?String(n):draftMinorText(n)});setCalcOpen(false);}}catch(e){setCalcError(t("计算式无效","Invalid calculation"));}}
  const kind=source+"."+action,financialEdit=action==="create"||action==="edit";
  function patch(p){if(locked)return;setDraft(d=>({...d,...p}));setPreview(null);setError("");}
  function switchMode(next){
@@ -68,6 +73,7 @@ export function OriginalEditor({opening,onSubmit,onClose,disabled}){
  <label>{t("实际日期","Actual date")}<input type="date" className={input} value={draft.date} onChange={e=>patch({date:e.target.value})}/></label>
  <div className="sm:col-span-2"><div className="flex gap-2"><button type="button" className={btn+(amountMode==="rm"?" ring-2 ring-blue-500":"")} onClick={()=>switchMode("rm")}>{t("普通 RM","Normal RM")}</button><button type="button" className={btn+(amountMode==="cents"?" ring-2 ring-blue-500":"")} onClick={()=>switchMode("cents")}>{t("Cents 键盘","Cents keypad")}</button></div>
  <label className="block">{amountMode==="rm"?t("金额 RM（100 = RM100.00）","Amount RM (100 = RM100.00)"):t("金额 sen（2455 = RM24.55）","Amount sen (2455 = RM24.55)")}<input className={input} inputMode={amountMode==="rm"?"decimal":"numeric"} value={draft.amount} onChange={e=>patch({amount:e.target.value})}/></label>
+ <button type="button" ref={calcTrigger} className={btn} onClick={()=>setCalcOpen(true)} aria-haspopup="dialog">▦ {t("小计算器","Calculator")}</button>
  {amountMode==="cents"&&<div className="grid grid-cols-3 gap-1 mt-2">{["1","2","3","4","5","6","7","8","9","AC","0","⌫"].map(k=><button type="button" key={k} className={btn} onClick={()=>patch({amount:k==="AC"?"":k==="⌫"?draft.amount.slice(0,-1):(draft.amount+k).replace(/^0+(?=\d)/,"")})}>{k}</button>)}</div>}</div>
  <label className="sm:col-span-2">{t("备注","Note")}<textarea className={input} maxLength={1000} value={draft.note} onChange={e=>patch({note:e.target.value})}/></label>
  {source==="record"&&action==="create"&&draft.type==="expense"&&<label className="sm:col-span-2">{t("Activity 关联","Activity association")}<select className={input} value={association} onChange={e=>{setAssociation(e.target.value);setPreview(null);}}><option value="auto">{t("自动关联进行中的活动","Auto-link active Activity")}</option><option value="exclude">{t("不关联活动","Exclude from Activity")}</option><option value="explicit">{t("指定活动／预付款","Choose Activity / prepayment")}</option></select>{association==="explicit"&&<select className={input} value={activity} onChange={e=>{setActivity(e.target.value);setPreview(null);}}><option value="">{t("请选择","Choose")}</option>{snapshot.legacy.activities.map(a=><option value={a.id} key={a.id}>{a.title} · {a.status}</option>)}</select>}</label>}
@@ -78,6 +84,7 @@ export function OriginalEditor({opening,onSubmit,onClose,disabled}){
  <button type="button" className={btn} disabled={locked} onClick={prepare}>{t("核对并预览","Validate and preview")}</button>
  {preview&&<div className="space-y-2 rounded-xl bg-slate-50 p-3"><b>{v3Money(preview.value?.amountMinor??cents(row.amount))}</b><p>{preview.value?.date??row.date} · {t("预期版本","Expected revision")} {preview.expectedVersion}</p>{financialEdit&&preview.value&&<p>{source==="record"?preview.value.category+" · "+preview.value.method:preview.value.fromMethod+" → "+preview.value.toMethod}</p>}{preview.activityMode!==null&&<p>{t("关联活动","Activity")}: <span data-i18n-ignore>{selectedActivity?.title??t("无","None")}</span></p>}
  <button type="button" className={btn} disabled={disabled||busy||!onSubmit} onClick={confirm}>{pending.current?t("重试原操作","Retry exact operation"):t("确认 TEST 操作","Confirm TEST operation")}</button></div>}
+ <FinanceOverlay open={calcOpen} title={t("小计算器","Calculator")} triggerRef={calcTrigger} widthClass="max-w-sm" onClose={()=>setCalcOpen(false)}><FinanceCalculatorKeypad expression={expression} result={calcResult} onKey={key=>{setExpression(v=>nextCalculatorText(v,key));setCalcResult(null);setCalcError("");}} onEquals={()=>calculate()} onFill={()=>calculate(true)} isChinese={language==="zh"}/>{calcError&&<p role="alert">{calcError}</p>}</FinanceOverlay>
  {error&&<p role="alert" className="text-sm text-red-800">{error}</p>}
  </div>;
 }
