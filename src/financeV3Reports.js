@@ -117,7 +117,7 @@ export function buildV3ContactSettlementReport(ctx,{contactId,first,last,activit
   if(d.sourceType==="fx-confirmation"){
    const c=ctx.snapshot.fxConfirmations?.find(x=>x.confirmationId===d.sourceId),s=splitMap.get(c?.payload.splitId);
    if(!c||!s)throw Error("Missing FX confirmation authority");
-   return {key:d.key,date:d.date,activity:ctx.snapshot.legacy.activities.find(x=>x.id===d.activityId)?.title??"",category:s.payload.category,sourceType:d.sourceType,billMinor:c.computed.merchantCostMinor,contactShareMinor:c.computed.deltaShares.find(x=>x.participantId===contactId)?.minor??0,direction:d.direction,originalMinor:d.originalMinor,repaidMinor:d.originalMinor-d.outstandingMinor,outstandingMinor:d.outstandingMinor,currency:d.currency,fxCurrency:s.payload.fx.currency,fxStatus:"actual-adjustment"};
+   return {key:d.key,date:d.date,activity:ctx.snapshot.legacy.activities.find(x=>x.id===d.activityId)?.title??"",category:s.payload.category,sourceType:d.sourceType,billMinor:c.computed.merchantCostMinor,contactShareMinor:c.computed.deltaShares.find(x=>x.participantId===contactId)?.minor??0,direction:d.direction,originalMinor:d.originalMinor,repaidMinor:d.originalMinor-d.outstandingMinor,outstandingMinor:d.outstandingMinor,currency:d.currency,...(d.native?{native:d.native}:{}),fxCurrency:s.payload.fx.currency,fxStatus:"actual-adjustment"};
   }
   const refund=d.sourceType==="refund"?ctx.snapshot.refunds?.find(r=>r.refundId===d.sourceId):null;
   const split=splitMap.get(refund?.payload.splitId??d.sourceId);
@@ -127,14 +127,14 @@ export function buildV3ContactSettlementReport(ctx,{contactId,first,last,activit
   const originalFx=verifyV3FxSplitPayload(split.payload),effective=ctx.model.splitTransactions.find(r=>r.sourceId===split.id);
   const fxFields=originalFx?{fxCurrency:split.payload.fx.currency,fxOriginalBill:(refund?-refund.payload.originalMinor:split.payload.fx.totalMinor)/10**V3_FX_DIGITS[split.payload.fx.currency],fxContactShare:(refund?-(refund.payload.fx.originalShares.find(x=>x.participantId===contactId)?.minor??0):(originalFx.original.allocations.find(x=>x.participantId===contactId)?.minor??0))/10**V3_FX_DIGITS[split.payload.fx.currency],fxRate:refund?"":split.payload.fx.rate,fxRateDate:refund?"":split.payload.fx.rateDate,fxStatus:refund?"actual-refund":effective?.estimated?"estimated":"actual"}:{};
   return {key:d.key,date:d.date,activity:a?.title??"",category:split.payload.category,sourceType:d.sourceType,billMinor:refund?-refund.payload.totalMinor:split.payload.totalMinor,...fxFields,
-   contactShareMinor:refund?-(allocation?.minor??0):allocation?.minor??0,direction:d.direction,originalMinor:d.originalMinor,repaidMinor:d.originalMinor-d.outstandingMinor,outstandingMinor:d.outstandingMinor,currency:d.currency};
+   contactShareMinor:refund?-(allocation?.minor??0):allocation?.minor??0,direction:d.direction,originalMinor:d.originalMinor,repaidMinor:d.originalMinor-d.outstandingMinor,outstandingMinor:d.outstandingMinor,currency:d.currency,...(d.native?{native:d.native}:{})};
  });
  const settlements=[];
  for(const e of ctx.model.debt.history){
   if(e.contactId!==contactId)continue;
   for(const a of e.allocations.filter(x=>selectedKeys.has(x.debtKey))){
    const origin=selected.find(d=>d.key===a.debtKey);
-   settlements.push({date:e.date,kind:e.kind,direction:origin.direction,amountMinor:e.kind==="reverse"?-a.minor:a.minor,originalDate:origin.date,activity:ctx.snapshot.legacy.activities.find(x=>x.id===origin.activityId)?.title??""});
+   settlements.push({date:e.date,kind:e.kind,direction:origin.direction,amountMinor:e.kind==="denominate"?0:e.kind==="reverse"?-a.minor:a.minor,originalDate:origin.date,activity:ctx.snapshot.legacy.activities.find(x=>x.id===origin.activityId)?.title??""});
   }
  }
  const excesses=[];
@@ -169,8 +169,8 @@ export function v3ContactReportTable(report,{zh=false}={}){
   [t("原始消费范围","Original expense range"),report.first,report.last],
   [t("结算截至","Settlements through"),report.asOfDate],
   [t("应收","Receivable (MYR)"),report.receivableMinor/100,t("应付","Payable (MYR)"),report.payableMinor/100,t("净应收","Net receivable (MYR)"),report.netMinor/100],[],
-  [t("日期","Date"),t("活动","Activity"),t("分类","Category"),t("账单／退款 MYR","Bill / refund MYR"),t("联系人份额 MYR","Contact share MYR"),t("方向","Direction"),t("原债务 MYR","Original MYR"),t("已偿还 MYR","Repaid MYR"),t("剩余 MYR","Outstanding MYR"),t("状态","Status"),t("原币","Original currency"),t("原币账单","Original bill"),t("联系人原币份额","Contact original share"),t("参考汇率","Reference rate"),t("汇率日期","Rate date"),t("外币成本状态","FX status")],
-  ...report.rows.map(r=>[r.date,r.activity,r.category,r.billMinor/100,r.contactShareMinor/100,r.direction==="receivable"?t("应收","Receivable"):t("应付","Payable"),r.originalMinor/100,r.repaidMinor/100,r.outstandingMinor/100,r.cancelled?t("已撤销","Reversed"):"",r.fxCurrency??"",r.fxOriginalBill??"",r.fxContactShare??"",r.fxRate??"",r.fxRateDate??"",r.fxStatus??""]),[],
+  [t("日期","Date"),t("活动","Activity"),t("分类","Category"),t("账单／退款 MYR","Bill / refund MYR"),t("联系人份额 MYR","Contact share MYR"),t("方向","Direction"),t("原债务 MYR","Original MYR"),t("已偿还 MYR","Repaid MYR"),t("剩余 MYR","Outstanding MYR"),t("状态","Status"),t("原币","Original currency"),t("原币账单","Original bill"),t("联系人原币份额","Contact original share"),t("参考汇率","Reference rate"),t("汇率日期","Rate date"),t("外币成本状态","FX status"),t("约定债务币种","Debt denomination"),t("原币本金","Nominal principal"),t("剩余原币本金","Nominal outstanding"),t("约定日期","Agreement date")],
+  ...report.rows.map(r=>[r.date,r.activity,r.category,r.billMinor/100,r.contactShareMinor/100,r.direction==="receivable"?t("应收","Receivable"):t("应付","Payable"),r.originalMinor/100,r.repaidMinor/100,r.outstandingMinor/100,r.cancelled?t("已撤销","Reversed"):"",r.fxCurrency??"",r.fxOriginalBill??"",r.fxContactShare??"",r.fxRate??"",r.fxRateDate??"",r.fxStatus??"",r.native?.currency??"",r.native?r.native.originalMinor/10**V3_FX_DIGITS[r.native.currency]:"",r.native?r.native.outstandingMinor/10**V3_FX_DIGITS[r.native.currency]:"",r.native?.agreedOn??""]),[],
   [t("结算日期","Settlement date"),t("操作","Operation"),t("方向","Direction"),t("金额 MYR","Amount MYR"),t("原始消费日期","Original date"),t("活动","Activity")],
   ...report.settlements.map(r=>[r.date,r.kind,r.direction,r.amountMinor/100,r.originalDate,r.activity]),[],
   [t("超额结算日期","Excess settlement date"),t("操作","Operation"),t("方向","Direction"),t("处理方式","Disposition"),t("超额 MYR","Excess MYR"),t("活动","Activity")],
@@ -202,7 +202,7 @@ export function v3ActivityReportTable(ctx,{activityId,first,last,zh=false}){
  const settlements=[];
  for(const e of ctx.model.debt.history)for(const a of e.allocations.filter(x=>keys.has(x.debtKey))){
   const d=debtByKey.get(a.debtKey);
-  settlements.push([e.date,ctx.names.get(d.contactId)??"",e.kind,d.direction,(e.kind==="reverse"?-a.minor:a.minor)/100,d.date]);
+  settlements.push([e.date,ctx.names.get(d.contactId)??"",e.kind,d.direction,(e.kind==="denominate"?0:e.kind==="reverse"?-a.minor:a.minor)/100,d.date]);
  }
  return [[t("活动结算报告","Activity settlement report"),all.activity.title],
   [t("原始消费范围","Original expense range"),first,last],[t("结算截至","Settlements through"),ctx.model.asOfDate],
@@ -214,7 +214,7 @@ export function v3ActivityReportTable(ctx,{activityId,first,last,zh=false}){
   ...ordinary.map(r=>{const w=r.sourceType==="wallet"?ctx.model.wallet.events.find(e=>e.operationId===r.sourceId):null;return [r.date,r.category,r.sourceType,r.minor/100,r.minor/100,r.minor/100,r.foreignCurrency??"",w?w.payload.foreignMinor/10**V3_FX_DIGITS[w.payload.currency]:"",w?"book-cost":""]; }),
   ...[...splitTransactions,...refundTransactions,...fxConfirmationTransactions].map(r=>[r.date,r.category,r.sourceType,r.billMinor/100,r.personalExpenseMinor/100,r.merchantPaidMinor/100,r.foreignCurrency??"",r.foreignTotalMinor==null?"":r.foreignTotalMinor/10**V3_FX_DIGITS[r.foreignCurrency],r.estimated?"estimated":r.sourceType==="fx-confirmation"?"actual-adjustment":""]),...entries.filter(e=>e.sourceType==="settlement-adjustment").map(e=>[e.date,e.category,e.sourceType,0,e.minor/100,0]),[],
   [t("联系人","Contact"),t("消费日期","Original date"),t("方向","Direction"),t("原债务 MYR","Original MYR"),t("已偿还 MYR","Repaid MYR"),t("剩余 MYR","Outstanding MYR")],
-  ...obligations.map(d=>[ctx.names.get(d.contactId)??"",d.date,d.direction,d.originalMinor/100,(d.cancelled?0:d.originalMinor-d.outstandingMinor)/100,d.outstandingMinor/100]),[],
+  ...obligations.map(d=>[ctx.names.get(d.contactId)??"",d.date,d.direction,d.originalMinor/100,(d.cancelled?0:d.originalMinor-d.outstandingMinor)/100,d.outstandingMinor/100,d.native?.currency??"",d.native?d.native.originalMinor/10**V3_FX_DIGITS[d.native.currency]:"",d.native?d.native.outstandingMinor/10**V3_FX_DIGITS[d.native.currency]:""]),[],
   [t("结算日期","Settlement date"),t("联系人","Contact"),t("操作","Operation"),t("方向","Direction"),t("金额 MYR","Amount MYR"),t("原始消费日期","Original date")],...settlements,[],
   [t("跨币种结算日期","FX settlement date"),t("联系人","Contact"),t("操作","Operation"),t("原币","Currency"),t("原币金额","Foreign amount"),t("约定汇率","Agreed rate"),t("抵偿本金 MYR","Principal MYR"),t("实际收付款 MYR","Actual MYR"),t("汇兑损益 MYR","FX gain/loss MYR")],
   ...fxEvents.map(r=>[r.date,ctx.names.get(r.contactId)??"",r.kind,r.currency,r.foreignMinor/10**V3_FX_DIGITS[r.currency],r.rate,r.principalMinor/100,r.actualMyrMinor/100,r.gainMinor/100]),...(fxScoped.length!==fxEvents.length?[[t("部分跨范围结算的完整金额已隐藏。","Full amounts of partly out-of-scope FX settlements withheld."),fxScoped.length-fxEvents.length]]:[])];
