@@ -25,8 +25,8 @@ function checkRows(rows,ownerId,key,cap){
   if(!r||r.user_id!==ownerId)throw Error("Cross-owner "+key+" source");
   const id=key==="monthRows"?r.month:r.id;
   if(typeof id!=="string"||!id||ids.has(id))throw Error("Invalid or duplicate "+key+" identity");
-  if(key==="records"||key==="transfers"){
-   if(!/^[1-9][0-9]*$/.test(id))throw Error("Invalid original record or transfer ID");
+  if(key==="records"){
+   if(!/^[1-9][0-9]*$/.test(id))throw Error("Invalid original record ID");
   }else if(key==="monthRows"){
    if(typeof id!=="string"||!/^\d{4}-(0[1-9]|1[0-2])$/.test(id))throw Error("Invalid budget month");
    requireCalendarDate(id+"-01");
