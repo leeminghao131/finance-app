@@ -14,6 +14,7 @@ import {validateClaimSnapshot} from "./financeClaims.js";
 import {validateV3SavedSplit} from "./financeV3SplitService.js";
 import {validateV3SavedDebtEvent} from "./financeV3DebtService.js";
 import {projectV3Splits,summarizeV3Projection} from "./financeV3LedgerProjection.js";
+import {decodeV3SplitMove} from "./financeV3SplitMove.js";
 import {replayV3DebtEvents,projectV3DebtNotifications} from "./financeV3DebtProjection.js";
 import {decodeV3DebtStateRow,projectV3DebtStates} from "./financeV3DebtState.js";
 import {decodeV3Receipt,validateV3Receipts} from "./financeV3Receipts.js";
@@ -21,7 +22,7 @@ import {decodeV3SettingsOperation,verifyV3SettingsHistory} from "./financeV3Sett
 import {decodeV3LegacyOperation,verifyV3LegacyHistory} from "./financeV3LegacyService.js";
 import {decodeV3RefundRow,verifyV3RefundHistory} from "./financeV3Refund.js";
 import {decodeV3FxConfirmation,verifyV3FxConfirmationHistory} from "./financeV3FxConfirmation.js";
-const arrays=["records","transfers","activities","activityLinks","claims","repayments","monthRows","contacts","splits","debtEvents","activityOperations","debtStates","receipts","settingsOperations","legacyOperations","refunds","fxConfirmations"];
+const arrays=["records","transfers","activities","activityLinks","claims","repayments","monthRows","contacts","splits","debtEvents","activityOperations","debtStates","receipts","settingsOperations","legacyOperations","refunds","fxConfirmations","splitMoves"];
 const settingsFields=["category_budgets","custom_options","version","forecast_plans","opening_balances","savings_goals","saved_filters","recurring_bills","review_state","account_checks"];
 function versioned(r){if(!Number.isSafeInteger(Number(r.version))||Number(r.version)<1)throw Error("Invalid source version");}
 function checkRows(rows,ownerId,key,cap){
@@ -90,15 +91,16 @@ export async function decodeV3AtomicSnapshot(raw,{ownerId,asOfDate,cryptoProvide
  const refunds=verifyV3RefundHistory(s.refunds.map(r=>decodeV3RefundRow(r,ownerId)),{ownerId,asOfDate,splits});
  const fxContext={ownerId,asOfDate,splits};
  const fxConfirmations=verifyV3FxConfirmationHistory(s.fxConfirmations.map(r=>decodeV3FxConfirmation(r,fxContext)),fxContext);
- const projection=projectV3Splits(splits,{ownerId,asOfDate,activities,refunds,fxConfirmations});
+ const splitMoves=s.splitMoves.map(r=>decodeV3SplitMove(r,ownerId));
+ const projection=projectV3Splits(splits,{ownerId,asOfDate,activities,refunds,fxConfirmations,splitMoves,debtEvents});
  const splitSummary=summarizeV3Projection(projection),originalDebt=replayV3DebtEvents(projection.obligations,debtEvents,{ownerId,asOfDate});
  const debtStates=s.debtStates.map(r=>decodeV3DebtStateRow(r,ownerId));
  const state=projectV3DebtStates(originalDebt.obligations,debtStates,ownerId),debt={...originalDebt,obligations:state.obligations};
  const notifications=projectV3DebtNotifications(debt.obligations,{ownerId,asOfDate,readRevisions:state.readRevisions});
  // Cross-table operation UUID collisions fail closed; journal uses one namespace.
- const ops=[...splits.map(r=>r.operationId),...debtEvents.map(r=>r.operationId),...activityOperations.map(r=>r.operationId),...debtStates.map(r=>r.operationId),...settingsOperations.map(r=>r.operationId),...legacyOperations.map(r=>r.operationId),...refunds.map(r=>r.operationId),...fxConfirmations.map(r=>r.operationId)];
+ const ops=[...splits.map(r=>r.operationId),...debtEvents.map(r=>r.operationId),...activityOperations.map(r=>r.operationId),...debtStates.map(r=>r.operationId),...settingsOperations.map(r=>r.operationId),...legacyOperations.map(r=>r.operationId),...refunds.map(r=>r.operationId),...fxConfirmations.map(r=>r.operationId),...splitMoves.map(r=>r.operationId)];
  if(new Set(ops).size!==ops.length)throw Error("Duplicate owner operation identity across authorities");
- return {authoritySchema:1,notificationAuthority:1,receiptAuthority:1,settingsAuthority:1,legacyOperationAuthority:1,refundAuthority:1,fxConfirmationAuthority:1,ownerId,asOfDate,legacy,contacts,activityOperations,splits,debtEvents,debtStates,receipts,settingsOperations,legacyOperations,refunds,fxConfirmations,projection,splitSummary,debt,notifications};
+ return {authoritySchema:1,notificationAuthority:1,receiptAuthority:1,settingsAuthority:1,legacyOperationAuthority:1,refundAuthority:1,fxConfirmationAuthority:1,splitMoveAuthority:1,ownerId,asOfDate,legacy,contacts,activityOperations,splits,debtEvents,debtStates,receipts,settingsOperations,legacyOperations,refunds,fxConfirmations,splitMoves,projection,splitSummary,debt,notifications};
 }
 export async function fetchV3AtomicSnapshotTest(client,{target,ownerId,asOfDate,cryptoProvider,onProgress}){
  v3Uuid(ownerId,"owner ID");requireCalendarDate(asOfDate);
