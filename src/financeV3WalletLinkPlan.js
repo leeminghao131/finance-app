@@ -8,6 +8,7 @@ import {deriveV3FxBill,V3_FX_DIGITS} from "./financeV3FxSplit.js";
 import {planV3NativeAllocations} from "./financeV3NativeDebt.js";
 import {projectV3Splits} from "./financeV3LedgerProjection.js";
 import {replayV3DebtEvents} from "./financeV3DebtProjection.js";
+import {verifyV3RefundHistory,v3RefundCapacity} from "./financeV3Refund.js";
 import {requireCalendarDate} from "./financeCalendar.js";
 import {v3Uuid} from "./financeV3Contacts.js";
 const MAX=99999999999999;
@@ -87,4 +88,35 @@ export function planV3WalletNativeSettlement({snapshot,ownerId,contactId,currenc
  const m=checkMovement(movement(before,foreignMinor,{date,direction:direction==="receivable"?"in":"out",incomingBookMinor:receiptBookMinor}));
  const gainMinor=signed(m.bookDeltaMinor-plan.receiveBookMinor+plan.payBookMinor);
  return {previewOnly:true,kind:"debt.wallet-settlement",ownerId,contactId,currency,date,direction,allowCrossActivity,rows:plan.rows,foreignMinor,receiveBookMinor:plan.receiveBookMinor,payBookMinor:plan.payBookMinor,wallet:m,realizedFxMinor:gainMinor,myrCashDeltaMinor:0,standaloneExpenseMinor:0};
+}
+
+// Merchant refunds received as foreign notes or a foreign wallet balance.
+// Initially only a return of cost (no refund FX excess) is supported. The
+// MYR allocation is an explicit book-cost reduction, not converted cash.
+export function planV3WalletMerchantRefund({snapshot,ownerId,splitId,refundId,currency,date,expectedWalletVersion,shares,confirmed}){
+ v3Uuid(splitId,"split ID");v3Uuid(refundId,"refund ID");
+ if(confirmed!==true||snapshot?.refundAuthority!==1||!Array.isArray(snapshot.refunds)||!Array.isArray(snapshot.splits))throw Error("Verified refund authority and confirmation required");
+ const before=opening(snapshot,{ownerId,currency,date,expectedWalletVersion});
+ const ctx={ownerId,asOfDate:snapshot.asOfDate,splits:snapshot.splits,fxConfirmations:snapshot.fxConfirmations??[]};
+ const history=verifyV3RefundHistory(snapshot.refunds,ctx);
+ const origin=snapshot.splits.find(s=>s.id===splitId);
+ if(!origin||origin.ownerId!==ownerId||origin.payload?.fx?.currency!==currency||date<origin.date||!origin.payload.participantIds.includes("self")||history.some(r=>r.refundId===refundId))throw Error("Wallet refund outside original bill or refund identity");
+ const prior=history.filter(r=>r.payload.splitId===splitId);
+ const limits=new Map(v3RefundCapacity(origin,prior,ctx.fxConfirmations,date).map(a=>[a.participantId,a]));
+ if(!Array.isArray(shares)||!shares.length||shares.length>200)throw Error("Explicit wallet refund shares required");
+ const ids=new Set(),rows=[];
+ for(const s of shares){
+  if(!exact(s,["participantId","foreignMinor","bookMinor"])||ids.has(s.participantId)||!positive(s.foreignMinor)||!positive(s.bookMinor))throw Error("Invalid or duplicate wallet refund share");
+  const cap=limits.get(s.participantId);
+  if(!cap||s.bookMinor>cap.remaining||s.foreignMinor>cap.foreignRemaining)throw Error("Wallet refund exceeds original participant share");
+  ids.add(s.participantId);rows.push({...s});
+ }
+ rows.sort((a,b)=>a.participantId<b.participantId?-1:a.participantId>b.participantId?1:0);
+ const foreignMinor=sum(rows.map(s=>s.foreignMinor)),bookMinor=sum(rows.map(s=>s.bookMinor));
+ const wallet=checkMovement(movement(before,foreignMinor,{date,direction:"in",incomingBookMinor:bookMinor}));
+ const personalExpenseMinor=-(rows.find(s=>s.participantId==="self")?.bookMinor??0)||0;
+ const obligations=rows.filter(s=>s.participantId!=="self").map(s=>({contactId:s.participantId,direction:"payable",minor:s.bookMinor}));
+ const payableMinor=sum(obligations.map(d=>d.minor));
+ if(wallet.bookDeltaMinor!==-personalExpenseMinor+payableMinor)throw Error("Wallet refund conservation failure");
+ return {previewOnly:true,kind:"refund.wallet-receipt",ownerId,splitId,refundId,date,currency,expectedRefundVersion:prior.length,foreignMinor,bookMinor,shares:rows,wallet,personalExpenseMinor,obligations,payableMinor,myrCashDeltaMinor:0,standaloneExpenseMinor:0};
 }
