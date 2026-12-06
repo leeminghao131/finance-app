@@ -75,6 +75,9 @@ export function buildV3DebtEvent(draft,{snapshot,ownerId,asOfDate}){
 // from a duplicate error or HTTP status. The server receipt includes full intent.
 export async function submitV3FrozenDebtEventTest(client,{target,ownerId,event}){
  const frozen=validateV3DebtEventEnvelope(event,ownerId);
+ // Batch authority is read/preview only until the independent TEST SQL guard
+ // and receipt regression gate pass. Do not dispatch an unimplemented writer.
+ if(frozen.native?.allocations)throw Error("Native batch persistence is not enabled");
  await verifyOwner(client,target,ownerId);
  const {data,error}=await client.rpc("finance_v3_append_debt_event",{p_payload:structuredClone(frozen)});
  if(error)throw error;
