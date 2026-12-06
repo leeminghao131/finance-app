@@ -62,6 +62,7 @@ const FinanceExcelExportPanel = React.lazy(() => import("./FinanceExcelExportPan
 // TEST-only V3 panels are deferred; Production retains the existing entry flow.
 const FinanceV3ReviewPanel = React.lazy(() => import("./FinanceV3ReviewPanel.jsx"));
 const FinanceV3SplitEditor = React.lazy(() => import("./FinanceV3SplitEditor.jsx"));
+const FinanceV3Workspace = React.lazy(() => import("./FinanceV3Workspace.jsx"));
 import { normalizeRecord, normalizeTransfer, toRecordPayload } from "./financeRecords.js";
 import { fetchFinanceSnapshot } from "./financeCloudService.js";
 import {loadSnapshotAfterWriteStability} from "./financeSnapshotReadGuard.js";
@@ -769,6 +770,7 @@ function FinanceVisualizerAppContent() {
   const [records, setRecords] = useState([]);
   const [v3Snapshot,setV3Snapshot]=useState(null);
   const [v3ReviewOpen,setV3ReviewOpen]=useState(false);
+  const [v3WorkspaceOpen,setV3WorkspaceOpen]=useState(false);
   const [v3SplitOpen,setV3SplitOpen]=useState(false);
   const v3ReviewTriggerRef=useRef(null),v3SplitTriggerRef=useRef(null);
   const v3ContactCreateIntentRef=useRef(null),v3DebtStateIntentRef=useRef(null);
@@ -976,7 +978,7 @@ function FinanceVisualizerAppContent() {
   }, []);
 
   useEffect(() => {
-    setV3Snapshot(null);setV3ReviewOpen(false);setV3SplitOpen(false);v3ContactCreateIntentRef.current=null;v3DebtStateIntentRef.current=null;setV3SelectedDebtKey(null);setV3DebtOpenRequest(0);
+    setV3Snapshot(null);setV3ReviewOpen(false);setV3WorkspaceOpen(false);setV3SplitOpen(false);v3ContactCreateIntentRef.current=null;v3DebtStateIntentRef.current=null;setV3SelectedDebtKey(null);setV3DebtOpenRequest(0);
     if (user) {
       liveUserIdRef.current = user.id;
       setVerifiedDataOwnerId(null);
@@ -2650,11 +2652,11 @@ async function addRecord(e) {
 const currentV3=isTestEnvironment&&v3Snapshot?.ownerId===user?.id?v3Snapshot:null;
 const v3NeedsUnifiedView=!!currentV3&&(currentV3.splits.length>0||currentV3.debtEvents.length>0||currentV3.activityOperations.length>0||currentV3.legacy.activities.some(a=>a.status==="planned"||a.plannedMonth!=null)||[...currentV3.legacy.records,...currentV3.legacy.deletedRecords].some(r=>!Number.isSafeInteger(Number(r.id))||String(Number(r.id))!==String(r.id)));
 if(isTestEnvironment&&!currentV3)return <FinanceCosmicLoadingScreen phase="waiting" status="Verified TEST snapshot required" onRetry={()=>loadCloudData()} onSignOut={signOut} isTestEnvironment/>;
-if(v3NeedsUnifiedView)return <div className="mh-ui mh-cosmic-pilot min-h-screen bg-slate-50 p-3 text-slate-900 sm:p-6">
+if(isTestEnvironment&&currentV3&&(v3NeedsUnifiedView||v3WorkspaceOpen))return <div className="mh-ui mh-cosmic-pilot min-h-screen bg-slate-50 p-3 text-slate-900 sm:p-6">
   <FinanceStage2Hub asOfDate={currentV3.asOfDate} disabled={dataLoading} debtNotifications={(currentV3.notifications??[]).map(n=>({...n,key:n.id.slice(5),contactName:currentV3.contacts.find(c=>c.id===n.contactId)?.name??"—",extra:"RM "+(n.outstandingMinor/100).toFixed(2)+" · "+(currentV3.legacy.activities.find(a=>a.id===n.activityId)?.title??"—")}))} onOpenDebt={key=>{setV3SelectedDebtKey(key);setV3DebtOpenRequest(n=>n+1);}}/>
   <div className="mx-auto max-w-7xl space-y-4">
-    <header className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-slate-900 px-4 py-3 text-white"><b>MH Finance · TEST</b><div className="flex gap-2"><FinanceLanguageButton compactOnMobile/><button type="button" onClick={()=>loadCloudData()} disabled={dataLoading}>{isChinese?"重新核对":"Refresh"}</button><button type="button" onClick={signOut}>{isChinese?"退出登录":"Sign out"}</button></div></header>
-    {dataLoading&&<p role="status">{isChinese?"正在重新核对账本…":"Rechecking ledger…"}</p>}<div hidden={dataLoading}><React.Suspense fallback={<div role="status">Loading...</div>}><FinanceV3ReviewPanel key={user.id} snapshot={currentV3} disabled={dataLoading} guarded selectedDebtKey={v3SelectedDebtKey} debtOpenRequest={v3DebtOpenRequest} onChangeDebtState={changeV3DebtStateFromUI} ownerIsCurrent={()=>liveUserIdRef.current===user.id} onCreateContact={createV3ContactFromUI} onChangeContact={changeV3ContactFromUI} receiptActions={{upload:uploadV3ReceiptFromUI,download:downloadV3ReceiptFromUI,archive:archiveV3ReceiptFromUI}}/></React.Suspense></div>
+    <header className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-slate-900 px-4 py-3 text-white"><b>MH Finance · TEST</b><FinanceLanguageButton compactOnMobile/></header>
+    {dataLoading&&<p role="status">{isChinese?"正在重新核对账本…":"Rechecking ledger…"}</p>}<React.Suspense fallback={<div role="status">Loading...</div>}><FinanceV3Workspace key={user.id} client={supabase} snapshot={currentV3} disabled={dataLoading} categories={expenseCategoryOptions} methods={expenseMethodOptions} selectedDebtKey={v3SelectedDebtKey} debtOpenRequest={v3DebtOpenRequest} onRefresh={async()=>{markLedgerWriteConfirmed();return (await loadCloudData({background:true}))?.v3;}} onSignOut={signOut} ownerIsCurrent={()=>liveUserIdRef.current===user.id} onCreateContact={createV3ContactFromUI} onChangeContact={changeV3ContactFromUI} receiptActions={{upload:uploadV3ReceiptFromUI,download:downloadV3ReceiptFromUI,archive:archiveV3ReceiptFromUI}}/></React.Suspense>
   </div>
 </div>;
 const balanceAlertLimitLabel = "RM" + Number(balanceLimit || 1500).toLocaleString("en-MY", { maximumFractionDigits: 2 });
@@ -2793,6 +2795,7 @@ return (
           <div className="rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-900">
             <span className="mr-2">🧪 TEST MODE / 测试环境</span>
             Only fake transactions. This development build cannot connect to the production database.
+            {currentV3&&<button type="button" className="ml-3 min-h-11 rounded-xl border border-amber-600 px-3 py-2" disabled={dataLoading} onClick={()=>{if(localizedFinanceConfirm(isChinese?"进入独立 V3 TEST 工作区？仅使用虚构数据，旧版写入将暂时隔离。":"Enter isolated V3 TEST workspace? Use fictional data only; legacy writers will be isolated."))setV3WorkspaceOpen(true);}}>{isChinese?"V3 独立开发工作区":"V3 isolated development workspace"}</button>}
             {currentV3&&<button ref={v3ReviewTriggerRef} type="button" className="ml-3 min-h-11 rounded-xl border border-amber-600 px-3 py-2" disabled={dataLoading} onClick={()=>setV3ReviewOpen(true)}>{isChinese?"V3 内部核对 / 联系人":"V3 internal review / contacts"}</button>}
           </div>
         )}
