@@ -1,9 +1,6 @@
 // V3 Phase 2 read-only integration boundary. TEST only; no legacy UI or writers.
 // Two matching complete reads detect observed drift, NOT an atomic SQL snapshot.
-import {FINANCE_TEST_PROJECT_URL} from "./financeSupabaseTarget.js";
-import {fetchFinanceSnapshot} from "./financeCloudService.js";
-import {loadV3SplitsTest} from "./financeV3SplitService.js";
-import {loadV3DebtEventsTest} from "./financeV3DebtService.js";
+import {fetchV3AtomicSnapshotTest} from "./financeV3AtomicSnapshot.js";
 import {replayV3DebtEvents} from "./financeV3DebtProjection.js";
 import {projectV3Splits,summarizeV3Projection} from "./financeV3LedgerProjection.js";
 import {requireCalendarDate} from "./financeCalendar.js";
@@ -26,7 +23,7 @@ function canonical(value){
 }
 function inspectSources(legacy,splits,debtEvents,context){
  requireLegacySnapshot(legacy);
- const projection=projectV3Splits(splits,context);
+ const projection=projectV3Splits(splits,{...context,activities:legacy.activities});
  const splitSummary=summarizeV3Projection(projection);
  const debt=replayV3DebtEvents(projection.obligations,debtEvents,context);
  // Keep source arrays distinct; never manufacture a legacy Record or ID.
@@ -55,17 +52,7 @@ export async function readStableV3UnifiedSnapshot({ownerId,asOfDate,verifyOwner,
  }
  throw Error("Finance snapshot changed during V3 synchronization; totals are withheld.");
 }
-export async function fetchV3UnifiedSnapshotTest(client,{target,ownerId,asOfDate,onProgress,cryptoProvider}){
- async function verifyOwner(){
-   if(target!=="test"||client?.supabaseUrl!==FINANCE_TEST_PROJECT_URL)throw Error("V3 unified reads are TEST only");
-   const {data,error}=await client.auth.getUser();
-   if(error)throw error;
-   if(data?.user?.id!==ownerId)throw Error("V3 finance snapshot owner not authenticated");
- }
- return readStableV3UnifiedSnapshot({
-   ownerId,asOfDate,verifyOwner,
-   readLegacy:()=>fetchFinanceSnapshot(client,ownerId,onProgress),
-   readSplits:()=>loadV3SplitsTest(client,{target,ownerId,cryptoProvider}),
-   readDebtEvents:()=>loadV3DebtEventsTest(client,{target,ownerId,onProgress})
- });
+// Active V3 path: no weaker multi-query fallback when the RPC fails.
+export async function fetchV3UnifiedSnapshotTest(client,options){
+ return fetchV3AtomicSnapshotTest(client,options);
 }
