@@ -61,11 +61,12 @@ export default function FinanceStage2Hub({
   ];
   // Only overdue bills and unconfirmed anomalous transactions trigger notifications.
   // Method discrepancies are handled on demand via the left-side Balance Check drawer.
-  const firstOfType=["debt","claim","bill","review"]
+  const firstOfType=["claim","bill","review"]
     .map(type=>alerts.find(item=>item.type===type)).filter(Boolean);
   const prioritized=[...firstOfType,
     ...alerts.filter(item=>!firstOfType.includes(item))];
-  const alertCount=alerts.filter(x=>x.type!=="debt"||x.unread).length;
+  const alertCount=alerts.length;
+  const unreadCount=alerts.filter(x=>x.type!=="debt"||x.unread).length;
   const debtCount=debtNotifications.length;
   const alertIcon=item=>item.type==="debt"?"↔":item.type==="bill"?"🗓️":item.type==="claim"?"🧾":"🔎";
   const alertTitle=item=>item.type==="debt"?(item.direction==="receivable"?t("朋友欠我","Receivable"):t("我欠朋友","Payable")):item.type==="bill"?t("账单到期提醒","Bill due"):item.type==="claim"?t("等待报销","Claim outstanding"):t("交易待确认","Review transaction");
@@ -126,8 +127,8 @@ export default function FinanceStage2Hub({
             setMenu(value=>!value);
           else setMenu(true);
         }} className="mh-stage2-notifications__bell">
-        <FinanceNotificationEmblem active={alertCount>0||debtCount>0} />
-        {alertCount>0&&<span className="mh-stage2-notifications__count">{alertCount>99?"99+":alertCount}</span>}
+        <FinanceNotificationEmblem active={alertCount>0} />
+        {unreadCount>0&&<span className="mh-stage2-notifications__count">{unreadCount>99?"99+":unreadCount}</span>}
       </button>
       {menu&&<div className="mh-stage2-notifications__menu"
         onPointerEnter={event=>{if(isDesktopHover(event))cancelHoverClose();}}
