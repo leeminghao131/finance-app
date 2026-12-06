@@ -505,3 +505,32 @@ test("Saved wallet debt payment and receipt change assets only, and reverse exac
  j=await confirmV3OfflineOperation(claim.journal,{id:payment.operationId,leaseId:id(970),receipt:{status:"committed",ownerId,id:payment.id,operationId:payment.operationId,sequence:payment.sequence,payload:payment},cryptoProvider:webcrypto});
  j=reconcileV3OfflineSnapshot(j,paid);assert.equal(inspectV3OfflineQueue(j).hasUnconfirmed,false);
 });
+
+import {buildV3SplitChange,verifyV3SplitChangeReceipt,activeV3Splits} from "../src/financeV3SplitChange.js";
+test("MYR split edit, recycle bin and restore preserve immutable history and reconcile financial totals",async()=>{
+ const s={...snapshot({...base,currency:"MYR"}),splitChangeAuthority:1,splitChanges:[]},before=deriveV3ReportContext(s),original=structuredClone(s);
+ function apply(state,kind,operationId,replacement=null){
+  const p=buildV3SplitChange({snapshot:state,splitId:s.splits[0].id,operationId,kind,replacement});
+  const ack=verifyV3SplitChangeReceipt(p,{status:"committed",ownerId,operationId,splitId:p.splitId,version:p.expectedVersion+1,payload:p},ownerId);
+  return {p,ack,snapshot:{...state,splitChanges:[...state.splitChanges,ack]}};
+ }
+ const v=apply(s,"split.void",id(980)),deleted=deriveV3ReportContext(v.snapshot);
+ assert.equal(deleted.model.personal.expenseMinor,0);assert.equal(deleted.model.totalBalanceMinor,before.model.totalBalanceMinor+6000);
+ assert.equal(deleted.model.debtSummary.receivableMinor,0);assert.equal(deleted.model.debtSummary.payableMinor,0);
+ assert.equal(activeV3Splits(v.snapshot).length,0);
+ const restored=apply(v.snapshot,"split.restore",id(981)),rest=deriveV3ReportContext(restored.snapshot);
+ assert.equal(rest.model.personal.expenseMinor,before.model.personal.expenseMinor);assert.equal(rest.model.totalBalanceMinor,before.model.totalBalanceMinor);
+ const replacement=build({...base,currency:"MYR",splitId:id(982),operationId:id(983),amount:"80",payments:[{id:id(984),payerId:"self",methodId:"BANK",amount:"80"}],funding:{[id(984)]:{self:"40",[friend]:"40"}}});
+ const e=apply(restored.snapshot,"split.replace",id(985),replacement);
+ const row={sourceType:"split",id:replacement.payload.splitId,operationId:replacement.operationId,ownerId,version:1,date:replacement.payload.date,payload:replacement.payload,computed:replacement.computed};
+ assert.throws(()=>deriveV3ReportContext(e.snapshot),/Missing exact replacement/);
+ const next={...e.snapshot,splits:[...s.splits,row]},ctx=deriveV3ReportContext(next);
+ assert.equal(ctx.model.personal.expenseMinor,4000);assert.equal(ctx.model.debtSummary.receivableMinor,4000);assert.equal(ctx.model.debtSummary.payableMinor,0);
+ assert.equal(ctx.model.totalBalanceMinor,before.model.totalBalanceMinor-2000);assert.equal(activeV3Splits(next)[0].id,row.id);
+ assert.deepEqual(s,original);
+ let j=createV3OfflineJournal({ownerId,confirmedSnapshot:restored.snapshot});
+ j=await enqueueV3OfflineOperation(j,{kind:e.p.kind,id:e.p.operationId,intent:e.p,cryptoProvider:webcrypto});
+ const claim=claimV3OfflineOperation(j,{leaseId:id(986),now:Date.parse(stamp)});
+ j=await confirmV3OfflineOperation(claim.journal,{id:e.p.operationId,leaseId:id(986),receipt:e.ack,cryptoProvider:webcrypto});
+ j=reconcileV3OfflineSnapshot(j,next);assert.equal(inspectV3OfflineQueue(j).hasUnconfirmed,false);
+});
