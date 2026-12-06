@@ -467,3 +467,41 @@ test("Foreign wallet refund credits only wallet assets, reverses personal cost o
  j=await confirmV3OfflineOperation(claim.journal,{id:p.operationId,leaseId:id(950),receipt:a.ack,cryptoProvider:webcrypto});
  j=reconcileV3OfflineSnapshot(j,next);assert.equal(inspectV3OfflineQueue(j).hasUnconfirmed,false);
 });
+
+test("Saved wallet debt payment and receipt change assets only, and reverse exactly",async()=>{
+ const {s,rec,pay}=walletDebtStart(),before=deriveV3ReportContext(s);
+ const append=(state,event,qty)=>{
+  const w=walletEvent(state,{operationId:event.id,kind:event.cashMinor>0?"wallet.debt-in":"wallet.debt-out",date:event.date,foreignMinor:qty,myrMinor:Math.abs(event.cashMinor),method:null,category:null,note:"Linked debt: "+event.id});
+  return {...w.snapshot,debtEvents:[...state.debtEvents,event]};
+ };
+ const payment=nativeDraft(s,"native-settlement",{nativeDebtKey:pay.key,nativeAmount:"20",method:"WALLET:CNY"});
+ assert.equal(payment.cashMinor,-1240);assert.deepEqual(payment.walletFunding,{expectedVersion:2});
+ const paid=append(s,payment,2000),pc=deriveV3ReportContext(paid);
+ assert.equal(pc.model.totalBalanceMinor,before.model.totalBalanceMinor);
+ assert.equal(pc.model.personal.expenseMinor,before.model.personal.expenseMinor);
+ assert.equal(pc.model.wallet.bookCostMinor,before.model.wallet.bookCostMinor-1240);
+ assert.equal(pc.model.debtSummary.payableMinor,before.model.debtSummary.payableMinor-1200);
+ assert.equal(pc.model.settlementFxGainMinor,-40);
+ const rev=nativeDraft(paid,"reverse",{reversesEventId:payment.id}),restored=append(paid,rev,2000);
+ assert.equal(deriveV3ReportContext(restored).model.wallet.bookCostMinor,before.model.wallet.bookCostMinor);
+ assert.equal(deriveV3ReportContext(restored).model.settlementFxGainMinor,0);
+ const receipt=nativeDraft(restored,"native-settlement",{nativeDebtKey:rec.key,nativeAmount:"10",nativeMyrAmount:"6.50",method:"WALLET:CNY"});
+ const received=append(restored,receipt,1000),rc=deriveV3ReportContext(received);
+ assert.equal(rc.model.wallet.bookCostMinor,before.model.wallet.bookCostMinor+650);
+ assert.equal(rc.model.debtSummary.receivableMinor,before.model.debtSummary.receivableMinor-600);
+ assert.equal(rc.model.settlementFxGainMinor,50);
+ assert.equal(rc.model.totalBalanceMinor,before.model.totalBalanceMinor);
+ assert.equal(v3CalendarMonth(rc,"2026-12").daily.find(d=>d.date===receipt.date).cashSen,v3CalendarMonth(before,"2026-12").daily.find(d=>d.date===receipt.date).cashSen);
+ assert.throws(()=>deriveV3ReportContext({...received,walletEvents:restored.walletEvents}),/Missing or mismatched atomic wallet debt/);
+ const later=walletEvent(received,{date:"2026-12-05"}).snapshot;
+ assert.throws(()=>nativeDraft(later,"reverse",{date:"2026-12-05",reversesEventId:receipt.id}),/Reverse later wallet movements/);
+ const receiptReverse=nativeDraft(received,"reverse",{reversesEventId:receipt.id}),end=deriveV3ReportContext(append(received,receiptReverse,1000));
+ assert.equal(end.model.wallet.bookCostMinor,before.model.wallet.bookCostMinor);
+ assert.equal(end.model.wallet.wallets[0].foreignMinor,before.model.wallet.wallets[0].foreignMinor);
+ assert.equal(end.model.settlementFxGainMinor,0);
+ let j=createV3OfflineJournal({ownerId,confirmedSnapshot:s});
+ j=await enqueueV3OfflineOperation(j,{kind:"debt.append",id:payment.operationId,intent:payment,cryptoProvider:webcrypto});
+ const claim=claimV3OfflineOperation(j,{leaseId:id(970),now:Date.parse(stamp)});
+ j=await confirmV3OfflineOperation(claim.journal,{id:payment.operationId,leaseId:id(970),receipt:{status:"committed",ownerId,id:payment.id,operationId:payment.operationId,sequence:payment.sequence,payload:payment},cryptoProvider:webcrypto});
+ j=reconcileV3OfflineSnapshot(j,paid);assert.equal(inspectV3OfflineQueue(j).hasUnconfirmed,false);
+});
