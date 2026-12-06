@@ -2,7 +2,8 @@
 // The immutable intent and confirmed snapshot belong in ONE encrypted CAS record.
 // Legacy writers, optimistic financial projection, and browser lifecycle integration
 // are separate gates; this module never invokes a server or writes localStorage.
-import {v3Uuid} from "./financeV3Contacts.js";
+import {v3Uuid,validateV3Contacts} from "./financeV3Contacts.js";
+import {verifyV3ActivityReceipt} from "./financeV3ActivityService.js";
 import {requireCalendarDate} from "./financeCalendar.js";
 import {projectV3Splits} from "./financeV3LedgerProjection.js";
 import {replayV3DebtEvents} from "./financeV3DebtProjection.js";
@@ -26,6 +27,18 @@ function verifySnapshot(s,ownerId){
  const projection=projectV3Splits(s.splits,{ownerId,asOfDate:s.asOfDate,activities:s.legacy.activities});
  replayV3DebtEvents(projection.obligations,s.debtEvents,{ownerId,asOfDate:s.asOfDate});
  const ops=new Map();
+ if(s.authoritySchema===1){
+  const contacts=validateV3Contacts(s.contacts,ownerId);
+  if(!Array.isArray(s.activityOperations))throw Error("Complete Activity operation history required");
+  for(const op of s.activityOperations){
+   const receipt=verifyV3ActivityReceipt(op.payload,op,{ownerId,contacts});
+   const a=s.legacy.activities.find(x=>x.id===receipt.activityId&&x.userId===ownerId);
+   if(!a||a.version<Number(receipt.result.version)||ops.has(receipt.operationId))throw Error("Invalid Activity operation history");
+   ops.set(receipt.operationId,{kind:receipt.payload.kind,intent:receipt.payload,entityId:receipt.activityId});
+  }
+  const contactIds=new Set(contacts.map(c=>c.id));
+  for(const row of s.splits)if(row.payload.participantIds.some(id=>id!=="self"&&!contactIds.has(id)))throw Error("Split participant missing from owner contacts");
+ }else if(s.authoritySchema!==undefined)throw Error("Unknown offline snapshot authority schema");
  for(const row of s.splits){
   if(row.ownerId!==ownerId||row.sourceType!=="split"||row.payload?.ownerId!==ownerId||row.payload?.splitId!==row.id)throw Error("Invalid confirmed split owner");
   const id=v3Uuid(row.operationId,"split operation ID");
@@ -145,6 +158,7 @@ export function retryV3FailedOperation(journal,id){
 export function reconcileV3OfflineSnapshot(journal,confirmedSnapshot,{syncedAt=null}={}){
  const j=structuredClone(validateV3OfflineJournal(journal,journal.ownerId)),old=verifySnapshot(j.confirmedSnapshot,j.ownerId),next=verifySnapshot(confirmedSnapshot,j.ownerId);
  for(const [id,prior] of old){const found=next.get(id);if(!found||!same(found,prior))throw Error("Confirmed immutable history regressed");}
+ if(j.confirmedSnapshot.authoritySchema===1&&confirmedSnapshot.authoritySchema!==1)throw Error("Confirmed atomic snapshot cannot regress to older authority");
  if(confirmedSnapshot.asOfDate<j.confirmedSnapshot.asOfDate)throw Error("Confirmed snapshot date regressed");
  if(syncedAt!==null){if(!Number.isSafeInteger(syncedAt)||syncedAt<=0||(j.lastSyncAt!==null&&syncedAt<j.lastSyncAt))throw Error("Invalid synchronization timestamp");j.lastSyncAt=syncedAt;}
  j.confirmedSnapshot=authorityOnly(confirmedSnapshot);
@@ -166,6 +180,7 @@ export function assertV3OfflineJournalTransition(before,after){
  validateV3OfflineJournal(before,ownerId);validateV3OfflineJournal(after,ownerId);
  const old=verifySnapshot(before.confirmedSnapshot,ownerId),next=verifySnapshot(after.confirmedSnapshot,ownerId);
  for(const [id,row] of old)if(!next.has(id)||!same(next.get(id),row))throw Error("Confirmed immutable history regressed");
+ if(before.confirmedSnapshot.authoritySchema===1&&after.confirmedSnapshot.authoritySchema!==1)throw Error("Confirmed atomic snapshot cannot regress to older authority");
  if(after.confirmedSnapshot.asOfDate<before.confirmedSnapshot.asOfDate||(before.lastSyncAt!==null&&(after.lastSyncAt===null||after.lastSyncAt<before.lastSyncAt)))throw Error("Confirmed snapshot chronology regressed");
  if(after.operations.length<before.operations.length)throw Error("Offline operation history cannot be discarded");
  const fields=o=>({ownerId:o.ownerId,id:o.id,kind:o.kind,intent:o.intent,fingerprint:o.fingerprint,dependencies:o.dependencies});
