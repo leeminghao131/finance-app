@@ -104,3 +104,38 @@ test("V3 new split command freezes explicit, auto or exclude Activity selection 
  assert.equal(exclude.activityId,null);assert.equal(exclude.activityVersion,null);
  assert.throws(()=>buildV3SplitCreateCommand(draft,{...context,activities:[]}),/not available/);
 });
+
+test("Receipt and reminder authority is independent of balances and survives offline snapshot reconciliation",async()=>{
+ const {buildV3DebtStateCommand,submitV3DebtStateTest}=await import("../src/financeV3DebtState.js");
+ const x=await raw(),initial=await decodeV3AtomicSnapshot(x,ctx),debt=initial.debt.obligations[0];
+ const options={snapshot:initial,debtKey:debt.key,operationId:uid(80),dueDate:"2026-12-05"};
+ const cmd=buildV3DebtStateCommand(options);
+ const row=p=>({id:p.operationId,user_id:ownerId,debt_key:p.debtKey,payload:p,version:p.expectedVersion+1,created_at:stamp});
+ x.sources.debtStates=[row(cmd)];x.counts.debtStates=1;
+ const attachment={id:uid(81),user_id:ownerId,source_type:"record",source_id:record.id,object_path:ownerId+"/"+uid(81)+"/receipt.jpg",sha256:"a".repeat(64),size_bytes:512,status:"pending",version:1,created_at:stamp,updated_at:stamp};
+ x.sources.receipts=[attachment];x.counts.receipts=1;
+ const p=await decodeV3AtomicSnapshot(x,ctx),n=p.notifications[0];
+ assert.equal(p.receipts[0].sourceId,record.id);assert.equal(p.receipts[0].status,"pending");
+ assert.equal(n.overdue,true);assert.equal(n.unread,true);
+ assert.equal(p.debt.obligations[0].outstandingMinor,debt.outstandingMinor);assert.deepEqual(p.splitSummary,initial.splitSummary);
+ const read=buildV3DebtStateCommand({snapshot:p,debtKey:debt.key,operationId:uid(82),readRevision:n.revision});
+ assert.equal(read.dueDate,"2026-12-05");assert.equal(read.expectedVersion,1);
+ x.sources.debtStates.push(row(read));x.counts.debtStates++;
+ x.sources.receipts[0]={...attachment,status:"archived",version:2};
+ const next=await decodeV3AtomicSnapshot(x,ctx);assert.equal(next.notifications[0].unread,false);
+ const j=createV3OfflineJournal({ownerId,confirmedSnapshot:p});
+ const reconciled=reconcileV3OfflineSnapshot(j,next);
+ assert.equal(reconciled.confirmedSnapshot.receipts[0].status,"archived");
+ assert.equal(reconciled.confirmedSnapshot.debtStates.length,2);
+ assert.throws(()=>reconcileV3OfflineSnapshot(reconciled,p),/regress/);
+ const clear=buildV3DebtStateCommand({snapshot:next,debtKey:debt.key,operationId:uid(83),dueDate:null});
+ x.sources.debtStates.push(row(clear));x.counts.debtStates++;
+ const cleared=await decodeV3AtomicSnapshot(x,ctx);assert.equal(cleared.debt.obligations[0].dueDate,null);
+ assert.equal(cleared.notifications[0].overdue,false);
+ x.sources.receipts[0].source_id="9007199254740992";
+ await assert.rejects(decodeV3AtomicSnapshot(x,ctx),/source missing/);
+ let calls=0;
+ const c={supabaseUrl:FINANCE_TEST_PROJECT_URL,auth:{getUser:async()=>({data:{user:{id:ownerId}}})},rpc:async(name,args)=>{calls++;assert.equal(name,"finance_v3_apply_debt_state");assert.deepEqual(args,{p_payload:cmd});return {data:{status:"committed",ownerId,operationId:cmd.operationId,debtKey:cmd.debtKey,version:1,payload:cmd}};}};
+ await assert.rejects(submitV3DebtStateTest(c,{target:"production",ownerId,command:cmd}),/TEST only/);
+ assert.equal(calls,0);assert.equal((await submitV3DebtStateTest(c,{target:"test",ownerId,command:cmd})).version,1);
+});
