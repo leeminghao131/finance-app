@@ -6,6 +6,7 @@ import {v3Uuid} from "./financeV3Contacts.js";
 import {projectV3Splits} from "./financeV3LedgerProjection.js";
 import {replayV3DebtEvents} from "./financeV3DebtProjection.js";
 import {validateV3SettlementExcess} from "./financeV3SettlementExcess.js";
+import {validateV3SettlementFx} from "./financeV3SettlementFx.js";
 const TABLE="finance_v3_debt_events",COLS="id,user_id,operation_id,sequence,event_date,payload,created_at";
 const MAX=99999999999999;
 const eventKeys=["id","operationId","sequence","ownerId","contactId","date","currency","kind","direction","method","cashMinor","allocations","allowCrossActivity","reversesEventId"];
@@ -26,9 +27,9 @@ async function verifyOwner(client,target,ownerId){
 }
 export function validateV3DebtEventEnvelope(event,ownerId){
  v3Uuid(ownerId,"owner ID");
- if(!(exactKeys(event,eventKeys)||exactKeys(event,[...eventKeys,"excess"]))||event.ownerId!==ownerId||event.currency!=="MYR"||typeof event.allowCrossActivity!=="boolean")throw Error("Invalid debt event envelope or owner");
+ if(!(exactKeys(event,eventKeys)||exactKeys(event,[...eventKeys,"excess"])||exactKeys(event,[...eventKeys,"fx"]))||event.ownerId!==ownerId||event.currency!=="MYR"||typeof event.allowCrossActivity!=="boolean")throw Error("Invalid debt event envelope or owner");
  v3Uuid(event.id,"event ID");v3Uuid(event.operationId,"operation ID");v3Uuid(event.contactId,"contact ID");
- validateV3SettlementExcess(event);
+ validateV3SettlementExcess(event);validateV3SettlementFx(event);
  positive(event.sequence,"event sequence");requireCalendarDate(event.date);
  if(!Number.isSafeInteger(event.cashMinor)||Math.abs(event.cashMinor)>MAX)throw Error("Invalid settlement cash");
  if(!["settlement","offset","reverse"].includes(event.kind))throw Error("Unsupported debt event");
