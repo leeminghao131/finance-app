@@ -72,7 +72,7 @@ export function suggestV3DraftFunding(draft){
 export function buildV3DraftPreview(draft,context){
  if(draft.currency!=="MYR"&&!draft.fx)throw Error("Foreign currency requires explicit quote and payment cost");
  const {totalMinor,rule}=v3DraftAllocations(draft),payments=paymentRows(draft),funding=[];
- const walletPayments=payments.filter(p=>p.methodId==="WALLET:"+draft.currency);
+ const walletPayments=context.methodIds.includes("WALLET:"+draft.currency)?[]:payments.filter(p=>p.methodId==="WALLET:"+draft.currency);
  let walletFunding=null,walletBookMinor=null;
  if(walletPayments.length){
   const s=context.snapshot;
