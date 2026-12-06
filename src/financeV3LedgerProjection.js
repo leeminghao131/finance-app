@@ -1,0 +1,62 @@
+// V3 typed ledger projections. Read-only foundation, not yet consumed by legacy UI.
+// A split is NEVER a record. Consumption, merchant cash and obligations are distinct.
+import {requireCalendarDate} from "./financeCalendar.js";
+import {v3Uuid} from "./financeV3Contacts.js";
+import {previewV3Split} from "./financeV3SplitCore.js";
+const safe=(n,label)=>{if(!Number.isSafeInteger(n))throw Error(label+" exceeds integer precision");return n===0?0:n;};
+const sum=(rows,get)=>rows.reduce((s,r)=>safe(s+get(r),"Ledger total"),0);
+const key=(sourceType,id,...parts)=>[sourceType,id,...parts].map(encodeURIComponent).join(":");
+export function projectV3Splits(splits,{ownerId,asOfDate}){
+ v3Uuid(ownerId,"owner ID");requireCalendarDate(asOfDate);
+ if(!Array.isArray(splits))throw Error("Complete split snapshot required");
+ const ids=new Set(),ops=new Set(),transactions=[],personalEntries=[],cashMovements=[],obligations=[];
+ for(const row of splits){
+  const p=row?.payload;
+  if(row?.sourceType!=="split"||row.ownerId!==ownerId||row.version!==1||p?.ownerId!==ownerId||p.splitId!==row.id||p.currency!=="MYR"||p.date!==row.date||p.selfId!=="self"||p.activityId!=null)throw Error("Unverified split authority");
+  v3Uuid(row.id,"split ID");v3Uuid(row.operationId,"operation ID");requireCalendarDate(row.date);
+  if(ids.has(row.id)||ops.has(row.operationId))throw Error("Duplicate split authority");
+  ids.add(row.id);ops.add(row.operationId);
+  const result=previewV3Split(p);
+  if(!row.computed||row.computed.personalExpenseMinor!==result.personalExpenseMinor||row.computed.selfMerchantPaidMinor!==result.selfMerchantPaidMinor||row.computed.receivableMinor!==result.receivableMinor||row.computed.payableMinor!==result.payableMinor)throw Error("Unverified split totals");
+  if(row.date>asOfDate)continue;
+  const source={sourceType:"split",sourceId:row.id,ownerId,date:row.date,currency:"MYR"};
+  const record={...source,key:key("split",row.id),category:p.category,note:p.note,personalExpenseMinor:result.personalExpenseMinor,
+    billMinor:p.totalMinor,merchantPaidMinor:result.selfMerchantPaidMinor,receivableMinor:result.receivableMinor,payableMinor:result.payableMinor,version:1,activityId:null};
+  transactions.push(record);
+  if(result.personalExpenseMinor>0)personalEntries.push({...source,key:key("split",row.id,"expense"),kind:"expense",minor:result.personalExpenseMinor,category:p.category,note:p.note,activityId:null});
+  // Keep each payment source separately auditable; method aggregation is downstream.
+  for(const payment of p.payments.filter(x=>x.payerId==="self")){
+   cashMovements.push({...source,key:key("split",row.id,"payment",payment.id),paymentId:payment.id,kind:"merchant-payment",method:payment.methodId,minor:-payment.minor});
+  }
+  for(const debt of result.obligations)obligations.push({...source,key:key("split",row.id,"debt",debt.contactId,debt.direction),contactId:debt.contactId,direction:debt.direction,originalMinor:debt.minor,outstandingMinor:debt.minor,activityId:null,dueDate:null});
+ }
+ return {transactions,personalEntries,cashMovements,obligations};
+}
+export function summarizeV3Projection(projection){
+ if(!projection||!Array.isArray(projection.personalEntries)||!Array.isArray(projection.cashMovements)||!Array.isArray(projection.obligations))throw Error("Complete split projection required");
+ const expenseMinor=sum(projection.personalEntries,x=>x.minor);
+ const cashMinor=sum(projection.cashMovements,x=>x.minor);
+ const receivableMinor=sum(projection.obligations.filter(x=>x.direction==="receivable"),x=>x.outstandingMinor);
+ const payableMinor=sum(projection.obligations.filter(x=>x.direction==="payable"),x=>x.outstandingMinor);
+ if(-cashMinor!==safe(expenseMinor+receivableMinor-payableMinor,"Conservation"))throw Error("Split projection conservation failure");
+ return {expenseMinor,cashMinor,receivableMinor,payableMinor,incomeMinor:0};
+}
+// Explicit actual-cash adjustment, never feed split personal entries to the old cash engine.
+export function applyV3MerchantCash(baseRows,projection,normalize=x=>String(x||"").trim()){
+ if(!Array.isArray(baseRows)||!Array.isArray(projection?.cashMovements))throw Error("Verified account and split cash snapshots required");
+ const rows=new Map();
+ for(const original of baseRows){
+  const method=normalize(original.method),sen=Math.round(Number(original.balance)*100);
+  if(!method||!Number.isFinite(Number(original.balance))||!Number.isSafeInteger(sen)||Math.abs(Number(original.balance)*100-sen)>.00001||rows.has(method))throw Error("Invalid base account balance");
+  rows.set(method,{...original,splitMerchantOutMinor:0,balanceMinor:sen});
+ }
+ for(const cash of projection.cashMovements){
+  if(cash.sourceType!=="split"||cash.kind!=="merchant-payment"||!Number.isSafeInteger(cash.minor)||cash.minor>=0)throw Error("Invalid split merchant cash");
+  const method=normalize(cash.method);if(!method)throw Error("Invalid split payment method");
+  if(!rows.has(method))rows.set(method,{method,openingBalance:0,income:0,expense:0,transferIn:0,transferOut:0,claimIn:0,claimOut:0,splitMerchantOutMinor:0,balanceMinor:0});
+  const row=rows.get(method);
+  row.splitMerchantOutMinor=safe(row.splitMerchantOutMinor-cash.minor,"Split merchant outflow");
+  row.balanceMinor=safe(row.balanceMinor+cash.minor,"Account balance");
+ }
+ return [...rows.values()].map(({balanceMinor,splitMerchantOutMinor,...row})=>({...row,splitMerchantOut:splitMerchantOutMinor/100,balance:balanceMinor/100}));
+}
