@@ -256,3 +256,36 @@ test("Independent pending split separates owner merchant payment, personal cost 
  assert.equal(canStageIndependentV3Creates({outstanding:[{...op,attempts:1}]}),false);
  assert.equal(projectV3PendingCreates({outstanding:[{...op,status:"conflict"}]},{ownerId,asOfDate:date}),null);
 });
+
+import {buildV3ActivityEdit,verifyV3ActivityReceipt} from "../src/financeV3ActivityService.js";
+import {buildV3RefundCommand,computeV3Refund} from "../src/financeV3Refund.js";
+test("Activity metadata edit preserves opening version and is recoverable from encrypted offline queue",async()=>{
+ const start={...base,activityOperations:[receipt(plan)],legacy:{...base.legacy,activities:[planned]}};
+ const draft={ownerId,operationId:uid(980),activityId:aid,expectedVersion:1,title:"Revised synthetic trip",budget:"500",plannedMonth:"2027-07",plannedOn:"2027-07-01",defaultCurrency:"MYR",contactIds:[friend]};
+ const ctx={ownerId,activities:[planned],contacts:base.contacts,supportedCurrencies:["MYR","CNY"]};
+ const command=buildV3ActivityEdit(draft,ctx);
+ assert.equal(command.expectedVersion,1);assert.equal(command.kind,"activity.edit");
+ assert.throws(()=>buildV3ActivityEdit(draft,{...ctx,activities:[{...planned,version:2}]}),/revision conflict/);
+ const raw={...rawPlan,title:draft.title,budget:500,version:2,planned_month:"2027-07-01",planned_on:draft.plannedOn,default_currency:"MYR"};
+ const ack={status:"committed",ownerId,operationId:command.operationId,activityId:aid,payload:command,result:raw};
+ assert.equal(verifyV3ActivityReceipt(command,ack,{ownerId,contacts:base.contacts}).result.version,2);
+ let calls=0;const storage=store(),client={supabaseUrl:FINANCE_TEST_PROJECT_URL,auth:{getUser:async()=>({data:{user:{id:ownerId}}})},rpc:async(name,{p_payload})=>{calls++;assert.equal(name,"finance_v3_apply_activity_operation");assert.deepEqual(p_payload,command);return {data:ack};}};
+ const make=()=>createV3Workspace({client,target:"test",ownerId,store:storage,cryptoProvider:webcrypto,ownerIsCurrent:()=>true,now});
+ let w=make();await w.unlock({passphrase,snapshot:start});await w.enqueueOffline({kind:command.kind,id:command.operationId,intent:command});assert.equal(calls,0);w.lock();
+ w=make();await w.unlock({passphrase,snapshot:start});assert.equal((await w.sync()).status,"synced");
+ const next={...start,activityOperations:[...start.activityOperations,ack],legacy:{...start.legacy,activities:[{...planned,title:draft.title,budget:500,version:2,plannedMonth:draft.plannedMonth,plannedOn:draft.plannedOn,defaultCurrency:"MYR"}]}};
+ assert.equal((await w.update(next)).hasUnconfirmed,false);assert.equal(calls,1);w.lock();
+});
+test("Encrypted refund persists before RPC, survives lost ACK and verified snapshot recovery",async()=>{
+ const start={...snapshot,refundAuthority:1,refunds:[]};
+ const cmd=buildV3RefundCommand({snapshot:start,splitId:start.splits[0].id,refundId:uid(981),operationId:uid(982),date,recipientId:"self",method:"BANK",shares:[{participantId:"self",amount:"30"},{participantId:friend,amount:"70"}]});
+ const ack={status:"committed",ownerId,operationId:cmd.operationId,refundId:cmd.refundId,version:1,payload:cmd,computed:computeV3Refund(cmd)};
+ let calls=0,first;const storage=store(),client={supabaseUrl:FINANCE_TEST_PROJECT_URL,auth:{getUser:async()=>({data:{user:{id:ownerId}}})},rpc:async(name,{p_payload})=>{assert.equal(name,"finance_v3_create_refund");if(++calls===1){first=p_payload;throw Error("lost ACK");}assert.deepEqual(p_payload,first);return {data:ack};}};
+ const make=()=>createV3Workspace({client,target:"test",ownerId,store:storage,cryptoProvider:webcrypto,ownerIsCurrent:()=>true,now});
+ let w=make();await w.unlock({passphrase,snapshot:start});await w.enqueueOffline({kind:cmd.kind,id:cmd.operationId,intent:cmd});assert.equal(calls,0);assert.equal((await w.readConfirmed()).snapshot.refunds.length,0);
+ assert.equal((await w.sync()).status,"pending");w.lock();w=make();await w.unlock({passphrase,snapshot:start});assert.equal((await w.sync()).status,"synced");
+ const next={...start,refunds:[ack]};
+ assert.equal((await w.update(next)).hasUnconfirmed,false);
+ const confirmed=(await w.readConfirmed()).snapshot;assert.equal(confirmed.refunds.length,1);assert.equal(confirmed.debt.obligations.find(d=>d.sourceType==="refund").outstandingMinor,7000);
+ await assert.rejects(w.update({...next,refunds:[]}),/regressed/);w.lock();
+});
