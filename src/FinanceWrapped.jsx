@@ -61,7 +61,7 @@ export default function FinanceWrapped({records=[],monthRows=[],budgetTemplate={
   const triggerRef=useRef(null);
   const report=useMemo(()=>{
     try{
-      if(buildReport)return {value:buildReport({mode,month,quarterStart,year,selectedActivityId})};
+      if(buildReport)return open?{value:buildReport({mode,month,quarterStart,year,selectedActivityId})}:{};
       if(mode==="activity"){
         const selected=activities.find(a=>a.id===selectedActivityId)||activities[0];
         if(!selected)throw Error("Create an Activity in the left drawer first.");
@@ -80,7 +80,7 @@ export default function FinanceWrapped({records=[],monthRows=[],budgetTemplate={
       }
       return {value:financeWrapped(records,{mode,month,quarterStart,year,monthRows,budgetTemplate})};
     }catch(e){return {error:e.message};}
-  },[records,mode,month,quarterStart,year,monthRows,budgetTemplate,activities,activityLinks,selectedActivityId,buildReport]);
+  },[records,mode,month,quarterStart,year,monthRows,budgetTemplate,activities,activityLinks,selectedActivityId,buildReport,open]);
   const w=report.value,cur=w?.current;
   const display=useCallback(n=>hideAmounts?"RM ••••":money(n),[hideAmounts]);
   const a=w?.activitySummary;
@@ -100,7 +100,7 @@ export default function FinanceWrapped({records=[],monthRows=[],budgetTemplate={
         <b data-i18n-ignore>{i+1}. {c.name}</b><b>{display(c.value)}</b>
       </div>)}{!a.categories.length&&<p>{zh?"没有支出记录":"No linked expenses"}</p>}
     </div>},
-    {title:zh?"用了哪些付款方式？":"Payment methods",body:<div className="space-y-2">
+    {title:buildReport?(zh?"本人商家付款方式":"Owner merchant payment methods"):(zh?"用了哪些付款方式？":"Payment methods"),body:<div className="space-y-2">
       {a.methods.map(m=><div key={m.name} className="flex justify-between rounded-xl bg-white/10 p-3 text-sm">
         <span data-i18n-ignore>{m.name}</span><b>{display(m.value)}</b></div>)}
       {!a.methods.length&&<p>{zh?"没有消费":"No spending"}</p>}
@@ -142,13 +142,13 @@ export default function FinanceWrapped({records=[],monthRows=[],budgetTemplate={
     {title:zh?"收支总览":"Income & Expense",body:<div className="grid gap-3 sm:grid-cols-2">
       <div className={card}><p>{zh?"总收入":"Income"}</p><p className="mt-1 text-xl font-bold text-emerald-300">{display(cur.income)}</p></div>
       <div className={card}><p>{zh?"总支出":"Expense"}</p><p className="mt-1 text-xl font-bold text-rose-300">{display(cur.expense)}</p></div>
-      <div className={card+" sm:col-span-2"}><p>{zh?"净收支":"Net cash flow"}</p><p className="mt-1 text-xl font-bold">{display(cur.net)}</p></div>
+      <div className={card+" sm:col-span-2"}><p>{zh?"净收支":buildReport?"Personal net income":"Net cash flow"}</p><p className="mt-1 text-xl font-bold">{display(cur.net)}</p></div>
     </div>},
     {title:zh?"最常花钱的分类":"Top spending categories",body:<div className="space-y-3">
       {cur.categories.slice(0,5).map((c,i)=><div key={c.name} className="flex items-center justify-between gap-3 rounded-xl bg-white/10 p-3 text-sm"><span data-i18n-ignore>{i+1}. {c.name}</span><b>{display(c.value)}</b></div>)}
       {!cur.categories.length&&<p>{zh?"没有支出记录":"No recorded expenses"}</p>}
     </div>},
-    {title:zh?"付款方式排行榜":"Payment methods",body:<div className="space-y-3">{cur.methods.slice(0,6).map((m,i)=><div key={m.name} className="flex justify-between gap-3 border-b border-white/10 py-2 text-sm"><b data-i18n-ignore>{i+1}. {m.name}</b><b>{display(m.value)}</b></div>)}{!cur.methods.length&&<p>No payment records.</p>}</div>},
+    {title:buildReport?(zh?"本人商家付款方式":"Owner merchant payment methods"):(zh?"付款方式排行榜":"Payment methods"),body:<div className="space-y-3">{cur.methods.slice(0,6).map((m,i)=><div key={m.name} className="flex justify-between gap-3 border-b border-white/10 py-2 text-sm"><b data-i18n-ignore>{i+1}. {m.name}</b><b>{display(m.value)}</b></div>)}{!cur.methods.length&&<p>No payment records.</p>}</div>},
     {title:zh?"最大几笔消费":"Largest expenses",body:<div className="space-y-3">{cur.largest.slice(0,5).map((r,i)=><div key={String(r.id||i)} className="flex justify-between gap-2 rounded-xl bg-white/10 p-3 text-sm"><span data-i18n-ignore className="break-words">{r.date} · {r.category} · {r.note}</span><b className="shrink-0">{display(r.amount)}</b></div>)}{!cur.largest.length&&<p>No recorded expenses.</p>}</div>},
     {title:zh?"最常出现的备注":"Most frequent notes",body:<div className="space-y-3">{cur.notes.map((n,i)=><div key={n.name} className="flex justify-between gap-2 rounded-xl bg-white/10 p-3"><span className="break-words" data-i18n-ignore>{n.name}</span><b>×{n.count}</b></div>)}{!cur.notes.length&&<p>No notes recorded.</p>}</div>},
     {title:zh?"记录时间轴":"Activity over time",body:<div className="space-y-2">{cur.trend.slice(-9).map(d=><div key={d.date} className="flex items-center gap-2 text-xs"><span className="w-24 shrink-0">{d.date}</span><div className="h-3 flex-1 overflow-hidden rounded-full bg-white/10"><div className="h-3 rounded-full bg-rose-400" style={{width:(cur.expense?Math.max(0,Math.min(100,d.expense/Math.max(1,...cur.trend.map(x=>x.expense))*100)):0)+"%"}}/></div><span className="w-24 text-right">{display(d.expense)}</span></div>)}{!cur.trend.length&&<p>No daily records.</p>}</div>},
