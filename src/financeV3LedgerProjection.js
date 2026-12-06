@@ -3,6 +3,7 @@
 import {requireCalendarDate} from "./financeCalendar.js";
 import {v3Uuid} from "./financeV3Contacts.js";
 import {previewV3Split} from "./financeV3SplitCore.js";
+import {verifyV3FxSplitPayload} from "./financeV3FxSplit.js";
 import {verifyV3HistoricalSplitActivity} from "./financeV3Activity.js";
 import {projectV3Refunds} from "./financeV3Refund.js";
 const safe=(n,label)=>{if(!Number.isSafeInteger(n))throw Error(label+" exceeds integer precision");return n===0?0:n;};
@@ -19,17 +20,18 @@ export function projectV3Splits(splits,{ownerId,asOfDate,activities=[],refunds=[
   v3Uuid(row.id,"split ID");v3Uuid(row.operationId,"operation ID");requireCalendarDate(row.date);
   if(ids.has(row.id)||ops.has(row.operationId))throw Error("Duplicate split authority");
   ids.add(row.id);ops.add(row.operationId);
+  const fx=verifyV3FxSplitPayload(p);
   const result=previewV3Split(p);
   if(!row.computed||row.computed.personalExpenseMinor!==result.personalExpenseMinor||row.computed.selfMerchantPaidMinor!==result.selfMerchantPaidMinor||row.computed.receivableMinor!==result.receivableMinor||row.computed.payableMinor!==result.payableMinor)throw Error("Unverified split totals");
   if(row.date>asOfDate)continue;
   const source={sourceType:"split",sourceId:row.id,ownerId,date:row.date,currency:"MYR"};
   const record={...source,key:key("split",row.id),category:p.category,note:p.note,personalExpenseMinor:result.personalExpenseMinor,
-    billMinor:p.totalMinor,merchantPaidMinor:result.selfMerchantPaidMinor,receivableMinor:result.receivableMinor,payableMinor:result.payableMinor,version:1,activityId};
+    billMinor:p.totalMinor,merchantPaidMinor:result.selfMerchantPaidMinor,receivableMinor:result.receivableMinor,payableMinor:result.payableMinor,version:1,activityId,foreignCurrency:p.fx?.currency??null,foreignTotalMinor:p.fx?.totalMinor??null,estimated:fx?.estimated??false,estimatedOwnerMinor:fx?.estimatedOwnerMinor??0,fxDetails:fx?.details??null};
   transactions.push(record);
-  if(result.personalExpenseMinor>0)personalEntries.push({...source,key:key("split",row.id,"expense"),kind:"expense",minor:result.personalExpenseMinor,category:p.category,note:p.note,activityId});
+  if(result.personalExpenseMinor>0)personalEntries.push({...source,key:key("split",row.id,"expense"),kind:"expense",minor:result.personalExpenseMinor,category:p.category,note:p.note,activityId,foreignCurrency:p.fx?.currency??null,estimated:fx?.estimated??false});
   // Keep each payment source separately auditable; method aggregation is downstream.
   for(const payment of p.payments.filter(x=>x.payerId==="self")){
-   cashMovements.push({...source,key:key("split",row.id,"payment",payment.id),paymentId:payment.id,kind:"merchant-payment",method:payment.methodId,minor:-payment.minor,activityId});
+   cashMovements.push({...source,key:key("split",row.id,"payment",payment.id),paymentId:payment.id,kind:"merchant-payment",method:payment.methodId,minor:-payment.minor,activityId,estimated:fx?.details.find(x=>x.paymentId===payment.id)?.status==="estimated"});
   }
   for(const debt of result.obligations)obligations.push({...source,key:key("split",row.id,"debt",debt.contactId,debt.direction),contactId:debt.contactId,direction:debt.direction,originalMinor:debt.minor,outstandingMinor:debt.minor,activityId,dueDate:null});
  }
