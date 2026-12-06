@@ -75,7 +75,8 @@ export function buildV3ReadModel({snapshot,ownerId,asOfDate,debtEvents,accountMe
  const debt=replayV3DebtEvents(projection.obligations,debtEvents,{ownerId,asOfDate});
  const debtSummary=summarizeV3Debts(debt.obligations,{ownerId,asOfDate});
  const personalEntries=[...readLegacyPersonal(legacy,ownerId,asOfDate),...projection.personalEntries];
- const personal=summarizeV3PersonalEntries(personalEntries,{ownerId,first:"0001-01-01",last:asOfDate});
+ const first=personalEntries.reduce((earliest,e)=>e.date<earliest?e.date:earliest,asOfDate);
+ const personal=summarizeV3PersonalEntries(personalEntries,{ownerId,first,last:asOfDate});
  const claimMovements=claimCashMovements(legacy.claims,legacy.repayments);
  const currentRecords=legacy.records.filter(r=>r.date<=asOfDate).map(r=>({...r,method:recordMethod(r)}));
  const currentTransfers=legacy.transfers.filter(r=>r.date<=asOfDate);
