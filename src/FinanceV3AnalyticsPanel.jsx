@@ -29,9 +29,9 @@ export function FinanceV3PeriodCharts({ctx,period,balanceLimit=1500}){
  {day&&<div className={card+" lg:col-span-2"}><h3 className="font-bold">{day.date}</h3><div className="grid grid-cols-2 gap-2 sm:grid-cols-4"><Value label={t("收入","Income")} n={day.incomeMinor}/><Value label={t("个人消费","Personal expense")} n={day.expenseMinor}/><Value label={t("实际现金变化","Cash change")} n={day.cashMinor}/><Value label={t("实际余额","Actual balance")} n={day.balanceMinor}/></div></div>}
  </div>;
 }
-export default function FinanceV3AnalyticsPanel({ctx,onSettingsSubmit,settingsDisabled=true}){
+export default function FinanceV3AnalyticsPanel({ctx,onSettingsSubmit,settingsDisabled=true,calendarOnly=false,initialMonth}){
  const {language}=useFinanceLanguage(),zh=language==="zh",t=(cn,en)=>zh?cn:en;
- const [tab,setTab]=useState("budget"),[month,setMonth]=useState(ctx.model.asOfDate.slice(0,7)),[day,setDay]=useState(ctx.model.asOfDate);
+ const [tab,setTab]=useState(calendarOnly?"calendar":"budget"),[month,setMonth]=useState(initialMonth??ctx.model.asOfDate.slice(0,7)),[day,setDay]=useState(ctx.model.asOfDate);
  const [editor,setEditor]=useState(null),editorTrigger=useRef(null);
  const canEdit=ctx.snapshot.settingsAuthority===1&&!!onSettingsSubmit&&!settingsDisabled;
  const [horizon,setHorizon]=useState("monthEnd"),[trailing,setTrailing]=useState(30);
@@ -42,8 +42,8 @@ export default function FinanceV3AnalyticsPanel({ctx,onSettingsSubmit,settingsDi
  const d=outcome.data,cat=x=>builtInFinanceCategory(x,language);
  const dayInfo=tab==="calendar"&&d?.daily.find(r=>r.date===day);
  return <div className="space-y-3">
- <div className="flex flex-wrap gap-2">{[["budget",t("月度预算","Monthly budget")],["calendar",t("日历／热力图","Calendar / heatmap")],["forecast",t("现金流预测","Cash flow forecast")],["savings",t("储蓄与账户核对","Savings and checks")]].map(([k,v])=><button type="button" key={k} className={btn+(tab===k?" ring-2 ring-blue-500":"")} onClick={()=>setTab(k)}>{v}</button>)}</div>
- <p className="text-xs text-slate-500">{t("统一账本统计。月度预算与预计收入可通过加密队列保存；储蓄目标及账户核对暂仅供查看。","Unified ledger analytics. Budget and expected income use the encrypted queue; savings goals and account checks remain read-only.")}</p>
+ {!calendarOnly&&<div className="flex flex-wrap gap-2">{[["budget",t("月度预算","Monthly budget")],["calendar",t("日历／热力图","Calendar / heatmap")],["forecast",t("现金流预测","Cash flow forecast")],["savings",t("储蓄与账户核对","Savings and checks")]].map(([k,v])=><button type="button" key={k} className={btn+(tab===k?" ring-2 ring-blue-500":"")} onClick={()=>setTab(k)}>{v}</button>)}</div>}
+ {!calendarOnly&&<p className="text-xs text-slate-500">{t("统一账本统计。月度预算与预计收入可通过加密队列保存；储蓄目标及账户核对暂仅供查看。","Unified ledger analytics. Budget and expected income use the encrypted queue; savings goals and account checks remain read-only.")}</p>}
  {tab!=="savings"&&<label className="block text-sm">{t("月份（独立于交易筛选）","Month (independent of transaction filters)")}<input type="month" className={input} value={month} onChange={e=>{if(e.target.value){setMonth(e.target.value);setDay(e.target.value+"-01");}}}/></label>}
  {outcome.error&&<ErrorBox error={outcome.error}/>}
  {tab==="budget"&&d&&<div className={card}><button ref={editorTrigger} type="button" className={btn+" disabled:opacity-40"} disabled={!canEdit} aria-haspopup="dialog" onClick={()=>setEditor({mode:"budget",month,budget:d,snapshot:ctx.snapshot})}>{t("编辑月度预算","Edit monthly budget")}</button>
