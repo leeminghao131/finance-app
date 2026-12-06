@@ -1,0 +1,114 @@
+import React,{useMemo,useState} from "react";
+import {useFinanceLanguage} from "./FinanceLanguageLayer.jsx";
+import {deriveV3ReportContext,buildV3PeriodReport,buildV3ActivityReport,buildV3ContactSettlementReport,v3ContactReportTable,v3Money} from "./financeV3Reports.js";
+import {searchV3Contacts} from "./financeV3Contacts.js";
+import {previewV3Split} from "./financeV3SplitCore.js";
+const card="min-w-0 space-y-3 rounded-2xl border border-slate-200 bg-white p-4";
+const btn="min-h-11 rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-bold text-slate-800 disabled:opacity-40";
+const input="min-h-11 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900";
+function Amount({name,n}){return <div className="min-w-0 rounded-xl bg-slate-50 p-3"><p className="text-xs text-slate-600">{name}</p><p className="break-all text-lg font-bold text-slate-900">{n===null?"—":v3Money(n)}</p></div>;}
+function Rows({headers,rows}){return <div className="max-w-full overflow-x-auto"><table className="w-full border-collapse text-left text-sm"><thead><tr>{headers.map((h,i)=><th key={i} className="border-b px-2 py-2 text-xs text-slate-500">{h}</th>)}</tr></thead><tbody>{rows.map((r,i)=><tr key={i}>{r.map((v,j)=><td key={j} className="border-b border-slate-100 px-2 py-2 align-top break-words" data-i18n-ignore>{v}</td>)}</tr>)}</tbody></table></div>;}
+export default function FinanceV3ReviewPanel({snapshot,onCreateContact,onChangeContact,disabled=false,initialTab="overview",selectedDebtKey=null,guarded=false}){
+ const {language}=useFinanceLanguage(),zh=language==="zh",t=(cn,en)=>zh?cn:en;
+ const [tab,setTab]=useState(initialTab),[from,setFrom]=useState(snapshot.asOfDate.slice(0,7)+"-01"),[to,setTo]=useState(snapshot.asOfDate);
+ const [search,setSearch]=useState(""),[showArchived,setShowArchived]=useState(false),[name,setName]=useState(""),[editId,setEditId]=useState(null),[editName,setEditName]=useState("");
+ const [activityId,setActivityId]=useState(""),[contactId,setContactId]=useState(""),[debtFilter,setDebtFilter]=useState("open"),[detail,setDetail]=useState(null),[report,setReport]=useState(null);
+ const [busy,setBusy]=useState(false),[message,setMessage]=useState("");
+ const result=useMemo(()=>{try{return {ctx:deriveV3ReportContext(snapshot)};}catch(e){return {error:e.message};}},[snapshot]);
+ if(result.error)return <p role="alert" className="rounded-xl bg-red-50 p-4 text-red-900">{t("财务核对失败，已隐藏金额：","Financial verification failed; amounts withheld: ")}{result.error}</p>;
+ const ctx=result.ctx,m=ctx.model,activities=snapshot.legacy.activities;
+ const label=id=>id==="self"?t("我","Me"):ctx.names.get(id)||t("未知联系人","Unknown contact");
+ let period=null,periodError="";
+ try{period=buildV3PeriodReport(ctx,{first:from,last:to});}catch(e){periodError=e.message;}
+ const selectedActivity=activityId?buildV3ActivityReport(ctx,activityId):null;
+ const visibleContacts=searchV3Contacts(snapshot.contacts,snapshot.ownerId,search,{includeArchived:showArchived});
+ const debts=m.debt.obligations.filter(d=>debtFilter==="all"||(debtFilter==="open"&&d.outstandingMinor>0)||(debtFilter==="closed"&&d.outstandingMinor===0)||(debtFilter==="receivable"&&d.outstandingMinor>0&&d.direction==="receivable")||(debtFilter==="payable"&&d.outstandingMinor>0&&d.direction==="payable")||(debtFilter==="overdue"&&d.outstandingMinor>0&&d.dueDate&&d.dueDate<m.asOfDate));
+ function changeRange(set,value){set(value);setReport(null);}
+ async function contactAction(fn){
+  if(disabled||busy||!fn)return;
+  setBusy(true);setMessage("");
+  try{await fn();setMessage(t("已保存并重新核对。","Saved and refreshed."));setName("");setEditId(null);}
+  catch(e){setMessage(e.message||String(e));}finally{setBusy(false);}
+ }
+ function generate(){
+  try{setReport(v3ContactReportTable(buildV3ContactSettlementReport(ctx,{contactId,first:from,last:to}),{zh}));setMessage("");}catch(e){setReport(null);setMessage(e.message);}
+ }
+ async function exportReport(format){
+  if(!report||busy||disabled)return;
+  setBusy(true);setMessage("");
+  try{const f=await import("./financeV3ReportExport.js"),n="MH_Contact_Settlement_"+m.asOfDate;
+   await ({csv:f.downloadV3Csv,xlsx:f.downloadV3Excel,png:f.downloadV3Images,pdf:f.downloadV3Pdf}[format])(report,n);
+   setMessage(t("已发起本地文件下载。","Local file download initiated."));
+  }catch(e){setMessage(e.message);}finally{setBusy(false);}
+ }
+ return <div className="space-y-4 text-slate-900">
+  {guarded&&<div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">{t("内部保护模式：已存在 V3 权威资料。旧版统计和写入入口暂时隐藏，以免遗漏分账、债务或 Planned Activity。此界面不是完整验收版。","Internal protection mode: V3 authorities exist. Legacy totals and writers are withheld to prevent omission of splits, debts or Planned Activities. This is not the acceptance build.")}</div>}
+  <div className="flex flex-wrap gap-2" role="group" aria-label={t("V3 财务视图","V3 finance views")}>{[
+   ["overview",t("总览","Overview")],["records",t("交易明细","Transactions")],["activities",t("活动","Activities")],["debts",t("债务中心","Debt Center")],["contacts",t("联系人","Contacts")],["reports",t("结算报告","Reports")]
+  ].map(([k,v])=><button type="button" key={k} className={btn+(tab===k?" ring-2 ring-blue-500":"")} aria-pressed={tab===k} onClick={()=>{setTab(k);setMessage("");}}>{v}</button>)}</div>
+  <p className="text-xs text-slate-500">{t("已核对云端快照日期：","Confirmed snapshot date: ")}{m.asOfDate}</p>
+  {["overview","records","reports"].includes(tab)&&<div className="grid grid-cols-2 gap-2">
+   <label className="text-xs">{t("起始日期","From")}<input type="date" className={input} value={from} max={m.asOfDate} onChange={e=>changeRange(setFrom,e.target.value)}/></label>
+   <label className="text-xs">{t("结束日期","To")}<input type="date" className={input} value={to} max={m.asOfDate} onChange={e=>changeRange(setTo,e.target.value)}/></label>
+  </div>}
+  {periodError&&["overview","records","reports"].includes(tab)&&<p role="alert" className="text-sm text-red-700">{periodError}</p>}
+  {tab==="overview"&&<>
+   <div className={card}><h3 className="font-bold">{t("截至今日 · 全账户","Through today · all accounts")}</h3>
+    <div className="grid grid-cols-2 gap-2 sm:grid-cols-3"><Amount name={t("实际账户余额","Actual cash balance")} n={m.totalBalanceMinor}/><Amount name={t("个人收入","Personal income")} n={m.personal.incomeMinor}/><Amount name={t("个人消费","Personal expense")} n={m.personal.expenseMinor}/><Amount name={t("未结应收","Receivable")} n={m.debtSummary.receivableMinor}/><Amount name={t("未结应付","Payable")} n={m.debtSummary.payableMinor}/><Amount name={t("分账结算现金净流量","Settlement net cash")} n={m.settlementCashMinor}/></div>
+    <Rows headers={[t("账户","Account"),t("余额","Balance"),t("分账商家付款","Split merchant out"),t("结算收款","Settlement in"),t("结算付款","Settlement out")]} rows={m.accounts.map(a=>[a.method,v3Money(Math.round(a.balance*100)),v3Money(Math.round((a.splitMerchantOut??0)*100)),v3Money(Math.round((a.settlementIn??0)*100)),v3Money(Math.round((a.settlementOut??0)*100))])}/>
+   </div>
+   {period&&<div className={card}><h3 className="font-bold">{t("指定期间","Selected period")}</h3><div className="grid grid-cols-2 gap-2"><Amount name={t("个人收入","Personal income")} n={period.personal.incomeMinor}/><Amount name={t("个人消费","Personal expense")} n={period.personal.expenseMinor}/><Amount name={t("期间真实现金变化","Actual cash change")} n={period.cashDeltaMinor}/><Amount name={t("期末余额","Closing balance")} n={period.closingMinor}/></div>
+    <h4 className="font-semibold">{t("个人消费分类","Personal spending categories")}</h4><Rows headers={[t("分类","Category"),t("金额","Amount")]} rows={period.personal.categories.map(r=>[r.category,v3Money(r.minor)])}/>
+    <h4 className="font-semibold">{t("每日财务变化","Daily financial changes")}</h4><Rows headers={[t("日期","Date"),t("收入","Income"),t("消费","Expense"),t("真实现金变化","Cash change"),t("余额","Balance")]} rows={period.daily.map(r=>[r.date,v3Money(r.incomeMinor),v3Money(r.expenseMinor),v3Money(r.cashMinor),v3Money(r.balanceMinor)])}/></div>}
+  </>}
+  {tab==="records"&&period&&<div className={card}>
+   <h3 className="font-bold">{t("普通交易","Ordinary transactions")}</h3><Rows headers={[t("日期","Date"),t("类型","Type"),t("分类","Category"),t("账户","Method"),t("金额","Amount")]} rows={period.entries.filter(r=>r.sourceType==="record").map(r=>[r.date,r.kind,r.category,r.method,v3Money(r.minor)])}/>
+   <h3 className="font-bold">{t("分账交易（包括零个人消费）","Split transactions, including zero personal share")}</h3>
+   {m.splitTransactions.filter(r=>r.date>=from&&r.date<=to).map(r=><div key={r.key} className="rounded-xl border p-3"><button type="button" className="w-full text-left" onClick={()=>setDetail(detail===r.sourceId?null:r.sourceId)} aria-expanded={detail===r.sourceId}><div className="flex flex-wrap justify-between"><b data-i18n-ignore>{r.category} · {r.date}</b><b>{v3Money(r.personalExpenseMinor)}</b></div><p className="text-xs text-slate-500">{t("原始账单","Original bill")} {v3Money(r.billMinor)} · {t("本人付款","Owner paid")} {v3Money(r.merchantPaidMinor)}</p></button>
+    {detail===r.sourceId&&(()=>{const s=snapshot.splits.find(x=>x.id===r.sourceId),p=s.payload,a=previewV3Split(p);return <div className="mt-3 space-y-2">
+     <p data-i18n-ignore className="text-sm">{p.note}</p><Rows headers={[t("承担者","Cost bearer"),t("金额","Share")]} rows={a.allocations.map(x=>[label(x.participantId),v3Money(x.minor)])}/>
+     <Rows headers={[t("付款人","Payer"),t("账户","Account"),t("实际付款","Paid")]} rows={p.payments.map(x=>[label(x.payerId),x.methodId??"—",v3Money(x.minor)])}/>
+     <Rows headers={[t("付款人","Payer"),t("承担者","Cost bearer"),t("归属金额","Funding")]} rows={p.funding.map(x=>[label(p.payments.find(pay=>pay.id===x.paymentId).payerId),label(x.participantId),v3Money(x.minor)])}/>
+     <Rows headers={[t("联系人","Contact"),t("方向","Direction"),t("剩余","Outstanding")]} rows={m.debt.obligations.filter(d=>d.sourceId===r.sourceId).map(d=>[label(d.contactId),d.direction,v3Money(d.outstandingMinor)])}/>
+    </div>;})()}
+   </div>)}
+  </div>}
+  {tab==="activities"&&<div className={card}><h3 className="font-bold">{t("Activity 统计","Activity reports")}</h3>
+   <select className={input} value={activityId} onChange={e=>setActivityId(e.target.value)}><option value="">{t("选择活动","Choose Activity")}</option>{activities.map(a=><option key={a.id} value={a.id}>{a.title} · {a.status}</option>)}</select>
+   {selectedActivity&&<><p data-i18n-ignore className="font-bold">{selectedActivity.activity.title} · {selectedActivity.activity.status} · {selectedActivity.activity.plannedMonth??selectedActivity.activity.startedOn}</p>
+    <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">{[
+     [t("本人消费","Personal expense"),selectedActivity.personal.expenseMinor],[t("个人预算","Personal budget"),selectedActivity.budgetMinor],[t("剩余预算","Remaining"),selectedActivity.remainingMinor],
+     [t("已记录相关账单","Related recorded bills"),selectedActivity.billMinor],[t("本人实际商家付款","Owner merchant payments"),selectedActivity.merchantPaidMinor],[t("其他参与者份额","Other recorded shares"),selectedActivity.otherShareMinor],
+     [t("应收","Receivable"),selectedActivity.receivableMinor],[t("应付","Payable"),selectedActivity.payableMinor],[t("净应收","Net receivable"),selectedActivity.netDebtMinor]
+    ].map(([name,n])=><Amount key={name} name={name} n={n}/>)}</div>
+    <Rows headers={[t("日期","Date"),t("个人消费","Personal expense")]} rows={selectedActivity.personal.daily.map(r=>[r.date,v3Money(r.expenseMinor)])}/>
+    <Rows headers={[t("分类","Category"),t("个人消费","Personal expense")]} rows={selectedActivity.personal.categories.map(r=>[r.category,v3Money(r.minor)])}/>
+    <Rows headers={[t("原币","Original currency"),t("个人消费折合 MYR","Personal expense MYR")]} rows={selectedActivity.currencies.map(r=>[r.currency,v3Money(r.personalMinor)])}/>
+   </>}
+  </div>}
+  {tab==="debts"&&<div className={card}><h3 className="font-bold">{t("债务中心","Debt Center")}</h3><p className="text-xs text-slate-600">{t("净额仅用于展示，不代表实际抵消。","Net display is not a settlement.")}</p>
+   <div className="grid grid-cols-2 gap-2"><Amount name={t("应收","Receivable")} n={m.debtSummary.receivableMinor}/><Amount name={t("应付","Payable")} n={m.debtSummary.payableMinor}/></div>
+   <Rows headers={[t("联系人","Contact"),t("活动","Activity"),t("应收","Receivable"),t("应付","Payable"),t("净应收","Net receivable")]} rows={m.debtSummary.groups.map(g=>[label(g.contactId),activities.find(a=>a.id===g.activityId)?.title??"—",v3Money(g.receivableMinor),v3Money(g.payableMinor),v3Money(g.netMinor)])}/>
+   <select className={input} value={debtFilter} onChange={e=>setDebtFilter(e.target.value)}>{[["open",t("未结清","Open")],["all",t("全部","All")],["closed",t("已结清","Closed")],["receivable",t("应收","Receivable")],["payable",t("应付","Payable")],["overdue",t("逾期","Overdue")]].map(([k,v])=><option key={k} value={k}>{v}</option>)}</select>
+   {debts.map(d=><div key={d.key} className={"rounded-xl border p-3 "+(selectedDebtKey===d.key?"ring-2 ring-blue-500":"")}>
+    <b data-i18n-ignore>{label(d.contactId)} · {activities.find(a=>a.id===d.activityId)?.title??"—"}</b><p className="text-sm">{d.date} · {d.direction==="receivable"?t("应收","Receivable"):t("应付","Payable")} · {v3Money(d.outstandingMinor)}</p>
+    <p className="text-xs">{t("原金额","Original")} {v3Money(d.originalMinor)} · {t("已偿还","Repaid")} {v3Money(d.originalMinor-d.outstandingMinor)} · {t("到期","Due")} {d.dueDate??t("未设置","Not set")}</p>
+   </div>)}
+  </div>}
+  {tab==="contacts"&&<div className={card}><h3 className="font-bold">{t("全局联系人","Global contacts")}</h3>
+   <div className="flex gap-2"><input className={input} placeholder={t("新联系人姓名","New contact name")} value={name} maxLength={100} onChange={e=>setName(e.target.value)}/><button type="button" className={btn} disabled={disabled||busy||!onCreateContact||!name.trim()} onClick={()=>contactAction(()=>onCreateContact(name))}>{t("添加","Add")}</button></div>
+   <input className={input} placeholder={t("搜索联系人","Search contacts")} value={search} onChange={e=>setSearch(e.target.value)}/>
+   <label className="flex gap-2 text-sm"><input type="checkbox" checked={showArchived} onChange={e=>setShowArchived(e.target.checked)}/>{t("显示归档联系人","Include archived")}</label>
+   {visibleContacts.map(c=><div key={c.id} className="flex flex-wrap items-center gap-2 rounded-xl border p-2"><div className="min-w-0 flex-1"><b data-i18n-ignore>{c.name}</b>{c.archivedAt&&<p className="text-xs">{t("已归档","Archived")}</p>}</div>
+    {editId===c.id?<><input className={input} value={editName} onChange={e=>setEditName(e.target.value)}/><button className={btn} type="button" disabled={disabled||busy||!editName.trim()} onClick={()=>contactAction(()=>onChangeContact(c,"rename",editName))}>{t("保存名称","Save name")}</button><button type="button" className={btn} onClick={()=>setEditId(null)}>{t("取消","Cancel")}</button></>:<button type="button" className={btn} disabled={disabled||busy||!onChangeContact} onClick={()=>{setEditId(c.id);setEditName(c.name);}}>{t("改名","Rename")}</button>}
+    <button type="button" className={btn} disabled={disabled||busy||!onChangeContact} onClick={()=>contactAction(()=>onChangeContact(c,c.archivedAt?"restore":"archive"))}>{c.archivedAt?t("恢复","Restore"):t("归档","Archive")}</button>
+   </div>)}
+  </div>}
+  {tab==="reports"&&<div className={card}><h3 className="font-bold">{t("联系人结算报告","Contact settlement report")}</h3><p className="text-xs text-slate-600">{t("仅包含指定联系人的相关债务和结算，不导出工资、账户余额或其他联系人的资料。","Includes only the selected contact's related debts and settlements. Excludes salary, account balances and other contacts.")}</p>
+   <select className={input} value={contactId} onChange={e=>{setContactId(e.target.value);setReport(null);}}><option value="">{t("选择联系人","Choose contact")}</option>{snapshot.contacts.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select>
+   <button type="button" className={btn} disabled={!contactId||!!periodError||disabled} onClick={generate}>{t("预览报告","Preview report")}</button>
+   {report&&<><Rows headers={[]} rows={report}/><div className="flex flex-wrap gap-2">{["png","pdf","xlsx","csv"].map(f=><button key={f} type="button" className={btn} disabled={busy||disabled} onClick={()=>exportReport(f)}>{f.toUpperCase()}</button>)}</div></>}
+  </div>}
+  {message&&<p role="status" className="rounded-xl bg-slate-50 p-3 text-sm">{message}</p>}
+ </div>;
+}
