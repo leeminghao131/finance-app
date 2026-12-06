@@ -102,3 +102,55 @@ test("V3 draft can explicitly preview all six modes including itemized adjustmen
   assert.equal(r.payload.rule.mode,rule.mode);
  }
 });
+
+import {v3BudgetForMonth,v3MerchantMethodRatio,v3SearchTransactions,v3CalendarMonth,v3CashForecast,v3SavingsAndChecks} from "../src/financeV3Analytics.js";
+test("V3 natural-month budgets count personal shares, exclude settlements, preserve saved historical snapshots and threshold warnings",()=>{
+ const snapshot=fixture();
+ snapshot.legacy.monthRows=[{month:"2026-12",category_budgets:{"饮食":"200","交通":"100"}},{month:"2026-10",category_budgets:{"饮食":"99"}}];
+ const ctx=deriveV3ReportContext(snapshot),b=v3BudgetForMonth(ctx,"2026-12");
+ assert.equal(b.source,"saved");assert.equal(b.expenseMinor,17000);assert.equal(b.budgetTotalMinor,30000);
+ assert.equal(b.reserveMinor,13000);assert.equal(b.items.find(x=>x.category==="饮食").status,"near");
+ assert.equal(v3BudgetForMonth(ctx,"2026-11").source,"missing");assert.equal(v3BudgetForMonth(ctx,"2026-11").budgetTotalMinor,0);
+ assert.equal(v3BudgetForMonth(ctx,"2026-10").budgetTotalMinor,9900);
+ assert.equal(v3BudgetForMonth(ctx,"2027-01").source,"template");
+ const s=v3SavingsAndChecks(ctx);assert.equal(s.availableMinor,92000);
+ const over=structuredClone(snapshot);over.legacy.monthRows[0].category_budgets["饮食"]="170";
+ assert.equal(v3BudgetForMonth(deriveV3ReportContext(over),"2026-12").items.find(x=>x.category==="饮食").status,"exceeded");
+});
+test("V3 merchant ratio and search distinguish personal expense from owner-paid cash, including zero share",()=>{
+ const ctx=deriveV3ReportContext(fixture()),r=v3MerchantMethodRatio(ctx,{first:date,last:asOfDate});
+ assert.equal(r.totalMinor,45000);assert.deepEqual(r.rows,[{method:"BANK",minor:45000,percent:100}]);
+ const all=v3SearchTransactions(ctx,{from:date,to:asOfDate});
+ assert.equal(all.length,5);assert.equal(all.filter(x=>x.sourceType==="split").length,3);
+ assert.equal(all.filter(x=>x.kind==="expense").reduce((n,x)=>n+x.personalMinor,0),17000);
+ const zero=v3SearchTransactions(ctx,{sourceType:"split",max:"0"});
+ assert.equal(zero.length,1);assert.equal(zero[0].merchantMinor,20000);
+ const paid=v3SearchTransactions(ctx,{sourceType:"split",methods:["BANK"]});
+ assert.equal(paid.length,2);assert.equal(paid.reduce((n,x)=>n+x.merchantMinor,0),40000);
+ const friendPaid=v3SearchTransactions(ctx,{keyword:"Alice",sourceType:"split"});assert.equal(friendPaid.length,2);
+ assert.ok(friendPaid.some(r=>r.methods.length===0&&r.personalMinor===6000));
+ assert.equal(v3SearchTransactions(ctx,{activityId:null}).length,1);
+ assert.throws(()=>v3SearchTransactions(ctx,{activityId:uid(999)}),/Unknown Activity/);
+});
+test("V3 calendar and heatmap reconcile personal amounts with separate actual cash and expected income",()=>{
+ const snapshot=fixture();snapshot.legacy.settingsRow.forecast_plans=[{id:uid(501),date:"2026-12-10",amount:800,note:"future"}];
+ const ctx=deriveV3ReportContext(snapshot),c=v3CalendarMonth(ctx,"2026-12");
+ const sum=(key)=>c.daily.reduce((n,r)=>n+r[key],0);
+ assert.equal(sum("incomeSen"),50000);assert.equal(sum("expenseSen"),17000);assert.equal(sum("cashSen"),5000);
+ const settlement=c.daily.find(d=>d.date==="2026-12-05");
+ assert.equal(settlement.cashSen,5000);assert.equal(settlement.incomeSen,0);assert.equal(settlement.expenseSen,0);
+ const future=c.daily.find(d=>d.date==="2026-12-10");
+ assert.equal(future.events.length,1);assert.equal(future.events[0].planned,true);assert.equal(future.cashSen,0);assert.equal(future.incomeSen,0);
+ assert.ok(c.events.some(e=>e.sourceType==="split"&&e.amountSen===0&&e.cashSen===-20000));
+});
+test("V3 forecast starts at reconciled actual cash, uses personal expense rate and never books expected income",()=>{
+ const snapshot=fixture();snapshot.legacy.settingsRow.forecast_plans=[{id:uid(501),date:"2026-12-10",amount:800,note:"future"}];
+ const ctx=deriveV3ReportContext(snapshot),before=JSON.stringify(snapshot);
+ const f=v3CashForecast(ctx,{month:"2026-12",trailingDays:30});
+ assert.equal(f.currentMinor,105000);assert.equal(f.daysLeft,25);assert.equal(f.expectedIncomeMinor,80000);assert.equal(f.expectedExpenseMinor,14167);
+ assert.equal(f.predictedMinor,170833);assert.equal(f.timeline.at(-1).forecast,1708.33);
+ assert.equal(f.timeline.find(r=>r.date===asOfDate).actual,1050);
+ const historic=v3CashForecast(ctx,{month:"2026-11",trailingDays:30});
+ assert.equal(historic.historical,true);assert.equal(historic.predictedMinor,100000);assert.equal(historic.expectedIncomeMinor,0);
+ assert.equal(JSON.stringify(snapshot),before);
+});
