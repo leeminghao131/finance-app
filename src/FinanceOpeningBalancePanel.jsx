@@ -6,6 +6,7 @@ import {parseOpeningAmount} from "./financeOpeningBalance.js";
 export default function FinanceOpeningBalancePanel({methods, balances, onSave, disabled}) {
   const [open, setOpen] = useState(false);
   const openingTriggerRef = useRef(null);
+  const openingBalancesRef = useRef(null);
   const [draft, setDraft] = useState({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -23,17 +24,17 @@ export default function FinanceOpeningBalancePanel({methods, balances, onSave, d
   async function save(event) {
     event.preventDefault();setError("");
     try {
-      const next = {...balances};
+      const next = {...(openingBalancesRef.current??balances)};
       for (const method of methods) next[method] = parseOpeningAmount(draft[method] ?? "0");
       setBusy(true);
-      const ok = await onSave(next);
+      const ok = await onSave(next,openingBalancesRef.current??balances);
       if (ok) {setOpen(false);setError("");}
       else setError("Not saved. Another device may have changed the settings; review the latest balances.");
     } catch(e) {setError(e.message);}
     finally {setBusy(false);}
   }
   return <>
-    <button type="button" ref={openingTriggerRef} disabled={disabled} onClick={()=>setOpen(true)}
+    <button type="button" ref={openingTriggerRef} disabled={disabled} onClick={()=>{openingBalancesRef.current={...balances};setOpen(true);}}
       className="mh-modal-trigger min-h-9 w-full rounded-xl border border-slate-300 bg-white px-2 py-2 text-xs font-bold leading-tight disabled:opacity-50">
       🏦 Opening Balance / 初始余额
     </button>
