@@ -317,3 +317,40 @@ test("Native debt agreement encrypted exact intent and receipt reconcile with cl
  const ack={status:"committed",ownerId,operationId:p.operationId,id:p.id,sequence:p.sequence,payload:p};j=await confirmV3OfflineOperation(claim.journal,{id:p.operationId,leaseId:id(440),receipt:ack,cryptoProvider:webcrypto});
  j=reconcileV3OfflineSnapshot(j,{...s,debtEvents:[p]});assert.equal(inspectV3OfflineQueue(j).hasUnconfirmed,false);assert.throws(()=>reconcileV3OfflineSnapshot(j,s),/regressed/);
 });
+
+test("Native batch draft, nominal offset, unified ledger, scoped reporting and offline exact receipt agree",async()=>{
+ const start=foreignRefundStart(),before=deriveV3ReportContext(start),debts=hydrateV3WorkspaceSnapshot(start).debt.obligations;
+ const rec=debts.find(d=>d.sourceType==="split"&&d.direction==="receivable"),pay=debts.find(d=>d.sourceType==="split"&&d.direction==="payable"),extra=debts.find(d=>d.sourceType==="fx-confirmation"&&d.direction==="receivable");
+ assert.equal(rec.originalMinor,1800);assert.equal(pay.originalMinor,1200);assert.equal(extra.originalMinor,150);
+ let agreed=start;
+ for(const [d,amount] of [[rec,"30"],[pay,"10"],[extra,"2"]]){
+  const e=nativeDraft(agreed,"denominate",{nativeDebtKey:d.key,nativeAmount:amount});
+  agreed={...agreed,debtEvents:[...agreed.debtEvents,e]};
+ }
+ const offset=nativeDraft(agreed,"native-offset",{nativeAllocations:[{debtKey:rec.key,amount:"10"},{debtKey:pay.key,amount:"10"}]});
+ assert.equal(offset.kind,"offset");assert.equal(offset.cashMinor,0);assert.deepEqual(offset.allocations.map(a=>a.minor),[600,1200]);
+ const afterOffset={...agreed,debtEvents:[...agreed.debtEvents,offset]},off=deriveV3ReportContext(afterOffset);
+ assert.equal(off.model.totalBalanceMinor,before.model.totalBalanceMinor);assert.equal(off.model.personal.expenseMinor,before.model.personal.expenseMinor);assert.equal(off.model.settlementFxGainMinor,600);
+ const args={direction:"receivable",nativeAllocations:[{debtKey:rec.key,amount:"20"},{debtKey:extra.key,amount:"2"}],nativeMyrAmount:"13.75"};
+ assert.throws(()=>nativeDraft(afterOffset,"native-batch-settlement",{...args,confirmNative:false}),/Confirm explicit/);
+ const batch=nativeDraft(afterOffset,"native-batch-settlement",args);
+ assert.deepEqual(batch.allocations.map(a=>a.minor),[1200,150]);assert.equal(batch.cashMinor,1375);
+ const next={...afterOffset,debtEvents:[...afterOffset.debtEvents,batch]},ctx=deriveV3ReportContext(next);
+ assert.equal(ctx.model.totalBalanceMinor,before.model.totalBalanceMinor+1375);
+ assert.equal(ctx.model.personal.expenseMinor,before.model.personal.expenseMinor);assert.equal(ctx.model.personal.incomeMinor,before.model.personal.incomeMinor);
+ assert.equal(ctx.model.settlementFxGainMinor,625);assert.equal(v3CashForecast(ctx).currentMinor,ctx.model.totalBalanceMinor);
+ assert.equal(v3BudgetForMonth(ctx,"2026-11").expenseMinor,v3BudgetForMonth(before,"2026-11").expenseMinor);
+ const report=buildV3ContactSettlementReport(ctx,{contactId:friend,first:date,last:asOfDate});
+ const o=report.fxSettlements.find(e=>e.kind==="offset");
+ assert.equal(o.receiveBookMinor,600);assert.equal(o.payBookMinor,1200);assert.equal(o.foreignMinor,1000);assert.equal(o.gainMinor,600);assert.equal(o.actualMyrMinor,0);
+ assert.ok(!Object.hasOwn(o,"method"));
+ assert.ok(JSON.stringify(v3ActivityReportTable(ctx,{activityId,first:date,last:asOfDate})).includes("Gross book principal released MYR"));
+ let j=createV3OfflineJournal({ownerId,confirmedSnapshot:afterOffset});
+ j=await enqueueV3OfflineOperation(j,{kind:"debt.append",id:batch.operationId,intent:batch,cryptoProvider:webcrypto});
+ const claim=claimV3OfflineOperation(j,{leaseId:id(490),now:Date.parse(stamp)});assert.deepEqual(claim.operation.intent.native,batch.native);
+ const ack={status:"committed",ownerId,operationId:batch.operationId,id:batch.id,sequence:batch.sequence,payload:batch};
+ j=await confirmV3OfflineOperation(claim.journal,{id:batch.operationId,leaseId:id(490),receipt:ack,cryptoProvider:webcrypto});
+ j=reconcileV3OfflineSnapshot(j,next);assert.equal(inspectV3OfflineQueue(j).hasUnconfirmed,false);assert.throws(()=>reconcileV3OfflineSnapshot(j,afterOffset),/regressed/);
+ const reversal=nativeDraft(next,"reverse",{reversesEventId:batch.id}),restored=deriveV3ReportContext({...next,debtEvents:[...next.debtEvents,reversal]});
+ assert.equal(restored.model.totalBalanceMinor,off.model.totalBalanceMinor);assert.equal(restored.model.settlementFxGainMinor,off.model.settlementFxGainMinor);assert.deepEqual(restored.model.debt.obligations.map(d=>[d.key,d.outstandingMinor,d.native?.outstandingMinor]),off.model.debt.obligations.map(d=>[d.key,d.outstandingMinor,d.native?.outstandingMinor]));
+});
