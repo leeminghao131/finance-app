@@ -5,6 +5,7 @@
 import {v3Uuid,validateV3Contacts} from "./financeV3Contacts.js";
 import {verifyV3ActivityReceipt} from "./financeV3ActivityService.js";
 import {projectV3DebtStates} from "./financeV3DebtState.js";
+import {validateV3Receipts} from "./financeV3Receipts.js";
 import {requireCalendarDate} from "./financeCalendar.js";
 import {projectV3Splits} from "./financeV3LedgerProjection.js";
 import {replayV3DebtEvents} from "./financeV3DebtProjection.js";
@@ -27,6 +28,8 @@ function verifySnapshot(s,ownerId){
  if(!Object.hasOwn(s.legacy,"settingsRow"))throw Error("Incomplete confirmed settings snapshot");
  const projection=projectV3Splits(s.splits,{ownerId,asOfDate:s.asOfDate,activities:s.legacy.activities});
  const debt=replayV3DebtEvents(projection.obligations,s.debtEvents,{ownerId,asOfDate:s.asOfDate});
+ if(s.receiptAuthority===1)validateV3Receipts(s.receipts,{ownerId,records:s.legacy.records,deletedRecords:s.legacy.deletedRecords,splits:s.splits});
+ else if(s.receiptAuthority!==undefined)throw Error("Unknown receipt authority");
  const ops=new Map();
  if(s.notificationAuthority===1){
   projectV3DebtStates(debt.obligations,s.debtStates,ownerId);
@@ -96,7 +99,7 @@ export function validateV3OfflineJournal(journal,ownerId){
  canonical(journal);
  return journal;
 }
-function authorityOnly(s){return structuredClone({ownerId:s.ownerId,asOfDate:s.asOfDate,legacy:s.legacy,splits:s.splits,debtEvents:s.debtEvents,...(s.authoritySchema===1?{authoritySchema:1,contacts:s.contacts,activityOperations:s.activityOperations,...(s.notificationAuthority===1?{notificationAuthority:1,debtStates:s.debtStates}:{})}:{})});}
+function authorityOnly(s){return structuredClone({ownerId:s.ownerId,asOfDate:s.asOfDate,legacy:s.legacy,splits:s.splits,debtEvents:s.debtEvents,...(s.authoritySchema===1?{authoritySchema:1,contacts:s.contacts,activityOperations:s.activityOperations,...(s.notificationAuthority===1?{notificationAuthority:1,debtStates:s.debtStates}:{}),...(s.receiptAuthority===1?{receiptAuthority:1,receipts:s.receipts}:{})}:{})});}
 export function createV3OfflineJournal({ownerId,confirmedSnapshot}){
  return validateV3OfflineJournal({schema:1,ownerId,confirmedSnapshot:authorityOnly(confirmedSnapshot),operations:[],lastSyncAt:null},ownerId);
 }
@@ -160,9 +163,15 @@ export function retryV3FailedOperation(journal,id){
 }
 // Snapshot replacement is explicit and must come from verified online readers.
 // Never quietly discard a confirmed immutable operation or mismatching intent.
+function verifyReceiptProgress(before,after){
+ if(before.receiptAuthority!==1)return;
+ if(after.receiptAuthority!==1)throw Error("Confirmed receipt authority cannot regress");
+ for(const r of before.receipts){const n=after.receipts.find(x=>x.id===r.id);if(!n||n.version<r.version||n.path!==r.path||n.sha256!==r.sha256||n.sizeBytes!==r.sizeBytes||n.sourceType!==r.sourceType||n.sourceId!==r.sourceId||(r.status==="archived"&&n.status!=="archived")||(r.status==="ready"&&n.status==="pending"))throw Error("Confirmed receipt history regressed");}
+}
 export function reconcileV3OfflineSnapshot(journal,confirmedSnapshot,{syncedAt=null}={}){
  const j=structuredClone(validateV3OfflineJournal(journal,journal.ownerId)),old=verifySnapshot(j.confirmedSnapshot,j.ownerId),next=verifySnapshot(confirmedSnapshot,j.ownerId);
  for(const [id,prior] of old){const found=next.get(id);if(!found||!same(found,prior))throw Error("Confirmed immutable history regressed");}
+ verifyReceiptProgress(j.confirmedSnapshot,confirmedSnapshot);
  if(j.confirmedSnapshot.notificationAuthority===1&&confirmedSnapshot.notificationAuthority!==1)throw Error("Confirmed notification history cannot regress");
  if(j.confirmedSnapshot.authoritySchema===1&&confirmedSnapshot.authoritySchema!==1)throw Error("Confirmed atomic snapshot cannot regress to older authority");
  if(confirmedSnapshot.asOfDate<j.confirmedSnapshot.asOfDate)throw Error("Confirmed snapshot date regressed");
@@ -186,6 +195,7 @@ export function assertV3OfflineJournalTransition(before,after){
  validateV3OfflineJournal(before,ownerId);validateV3OfflineJournal(after,ownerId);
  const old=verifySnapshot(before.confirmedSnapshot,ownerId),next=verifySnapshot(after.confirmedSnapshot,ownerId);
  for(const [id,row] of old)if(!next.has(id)||!same(next.get(id),row))throw Error("Confirmed immutable history regressed");
+ verifyReceiptProgress(before.confirmedSnapshot,after.confirmedSnapshot);
  if(before.confirmedSnapshot.notificationAuthority===1&&after.confirmedSnapshot.notificationAuthority!==1)throw Error("Confirmed notification history cannot regress");
  if(before.confirmedSnapshot.authoritySchema===1&&after.confirmedSnapshot.authoritySchema!==1)throw Error("Confirmed atomic snapshot cannot regress to older authority");
  if(after.confirmedSnapshot.asOfDate<before.confirmedSnapshot.asOfDate||(before.lastSyncAt!==null&&(after.lastSyncAt===null||after.lastSyncAt<before.lastSyncAt)))throw Error("Confirmed snapshot chronology regressed");
