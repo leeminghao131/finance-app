@@ -4,22 +4,23 @@ import {requireCalendarDate} from "./financeCalendar.js";
 import {v3Uuid} from "./financeV3Contacts.js";
 import {previewV3Split} from "./financeV3SplitCore.js";
 import {verifyV3FxSplitPayload} from "./financeV3FxSplit.js";
-import {verifyV3HistoricalSplitActivity} from "./financeV3Activity.js";
+import {projectV3SplitMoves} from "./financeV3SplitMove.js";
 import {projectV3Refunds} from "./financeV3Refund.js";
 import {projectV3FxConfirmations} from "./financeV3FxConfirmation.js";
 const safe=(n,label)=>{if(!Number.isSafeInteger(n))throw Error(label+" exceeds integer precision");return n===0?0:n;};
 const sum=(rows,get)=>rows.reduce((s,r)=>safe(s+get(r),"Ledger total"),0);
 const key=(sourceType,id,...parts)=>[sourceType,id,...parts].map(encodeURIComponent).join(":");
-export function projectV3Splits(splits,{ownerId,asOfDate,activities=[],refunds=[],fxConfirmations=[]}){
+export function projectV3Splits(splits,{ownerId,asOfDate,activities=[],refunds=[],fxConfirmations=[],splitMoves=[],debtEvents=[]}){
  v3Uuid(ownerId,"owner ID");requireCalendarDate(asOfDate);
  if(!Array.isArray(splits))throw Error("Complete split snapshot required");
- const confirmations=projectV3FxConfirmations(fxConfirmations,{ownerId,asOfDate,splits,activities});
+ const associations=projectV3SplitMoves(splitMoves,{ownerId,splits,activities,refunds,fxConfirmations,debtEvents});
+ const confirmations=projectV3FxConfirmations(fxConfirmations,{ownerId,asOfDate,splits,activities,associations});
  const confirmedByPayment=new Map(confirmations.confirmed.map(c=>[c.payload.splitId+":"+c.payload.paymentId,c]));
  const ids=new Set(),ops=new Set(),transactions=[],personalEntries=[],cashMovements=[],obligations=[];
  for(const row of splits){
   const p=row?.payload;
   if(row?.sourceType!=="split"||row.ownerId!==ownerId||row.version!==1||p?.ownerId!==ownerId||p.splitId!==row.id||p.currency!=="MYR"||p.date!==row.date||p.selfId!=="self")throw Error("Unverified split authority");
-  const activityId=verifyV3HistoricalSplitActivity(p,{ownerId,activities});
+  const association=associations.get(row.id),activityId=association.activityId;
   v3Uuid(row.id,"split ID");v3Uuid(row.operationId,"operation ID");requireCalendarDate(row.date);
   if(ids.has(row.id)||ops.has(row.operationId))throw Error("Duplicate split authority");
   ids.add(row.id);ops.add(row.operationId);
@@ -32,7 +33,7 @@ export function projectV3Splits(splits,{ownerId,asOfDate,activities=[],refunds=[
   if(row.date>asOfDate)continue;
   const source={sourceType:"split",sourceId:row.id,ownerId,date:row.date,currency:"MYR"};
   const record={...source,key:key("split",row.id),category:p.category,note:p.note,personalExpenseMinor:result.personalExpenseMinor,
-    billMinor:p.totalMinor,merchantPaidMinor:result.selfMerchantPaidMinor,receivableMinor:result.receivableMinor,payableMinor:result.payableMinor,version:1,activityId,foreignCurrency:p.fx?.currency??null,foreignTotalMinor:p.fx?.totalMinor??null,estimated,estimatedOwnerMinor,fxDetails};
+    billMinor:p.totalMinor,merchantPaidMinor:result.selfMerchantPaidMinor,receivableMinor:result.receivableMinor,payableMinor:result.payableMinor,version:1,activityId,associationVersion:association.version,foreignCurrency:p.fx?.currency??null,foreignTotalMinor:p.fx?.totalMinor??null,estimated,estimatedOwnerMinor,fxDetails};
   transactions.push(record);
   if(result.personalExpenseMinor>0)personalEntries.push({...source,key:key("split",row.id,"expense"),kind:"expense",minor:result.personalExpenseMinor,category:p.category,note:p.note,activityId,foreignCurrency:p.fx?.currency??null,estimated});
   // Keep each payment source separately auditable; method aggregation is downstream.
@@ -41,7 +42,7 @@ export function projectV3Splits(splits,{ownerId,asOfDate,activities=[],refunds=[
   }
   for(const debt of result.obligations)obligations.push({...source,key:key("split",row.id,"debt",debt.contactId,debt.direction),contactId:debt.contactId,direction:debt.direction,originalMinor:debt.minor,outstandingMinor:debt.minor,activityId,dueDate:null});
  }
- const adjustments=projectV3Refunds(refunds,{ownerId,asOfDate,splits,activities});
+ const adjustments=projectV3Refunds(refunds,{ownerId,asOfDate,splits,activities,associations});
  return {transactions,personalEntries:[...personalEntries,...adjustments.personalEntries,...confirmations.personalEntries],cashMovements:[...cashMovements,...adjustments.cashMovements,...confirmations.cashMovements],obligations:[...obligations,...adjustments.obligations,...confirmations.obligations],refundTransactions:adjustments.transactions,fxConfirmationTransactions:confirmations.transactions};
 }
 export function summarizeV3Projection(projection){
