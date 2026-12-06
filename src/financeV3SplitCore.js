@@ -5,11 +5,11 @@ const MAX=99999999999999;
 const fail=message=>{throw new Error(message);};
 const amount=(value,label="Amount")=>{
   if(!Number.isSafeInteger(value)||value<0||value>MAX)fail(label+" must be a nonnegative safe integer in minor units");
-  return value;
+  return value===0?0:value;
 };
 const signed=(value,label)=>{
   if(!Number.isSafeInteger(value)||Math.abs(value)>MAX)fail(label+" is outside supported minor-unit range");
-  return value;
+  return value===0?0:value;
 };
 const id=value=>{
   if(typeof value!=="string"||!value.trim()||value!==value.trim()||value.length>128)fail("Invalid stable ID");
@@ -147,13 +147,13 @@ export function validateV3SplitFunding({totalMinor,participantIds,selfId,allocat
   for(const p of payMap.values())if(paymentTotals.get(p.id)!==p.minor)fail("Funding rows do not equal payment");
   for(const person of people)if((shareTotals.get(person)||0)!==shares.get(person))fail("Funding columns do not equal personal share");
   const personalExpenseMinor=shares.get(self);
-  const selfMerchantPaidMinor=-sum([...cash.values()]);
+  const selfMerchantPaidMinor=sum([...cash.values()].map(value=>-value));
   if(personalExpenseMinor===0&&selfMerchantPaidMinor===0)fail("Unrelated third-party bill");
   const obligations=[...debts.values()].sort((a,b)=>compareId(a.contactId,b.contactId)||compareId(a.direction,b.direction));
   const receivableMinor=sum(obligations.filter(d=>d.direction==="receivable").map(d=>d.minor));
   const payableMinor=sum(obligations.filter(d=>d.direction==="payable").map(d=>d.minor));
   if(selfMerchantPaidMinor!==personalExpenseMinor+receivableMinor-payableMinor)fail("Owner conservation invariant failed");
-  return {personalExpenseMinor,selfMerchantPaidMinor,merchantCashMinor:-selfMerchantPaidMinor,
+  return {personalExpenseMinor,selfMerchantPaidMinor,merchantCashMinor:selfMerchantPaidMinor===0?0:-selfMerchantPaidMinor,
     cashByMethod:[...cash].sort((a,b)=>compareId(a[0],b[0])).map(([methodId,minor])=>({methodId,minor})),
     obligations,receivableMinor,payableMinor};
 }
