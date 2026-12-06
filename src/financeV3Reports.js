@@ -1,0 +1,148 @@
+// Unified, read-only V3 reporting. Source identities never become legacy Record IDs.
+import {buildV3ReadModel,summarizeV3PersonalEntries} from "./financeV3ReadModel.js";
+import {projectV3Splits} from "./financeV3LedgerProjection.js";
+import {previewV3Split} from "./financeV3SplitCore.js";
+import {requireCalendarDate} from "./financeCalendar.js";
+import {cents} from "./financeStage1Analytics.js";
+import {openingTotal} from "./financeOpeningBalance.js";
+import {claimCashMovements} from "./financeClaims.js";
+import {v3Uuid} from "./financeV3Contacts.js";
+const add=(a,b)=>{const n=a+b;if(!Number.isSafeInteger(n))throw Error("Report exceeds integer precision");return n===0?0:n;};
+const sum=(rows,fn)=>rows.reduce((n,r)=>add(n,fn(r)),0);
+const compare=(a,b)=>a<b?-1:a>b?1:0;
+export const v3Money=n=>{if(!Number.isSafeInteger(n))throw Error("Invalid report amount");return "RM "+(n/100).toFixed(2);};
+export function hasV3FinancialAuthority(snapshot){
+ if(snapshot?.authoritySchema!==1||!Array.isArray(snapshot.splits)||!Array.isArray(snapshot.debtEvents)||!Array.isArray(snapshot.legacy?.activities)||!Array.isArray(snapshot.activityOperations))throw Error("Complete V3 authority required");
+ // Legacy readers cannot show planned Activity or additional V3 financial data.
+ return snapshot.splits.length>0||snapshot.debtEvents.length>0||snapshot.activityOperations.length>0||snapshot.legacy.activities.some(a=>a.status==="planned"||a.plannedMonth!==null&&a.plannedMonth!==undefined);
+}
+const baseMethods=["TNG","CASH","BANK","GRAB PAY"];
+// Matches existing App balance aliases. No rewrite of original stored keys.
+export function v3AccountMethod(value){
+ const raw=String(value??"").trim(),upper=raw.toUpperCase();
+ if(["BANK","BANK IN","ONLINE BANK IN","DEBIT CARD"].includes(upper))return "BANK";
+ return baseMethods.includes(upper)?upper:raw;
+}
+export function deriveV3ReportContext(snapshot){
+ if(snapshot?.authoritySchema!==1)throw Error("Verified atomic V3 snapshot required");
+ const ownerId=v3Uuid(snapshot.ownerId,"owner ID"),asOfDate=requireCalendarDate(snapshot.asOfDate),legacy=snapshot.legacy;
+ const settings=legacy.settingsRow??{},options=settings.custom_options??{};
+ const methods=[...new Set([...baseMethods,...(options.expenseMethods??[]),...(options.incomeMethods??[])].map(v3AccountMethod).filter(Boolean))];
+ const model=buildV3ReadModel({snapshot,ownerId,asOfDate,accountMethods:methods,openingBalances:settings.opening_balances??{},normalizeMethod:v3AccountMethod,readRevisions:{}});
+ const projection=projectV3Splits(snapshot.splits,{ownerId,asOfDate,activities:legacy.activities});
+ const cash=[];
+ for(const r of legacy.records.filter(r=>r.date<=asOfDate)){
+  const amount=cents(r.amount);
+  cash.push({key:"record:"+r.id+":cash",sourceType:"record",sourceId:String(r.id),date:r.date,method:v3AccountMethod(r.method),minor:r.type==="income"?amount:-amount,kind:r.type});
+ }
+ for(const r of legacy.transfers.filter(r=>r.date<=asOfDate)){
+  const amount=cents(r.amount);
+  for(const [leg,method,minor] of [["out",r.fromMethod,-amount],["in",r.toMethod,amount]])cash.push({key:"transfer:"+r.id+":"+leg,sourceType:"transfer",sourceId:String(r.id),date:r.date,method:v3AccountMethod(method),minor,kind:"transfer-"+leg});
+ }
+ for(const r of claimCashMovements(legacy.claims,legacy.repayments).filter(r=>r.date<=asOfDate))cash.push({key:r.id,sourceType:"claim",sourceId:r.id,date:r.date,method:v3AccountMethod(r.method),minor:r.sen,kind:r.kind});
+ for(const r of [...projection.cashMovements,...model.debt.cashMovements])cash.push({...r,method:v3AccountMethod(r.method)});
+ if(new Set(cash.map(x=>x.key)).size!==cash.length||cash.some(x=>!x.method||!Number.isSafeInteger(x.minor)))throw Error("Invalid or duplicate cash movement");
+ const openingMinor=cents(openingTotal(settings.opening_balances??{}));
+ if(add(openingMinor,sum(cash,x=>x.minor))!==model.totalBalanceMinor)throw Error("Cash history disagrees with accounts");
+ const names=new Map((snapshot.contacts??[]).map(c=>[c.id,c.name]));
+ return {snapshot,model,projection,cash:cash.sort((a,b)=>compare(a.date,b.date)||compare(a.key,b.key)),openingMinor,names};
+}
+function range(ctx,{first,last}){
+ requireCalendarDate(first);requireCalendarDate(last);
+ if(first>last||last>ctx.model.asOfDate)throw Error("Invalid confirmed report range");
+ return r=>r.date>=first&&r.date<=last;
+}
+export function buildV3PeriodReport(ctx,{first,last}){
+ const inRange=range(ctx,{first,last}),entries=ctx.model.personalEntries.filter(inRange),movements=ctx.cash.filter(inRange);
+ const personal=summarizeV3PersonalEntries(ctx.model.personalEntries,{ownerId:ctx.model.ownerId,first,last});
+ const days=new Map();
+ function day(d){if(!days.has(d))days.set(d,{date:d,incomeMinor:0,expenseMinor:0,cashMinor:0});return days.get(d);}
+ for(const e of entries){const r=day(e.date),k=e.kind==="income"?"incomeMinor":"expenseMinor";r[k]=add(r[k],e.minor);}
+ for(const e of movements){const r=day(e.date);r.cashMinor=add(r.cashMinor,e.minor);}
+ const before=add(ctx.openingMinor,sum(ctx.cash.filter(r=>r.date<first),r=>r.minor));
+ let running=before;
+ const daily=[...days.values()].sort((a,b)=>compare(a.date,b.date)).map(r=>({...r,balanceMinor:running=add(running,r.cashMinor)}));
+ const end=add(before,sum(movements,r=>r.minor));
+ return {first,last,personal,entries,movements,daily,openingMinor:before,closingMinor:end,cashDeltaMinor:end-before};
+}
+export function buildV3ActivityReport(ctx,activityId){
+ v3Uuid(activityId,"Activity ID");
+ const a=ctx.snapshot.legacy.activities.find(x=>x.id===activityId&&x.userId===ctx.model.ownerId);
+ if(!a)throw Error("Unknown owner Activity");
+ const entries=ctx.model.personalEntries.filter(e=>e.activityId===activityId&&e.kind==="expense");
+ const splitTransactions=ctx.model.splitTransactions.filter(r=>r.activityId===activityId);
+ const ordinary=entries.filter(r=>r.sourceType==="record");
+ const obligations=ctx.model.debt.obligations.filter(r=>r.activityId===activityId);
+ const first=entries.reduce((d,e)=>e.date<d?e.date:d,ctx.model.asOfDate);
+ const personal=summarizeV3PersonalEntries(entries,{ownerId:ctx.model.ownerId,first,last:ctx.model.asOfDate});
+ const ordinaryMinor=sum(ordinary,r=>r.minor);
+ const billMinor=add(ordinaryMinor,sum(splitTransactions,r=>r.billMinor));
+ const merchantPaidMinor=add(ordinaryMinor,sum(splitTransactions,r=>r.merchantPaidMinor));
+ const receivableMinor=sum(obligations.filter(d=>d.direction==="receivable"),d=>d.outstandingMinor);
+ const payableMinor=sum(obligations.filter(d=>d.direction==="payable"),d=>d.outstandingMinor);
+ const budgetMinor=a.budget===null?null:cents(a.budget);
+ const currencies=new Map();
+ for(const r of ordinary){const code=r.foreignCurrency??"MYR";currencies.set(code,add(currencies.get(code)??0,r.minor));}
+ for(const r of splitTransactions)currencies.set("MYR",add(currencies.get("MYR")??0,r.personalExpenseMinor));
+ return {activity:a,personal,entries,splitTransactions,obligations,billMinor,merchantPaidMinor,otherShareMinor:billMinor-personal.expenseMinor,
+  receivableMinor,payableMinor,netDebtMinor:receivableMinor-payableMinor,budgetMinor,remainingMinor:budgetMinor===null?null:budgetMinor-personal.expenseMinor,
+  currencies:[...currencies].map(([currency,personalMinor])=>({currency,personalMinor}))};
+}
+// Contact report is intentionally NOT a full split payload: no names/IDs of
+// other friends, no private notes/accounts, no salary/opening balance/other debts.
+// Date range filters originating obligations; settlement history is through
+// snapshot as-of date, even when the actual repayment happens later.
+export function buildV3ContactSettlementReport(ctx,{contactId,first,last,activityId}){
+ v3Uuid(contactId,"Contact ID");const name=ctx.names.get(contactId);
+ if(!name)throw Error("Unknown owner contact");
+ if(activityId!==undefined&&activityId!==null){
+  v3Uuid(activityId,"Activity ID");
+  if(!ctx.snapshot.legacy.activities.some(a=>a.id===activityId&&a.userId===ctx.model.ownerId))throw Error("Unknown owner Activity");
+ }
+ const inRange=range(ctx,{first,last});
+ const selected=ctx.model.debt.obligations.filter(d=>d.contactId===contactId&&inRange(d)&&(activityId===undefined||d.activityId===activityId));
+ const selectedKeys=new Set(selected.map(d=>d.key));
+ const splitMap=new Map(ctx.snapshot.splits.map(r=>[r.id,r]));
+ const rows=selected.map(d=>{
+  const split=splitMap.get(d.sourceId);
+  if(!split)throw Error("Missing original bill");
+  const a=ctx.snapshot.legacy.activities.find(x=>x.id===d.activityId);
+  const allocation=previewV3Split(split.payload).allocations.find(x=>x.participantId===contactId);
+  return {key:d.key,date:d.date,activity:a?.title??"",category:split.payload.category,billMinor:split.payload.totalMinor,
+   contactShareMinor:allocation?.minor??0,direction:d.direction,originalMinor:d.originalMinor,repaidMinor:d.originalMinor-d.outstandingMinor,outstandingMinor:d.outstandingMinor,currency:d.currency};
+ });
+ const settlements=[];
+ for(const e of ctx.model.debt.history){
+  if(e.contactId!==contactId)continue;
+  for(const a of e.allocations.filter(x=>selectedKeys.has(x.debtKey))){
+   const origin=selected.find(d=>d.key===a.debtKey);
+   settlements.push({date:e.date,kind:e.kind,direction:origin.direction,amountMinor:e.kind==="reverse"?-a.minor:a.minor,originalDate:origin.date,activity:ctx.snapshot.legacy.activities.find(x=>x.id===origin.activityId)?.title??""});
+  }
+ }
+ const receivableMinor=sum(rows.filter(r=>r.direction==="receivable"),r=>r.outstandingMinor),payableMinor=sum(rows.filter(r=>r.direction==="payable"),r=>r.outstandingMinor);
+ return {kind:"contact",contactName:name,first,last,asOfDate:ctx.model.asOfDate,rows:rows.sort((a,b)=>compare(a.date,b.date)||compare(a.key,b.key)),settlements,receivableMinor,payableMinor,netMinor:receivableMinor-payableMinor};
+}
+export function v3CsvText(rows){
+ if(!Array.isArray(rows)||rows.some(r=>!Array.isArray(r)))throw Error("Invalid report table");
+ return rows.map(row=>row.map(value=>{
+  if(value===null||value===undefined)return '""';
+  let s=String(value);
+  // Spreadsheet formula injection defense for user-provided strings only.
+  if(typeof value==="string"&&/^[\s\uFEFF]*[=+\-@]/u.test(s))s="'"+s;
+  return '"'+s.replaceAll('"','""')+'"';
+ }).join(",")).join("\r\n");
+}
+export function v3ContactReportTable(report,{zh=false}={}){
+ const t=(cn,en)=>zh?cn:en;
+ if(report?.kind!=="contact")throw Error("Contact report required");
+ return [
+  [t("联系人结算报告","Contact settlement report"),report.contactName],
+  [t("原始消费范围","Original expense range"),report.first,report.last],
+  [t("结算截至","Settlements through"),report.asOfDate],
+  [t("应收","Receivable (MYR)"),report.receivableMinor/100,t("应付","Payable (MYR)"),report.payableMinor/100,t("净应收","Net receivable (MYR)"),report.netMinor/100],[],
+  [t("日期","Date"),t("活动","Activity"),t("分类","Category"),t("原始账单 MYR","Bill MYR"),t("联系人份额 MYR","Contact share MYR"),t("方向","Direction"),t("原债务 MYR","Original MYR"),t("已偿还 MYR","Repaid MYR"),t("剩余 MYR","Outstanding MYR")],
+  ...report.rows.map(r=>[r.date,r.activity,r.category,r.billMinor/100,r.contactShareMinor/100,r.direction==="receivable"?t("应收","Receivable"):t("应付","Payable"),r.originalMinor/100,r.repaidMinor/100,r.outstandingMinor/100]),[],
+  [t("结算日期","Settlement date"),t("操作","Operation"),t("方向","Direction"),t("金额 MYR","Amount MYR"),t("原始消费日期","Original date"),t("活动","Activity")],
+  ...report.settlements.map(r=>[r.date,r.kind,r.direction,r.amountMinor/100,r.originalDate,r.activity])
+ ];
+}
