@@ -81,3 +81,21 @@ test("Encrypted reminder operations preserve independent state, no dispatch on f
  assert.equal((await w.sync()).status,"synced");assert.equal(calls,1);
  assert.equal((await w.update({...snapshot,debtStates:[r]})).hasUnconfirmed,false);w.lock();
 });
+
+test("Conflict resolution keeps original rejected intent, requires confirmation, and permits corrected version",async()=>{
+ const storage=store();let calls=0;
+ const client={supabaseUrl:FINANCE_TEST_PROJECT_URL,auth:{getUser:async()=>({data:{user:{id:ownerId}}})},rpc:async(name,{p_payload})=>{calls++;if(calls===1)return {error:{code:"40001",message:"Conflict"}};return {data:receipt(p_payload)};}};
+ const w=createV3Workspace({client,target:"test",ownerId,store:storage,cryptoProvider:webcrypto,ownerIsCurrent:()=>true,now});
+ await w.unlock({passphrase,snapshot:base});
+ await w.enqueue({kind:plan.kind,id:plan.operationId,intent:plan,snapshot:base});
+ await assert.rejects(w.keepCloud(plan.operationId,base,true),/Only an uncommitted rejected/);
+ assert.equal((await w.sync()).status,"conflict");
+ await assert.rejects(w.keepCloud(plan.operationId,base,false),/Explicit keep-cloud/);
+ const q=await w.keepCloud(plan.operationId,base,true);assert.equal(q.hasUnconfirmed,false);assert.equal(q.abandonedCount,1);
+ const corrected={...plan,operationId:uid(999),title:"Corrected trip"};
+ await w.enqueue({kind:corrected.kind,id:corrected.operationId,intent:corrected,snapshot:base});
+ assert.equal((await w.inspect()).pendingCount,1);assert.equal((await w.inspect()).abandonedCount,1);
+ // If another device later commits the abandoned original, fail closed.
+ await assert.rejects(w.update({...base,activityOperations:[receipt(plan)],legacy:{...base.legacy,activities:[planned]}}),/abandoned operation appeared/);
+ w.lock();
+});
