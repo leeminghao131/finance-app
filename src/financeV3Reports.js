@@ -14,7 +14,7 @@ export const v3Money=n=>{if(!Number.isSafeInteger(n))throw Error("Invalid report
 export function hasV3FinancialAuthority(snapshot){
  if(snapshot?.authoritySchema!==1||!Array.isArray(snapshot.splits)||!Array.isArray(snapshot.debtEvents)||!Array.isArray(snapshot.legacy?.activities)||!Array.isArray(snapshot.activityOperations))throw Error("Complete V3 authority required");
  // Legacy readers cannot show planned Activity or additional V3 financial data.
- return snapshot.splits.length>0||snapshot.debtEvents.length>0||snapshot.activityOperations.length>0||snapshot.legacy.activities.some(a=>a.status==="planned"||a.plannedMonth!==null&&a.plannedMonth!==undefined);
+ return (snapshot.refunds?.length??0)>0||snapshot.splits.length>0||snapshot.debtEvents.length>0||snapshot.activityOperations.length>0||snapshot.legacy.activities.some(a=>a.status==="planned"||a.plannedMonth!==null&&a.plannedMonth!==undefined);
 }
 const baseMethods=["TNG","CASH","BANK","GRAB PAY"];
 // Matches existing App balance aliases. No rewrite of original stored keys.
@@ -29,7 +29,7 @@ export function deriveV3ReportContext(snapshot){
  const settings=legacy.settingsRow??{},options=settings.custom_options??{};
  const methods=[...new Set([...baseMethods,...(options.expenseMethods??[]),...(options.incomeMethods??[])].map(v3AccountMethod).filter(Boolean))];
  const model=buildV3ReadModel({snapshot,ownerId,asOfDate,accountMethods:methods,openingBalances:settings.opening_balances??{},normalizeMethod:v3AccountMethod,readRevisions:{}});
- const projection=projectV3Splits(snapshot.splits,{ownerId,asOfDate,activities:legacy.activities});
+ const projection=projectV3Splits(snapshot.splits,{ownerId,asOfDate,activities:legacy.activities,refunds:snapshot.refunds??[]});
  const cash=[];
  for(const r of legacy.records.filter(r=>r.date<=asOfDate)){
   const amount=cents(r.amount);
@@ -71,20 +71,21 @@ export function buildV3ActivityReport(ctx,activityId){
  if(!a)throw Error("Unknown owner Activity");
  const entries=ctx.model.personalEntries.filter(e=>e.activityId===activityId&&e.kind==="expense");
  const splitTransactions=ctx.model.splitTransactions.filter(r=>r.activityId===activityId);
+ const refundTransactions=(ctx.model.refundTransactions??[]).filter(r=>r.activityId===activityId);
  const ordinary=entries.filter(r=>r.sourceType==="record");
  const obligations=ctx.model.debt.obligations.filter(r=>r.activityId===activityId);
  const first=entries.reduce((d,e)=>e.date<d?e.date:d,ctx.model.asOfDate);
  const personal=summarizeV3PersonalEntries(entries,{ownerId:ctx.model.ownerId,first,last:ctx.model.asOfDate});
  const ordinaryMinor=sum(ordinary,r=>r.minor);
- const billMinor=add(ordinaryMinor,sum(splitTransactions,r=>r.billMinor));
- const merchantPaidMinor=add(ordinaryMinor,sum(splitTransactions,r=>r.merchantPaidMinor));
+ const billMinor=add(ordinaryMinor,sum([...splitTransactions,...refundTransactions],r=>r.billMinor));
+ const merchantPaidMinor=add(ordinaryMinor,sum([...splitTransactions,...refundTransactions],r=>r.merchantPaidMinor));
  const receivableMinor=sum(obligations.filter(d=>d.direction==="receivable"),d=>d.outstandingMinor);
  const payableMinor=sum(obligations.filter(d=>d.direction==="payable"),d=>d.outstandingMinor);
  const budgetMinor=a.budget===null?null:cents(a.budget);
  const currencies=new Map();
  for(const r of ordinary){const code=r.foreignCurrency??"MYR";currencies.set(code,add(currencies.get(code)??0,r.minor));}
- for(const r of splitTransactions)currencies.set("MYR",add(currencies.get("MYR")??0,r.personalExpenseMinor));
- return {activity:a,personal,entries,splitTransactions,obligations,billMinor,merchantPaidMinor,otherShareMinor:billMinor-personal.expenseMinor,
+ for(const r of [...splitTransactions,...refundTransactions])currencies.set("MYR",add(currencies.get("MYR")??0,r.personalExpenseMinor));
+ return {activity:a,personal,entries,splitTransactions,refundTransactions,obligations,billMinor,merchantPaidMinor,otherShareMinor:billMinor-personal.expenseMinor,
   receivableMinor,payableMinor,netDebtMinor:receivableMinor-payableMinor,budgetMinor,remainingMinor:budgetMinor===null?null:budgetMinor-personal.expenseMinor,
   currencies:[...currencies].map(([currency,personalMinor])=>({currency,personalMinor}))};
 }
@@ -104,12 +105,13 @@ export function buildV3ContactSettlementReport(ctx,{contactId,first,last,activit
  const selectedKeys=new Set(selected.map(d=>d.key));
  const splitMap=new Map(ctx.snapshot.splits.map(r=>[r.id,r]));
  const rows=selected.map(d=>{
-  const split=splitMap.get(d.sourceId);
+  const refund=d.sourceType==="refund"?ctx.snapshot.refunds?.find(r=>r.refundId===d.sourceId):null;
+  const split=splitMap.get(refund?.payload.splitId??d.sourceId);
   if(!split)throw Error("Missing original bill");
   const a=ctx.snapshot.legacy.activities.find(x=>x.id===d.activityId);
-  const allocation=previewV3Split(split.payload).allocations.find(x=>x.participantId===contactId);
-  return {key:d.key,date:d.date,activity:a?.title??"",category:split.payload.category,billMinor:split.payload.totalMinor,
-   contactShareMinor:allocation?.minor??0,direction:d.direction,originalMinor:d.originalMinor,repaidMinor:d.originalMinor-d.outstandingMinor,outstandingMinor:d.outstandingMinor,currency:d.currency};
+  const allocation=(refund?refund.payload.shares:previewV3Split(split.payload).allocations).find(x=>x.participantId===contactId);
+  return {key:d.key,date:d.date,activity:a?.title??"",category:split.payload.category,sourceType:d.sourceType,billMinor:refund?-refund.payload.totalMinor:split.payload.totalMinor,
+   contactShareMinor:refund?-(allocation?.minor??0):allocation?.minor??0,direction:d.direction,originalMinor:d.originalMinor,repaidMinor:d.originalMinor-d.outstandingMinor,outstandingMinor:d.outstandingMinor,currency:d.currency};
  });
  const settlements=[];
  for(const e of ctx.model.debt.history){
@@ -140,7 +142,7 @@ export function v3ContactReportTable(report,{zh=false}={}){
   [t("原始消费范围","Original expense range"),report.first,report.last],
   [t("结算截至","Settlements through"),report.asOfDate],
   [t("应收","Receivable (MYR)"),report.receivableMinor/100,t("应付","Payable (MYR)"),report.payableMinor/100,t("净应收","Net receivable (MYR)"),report.netMinor/100],[],
-  [t("日期","Date"),t("活动","Activity"),t("分类","Category"),t("原始账单 MYR","Bill MYR"),t("联系人份额 MYR","Contact share MYR"),t("方向","Direction"),t("原债务 MYR","Original MYR"),t("已偿还 MYR","Repaid MYR"),t("剩余 MYR","Outstanding MYR")],
+  [t("日期","Date"),t("活动","Activity"),t("分类","Category"),t("账单／退款 MYR","Bill / refund MYR"),t("联系人份额 MYR","Contact share MYR"),t("方向","Direction"),t("原债务 MYR","Original MYR"),t("已偿还 MYR","Repaid MYR"),t("剩余 MYR","Outstanding MYR")],
   ...report.rows.map(r=>[r.date,r.activity,r.category,r.billMinor/100,r.contactShareMinor/100,r.direction==="receivable"?t("应收","Receivable"):t("应付","Payable"),r.originalMinor/100,r.repaidMinor/100,r.outstandingMinor/100]),[],
   [t("结算日期","Settlement date"),t("操作","Operation"),t("方向","Direction"),t("金额 MYR","Amount MYR"),t("原始消费日期","Original date"),t("活动","Activity")],
   ...report.settlements.map(r=>[r.date,r.kind,r.direction,r.amountMinor/100,r.originalDate,r.activity])
@@ -158,11 +160,11 @@ export function v3PersonalReportTable(ctx,{first,last,zh=false}){
 }
 export function v3ActivityReportTable(ctx,{activityId,first,last,zh=false}){
  const t=(cn,en)=>zh?cn:en,inRange=range(ctx,{first,last}),all=buildV3ActivityReport(ctx,activityId);
- const entries=all.entries.filter(inRange),splitTransactions=all.splitTransactions.filter(inRange),ordinary=entries.filter(e=>e.sourceType==="record");
+ const entries=all.entries.filter(inRange),splitTransactions=all.splitTransactions.filter(inRange),refundTransactions=all.refundTransactions.filter(inRange),ordinary=entries.filter(e=>e.sourceType==="record");
  const obligations=all.obligations.filter(inRange),keys=new Set(obligations.map(d=>d.key)),debtByKey=new Map(obligations.map(d=>[d.key,d]));
  const personalMinor=sum(entries,r=>r.minor),ordinaryMinor=sum(ordinary,r=>r.minor);
- const billMinor=add(ordinaryMinor,sum(splitTransactions,r=>r.billMinor));
- const merchantMinor=add(ordinaryMinor,sum(splitTransactions,r=>r.merchantPaidMinor));
+ const billMinor=add(ordinaryMinor,sum([...splitTransactions,...refundTransactions],r=>r.billMinor));
+ const merchantMinor=add(ordinaryMinor,sum([...splitTransactions,...refundTransactions],r=>r.merchantPaidMinor));
  const recv=sum(obligations.filter(d=>d.direction==="receivable"),d=>d.outstandingMinor),pay=sum(obligations.filter(d=>d.direction==="payable"),d=>d.outstandingMinor);
  const settlements=[];
  for(const e of ctx.model.debt.history)for(const a of e.allocations.filter(x=>keys.has(x.debtKey))){
@@ -177,7 +179,7 @@ export function v3ActivityReportTable(ctx,{activityId,first,last,zh=false}){
   [t("全活动个人预算 MYR","Full Activity personal budget MYR"),all.budgetMinor===null?"":all.budgetMinor/100,t("全活动剩余预算 MYR","Full Activity budget remaining MYR"),all.remainingMinor===null?"":all.remainingMinor/100],[],
   [t("日期","Date"),t("分类","Category"),t("来源","Source"),t("账单 MYR","Bill MYR"),t("个人消费 MYR","Personal expense MYR"),t("本人商家付款 MYR","Owner merchant MYR")],
   ...ordinary.map(r=>[r.date,r.category,"record",r.minor/100,r.minor/100,r.minor/100]),
-  ...splitTransactions.map(r=>[r.date,r.category,"split",r.billMinor/100,r.personalExpenseMinor/100,r.merchantPaidMinor/100]),[],
+  ...[...splitTransactions,...refundTransactions].map(r=>[r.date,r.category,r.sourceType,r.billMinor/100,r.personalExpenseMinor/100,r.merchantPaidMinor/100]),[],
   [t("联系人","Contact"),t("消费日期","Original date"),t("方向","Direction"),t("原债务 MYR","Original MYR"),t("已偿还 MYR","Repaid MYR"),t("剩余 MYR","Outstanding MYR")],
   ...obligations.map(d=>[ctx.names.get(d.contactId)??"",d.date,d.direction,d.originalMinor/100,(d.originalMinor-d.outstandingMinor)/100,d.outstandingMinor/100]),[],
   [t("结算日期","Settlement date"),t("联系人","Contact"),t("操作","Operation"),t("方向","Direction"),t("金额 MYR","Amount MYR"),t("原始消费日期","Original date")],...settlements];
