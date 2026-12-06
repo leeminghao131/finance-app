@@ -3,6 +3,7 @@
 // is not a settlement: the owner can subsequently offset the two debt entries.
 import {v3Uuid} from "./financeV3Contacts.js";
 import {requireCalendarDate} from "./financeCalendar.js";
+import {V3_FX_DIGITS,verifyV3FxSplitPayload} from "./financeV3FxSplit.js";
 import {previewV3Split} from "./financeV3SplitCore.js";
 import {verifyV3HistoricalSplitActivity} from "./financeV3Activity.js";
 import {parseV3DraftMinor} from "./financeV3SplitDraft.js";
@@ -18,7 +19,7 @@ const sum=xs=>xs.reduce(add,0);
 const cmp=(a,b)=>a<b?-1:a>b?1:0;
 export function validateV3RefundCommand(p,ownerId){
  v3Uuid(ownerId,"owner ID");
- if(!exact(p,fields)||p.ownerId!==ownerId||p.kind!=="refund.create"||p.currency!=="MYR"||p.originalMinor!==p.totalMinor||!Number.isSafeInteger(p.expectedVersion)||p.expectedVersion<0||p.expectedVersion>=MAX||typeof p.note!=="string"||[...p.note].length>1000)throw Error("Invalid refund command");
+ if(!(exact(p,fields)||exact(p,[...fields,"fx"]))||p.ownerId!==ownerId||p.kind!=="refund.create"||p.currency!=="MYR"||(!p.fx&&p.originalMinor!==p.totalMinor)||!Number.isSafeInteger(p.expectedVersion)||p.expectedVersion<0||p.expectedVersion>=MAX||typeof p.note!=="string"||[...p.note].length>1000)throw Error("Invalid refund command");
  for(const k of ["operationId","refundId","splitId"])v3Uuid(p[k],k);
  requireCalendarDate(p.date);minor(p.totalMinor);id(p.recipientId);
  if(p.recipientId==="self"){if(typeof p.method!=="string"||!p.method||p.method!==p.method.trim()||[...p.method].length>120||/[\u0000-\u001f\u007f]/u.test(p.method))throw Error("Actual refund account required");}
@@ -27,6 +28,11 @@ export function validateV3RefundCommand(p,ownerId){
  const seen=new Set();
  for(const s of p.shares){if(!exact(s,["participantId","minor"])||seen.has(id(s.participantId)))throw Error("Duplicate refund bearer");seen.add(s.participantId);minor(s.minor);}
  if(sum(p.shares.map(s=>s.minor))!==p.totalMinor)throw Error("Refund shares do not equal actual refund");
+ if(Object.hasOwn(p,"fx")){
+  if(!exact(p.fx,["currency","originalShares"])||!Object.hasOwn(V3_FX_DIGITS,p.fx.currency)||!Array.isArray(p.fx.originalShares)||p.fx.originalShares.length!==p.shares.length)throw Error("Complete foreign refund evidence required");
+  const names=new Set();for(const a of p.fx.originalShares){if(!exact(a,["participantId","minor"])||!seen.has(a.participantId)||names.has(a.participantId))throw Error("Foreign refund shares must match MYR bearers");names.add(a.participantId);minor(a.minor);}
+  if(sum(p.fx.originalShares.map(a=>a.minor))!==minor(p.originalMinor))throw Error("Foreign refund original total mismatch");
+ }
  return structuredClone(p);
 }
 export function computeV3Refund(p){
@@ -38,10 +44,19 @@ export function computeV3Refund(p){
  if(-cashMinor!==add(-selfMinor,add(receivableMinor,-payableMinor)))throw Error("Refund conservation failed");
  return {personalExpenseMinor:-selfMinor||0,cashMinor,receivableMinor,payableMinor,obligations};
 }
-function verifyAgainstBill(p,origin,used,asOfDate){
- if(!origin||origin.ownerId!==p.ownerId||origin.id!==p.splitId||origin.payload.currency!=="MYR"||origin.payload.fx||p.date<origin.date||p.date>asOfDate||!origin.payload.participantIds.includes(p.recipientId))throw Error("Refund outside original bill or actual date scope");
- const limits=new Map(previewV3Split(origin.payload).allocations.map(s=>[s.participantId,s.minor]));
- for(const s of p.shares){const next=add(used.get(s.participantId)??0,s.minor);if(!limits.has(s.participantId)||next>limits.get(s.participantId))throw Error("Refund exceeds original participant share");used.set(s.participantId,next);}
+export function v3RefundCapacity(origin,prior=[],fxConfirmations=[],asOfDate){
+ const fx=verifyV3FxSplitPayload(origin.payload),limits=previewV3Split(origin.payload).allocations.map(a=>({...a}));
+ if(fx){
+  const confirmations=fxConfirmations.filter(c=>c.payload.splitId===origin.id);
+  for(const detail of fx.details.filter(d=>d.status==="estimated")){const c=confirmations.find(c=>c.payload.paymentId===detail.paymentId);if(!c||c.payload.date>asOfDate)throw Error("Confirm every estimated FX payment before refund");for(const a of c.computed.deltaShares){const x=limits.find(x=>x.participantId===a.participantId);if(!x)throw Error("Unknown FX adjustment bearer");x.minor=add(x.minor,a.minor);}}
+ }
+ return limits.map(a=>({...a,remaining:a.minor-prior.reduce((n,r)=>add(n,r.payload.shares.find(x=>x.participantId===a.participantId)?.minor??0),0),...(fx?{foreignRemaining:(fx.original.allocations.find(x=>x.participantId===a.participantId)?.minor??0)-prior.reduce((n,r)=>add(n,r.payload.fx?.originalShares.find(x=>x.participantId===a.participantId)?.minor??0),0)}:{})}));
+}
+function verifyAgainstBill(p,origin,prior,asOfDate,fxConfirmations){
+ if(!origin||origin.ownerId!==p.ownerId||origin.id!==p.splitId||origin.payload.currency!=="MYR"||Boolean(origin.payload.fx)!==Boolean(p.fx)||p.date<origin.date||p.date>asOfDate||!origin.payload.participantIds.includes(p.recipientId))throw Error("Refund outside original bill or actual date scope");
+ if(p.fx&&p.fx.currency!==origin.payload.fx.currency)throw Error("Refund currency must match original bill");
+ const limits=new Map(v3RefundCapacity(origin,prior,fxConfirmations,p.date).map(a=>[a.participantId,a]));
+ for(const s of p.shares){const cap=limits.get(s.participantId);if(!cap||s.minor>cap.remaining)throw Error("Refund exceeds original participant share");if(p.fx&&p.fx.originalShares.find(a=>a.participantId===s.participantId).minor>cap.foreignRemaining)throw Error("Refund exceeds original foreign participant share");}
  return computeV3Refund(p);
 }
 export function verifyV3RefundReceipt(p,r,ownerId){
@@ -53,7 +68,7 @@ export function decodeV3RefundRow(row,ownerId){
  if(row?.user_id!==ownerId||row.id!==row.payload?.refundId||row.operation_id!==row.payload?.operationId||row.split_id!==row.payload?.splitId||row.refund_date!==row.payload?.date||typeof row.created_at!=="string"||!Number.isFinite(Date.parse(row.created_at)))throw Error("Invalid saved refund");
  return verifyV3RefundReceipt(row.payload,{status:"committed",ownerId,operationId:row.operation_id,refundId:row.id,version:Number(row.version),payload:row.payload,computed:row.computed},ownerId);
 }
-export function verifyV3RefundHistory(refunds,{ownerId,asOfDate,splits}){
+export function verifyV3RefundHistory(refunds,{ownerId,asOfDate,splits,fxConfirmations=[]}){
  v3Uuid(ownerId,"owner ID");requireCalendarDate(asOfDate);
  if(!Array.isArray(refunds)||!Array.isArray(splits))throw Error("Complete refund history required");
  const bySplit=new Map(splits.map(s=>[s.id,s])),used=new Map(),versions=new Map(),ids=new Set(),ops=new Set();
@@ -61,29 +76,33 @@ export function verifyV3RefundHistory(refunds,{ownerId,asOfDate,splits}){
  for(const r of ordered){
   const p=r.payload;
   if(ids.has(r.refundId)||ops.has(r.operationId)||r.version!==(versions.get(p.splitId)??0)+1)throw Error("Refund history missing or duplicated");
-  const prior=used.get(p.splitId)??new Map();
-  verifyAgainstBill(p,bySplit.get(p.splitId),prior,asOfDate);
-  used.set(p.splitId,prior);versions.set(p.splitId,r.version);ids.add(r.refundId);ops.add(r.operationId);
+  const prior=used.get(p.splitId)??[];
+  verifyAgainstBill(p,bySplit.get(p.splitId),prior,asOfDate,fxConfirmations);
+  used.set(p.splitId,[...prior,r]);versions.set(p.splitId,r.version);ids.add(r.refundId);ops.add(r.operationId);
  }
  return ordered;
 }
-export function buildV3RefundCommand({snapshot,splitId,refundId,operationId,date,recipientId,method,shares,note=""}){
+export function buildV3RefundCommand({snapshot,splitId,refundId,operationId,date,recipientId,method,shares,foreignShares,actualMyrAmount,note=""}){
  if(snapshot?.authoritySchema!==1||snapshot.refundAuthority!==1)throw Error("Verified refund authority required");
- const ctx={ownerId:snapshot.ownerId,asOfDate:snapshot.asOfDate,splits:snapshot.splits},prior=verifyV3RefundHistory(snapshot.refunds,ctx).filter(r=>r.payload.splitId===splitId);
+ const ctx={ownerId:snapshot.ownerId,asOfDate:snapshot.asOfDate,splits:snapshot.splits,fxConfirmations:snapshot.fxConfirmations??[]},prior=verifyV3RefundHistory(snapshot.refunds,ctx).filter(r=>r.payload.splitId===splitId);
  const allocations=shares.map(s=>({participantId:s.participantId,minor:parseV3DraftMinor(s.amount,{allowZero:true})})).filter(s=>s.minor>0).sort((a,b)=>cmp(a.participantId,b.participantId));
  const totalMinor=sum(allocations.map(s=>s.minor));
- const command=validateV3RefundCommand({ownerId:ctx.ownerId,operationId,kind:"refund.create",refundId,splitId,expectedVersion:prior.length,date,currency:"MYR",originalMinor:totalMinor,totalMinor,recipientId,method:recipientId==="self"?method:null,shares:allocations,note},ctx.ownerId);
+ const origin=ctx.splits.find(s=>s.id===splitId);if(!origin)throw Error("Unknown original bill");
+ const currency=origin.payload.fx?.currency;
+ const originalShares=currency?foreignShares?.map(a=>({participantId:a.participantId,minor:parseV3DraftMinor(a.amount,{digits:V3_FX_DIGITS[currency],allowZero:true})})).filter(a=>a.minor>0).sort((a,b)=>cmp(a.participantId,b.participantId)):null;
+ if(currency&&(!originalShares?.length||parseV3DraftMinor(actualMyrAmount,{allowZero:false})!==totalMinor))throw Error("Explicit actual converted MYR receipt must equal refund shares");
+ const command=validateV3RefundCommand({ownerId:ctx.ownerId,operationId,kind:"refund.create",refundId,splitId,expectedVersion:prior.length,date,currency:"MYR",originalMinor:currency?sum(originalShares.map(a=>a.minor)):totalMinor,totalMinor,...(currency?{fx:{currency,originalShares}}:{}),recipientId,method:recipientId==="self"?method:null,shares:allocations,note},ctx.ownerId);
  const r={status:"committed",ownerId:ctx.ownerId,operationId,refundId,version:prior.length+1,payload:command,computed:computeV3Refund(command)};
  verifyV3RefundHistory([...snapshot.refunds,r],ctx);
  return command;
 }
-export function projectV3Refunds(refunds,{ownerId,asOfDate,splits,activities,associations}){
- const rows=verifyV3RefundHistory(refunds,{ownerId,asOfDate,splits}),origins=new Map(splits.map(s=>[s.id,s]));
+export function projectV3Refunds(refunds,{ownerId,asOfDate,splits,activities,associations,fxConfirmations=[]}){
+ const rows=verifyV3RefundHistory(refunds,{ownerId,asOfDate,splits,fxConfirmations}),origins=new Map(splits.map(s=>[s.id,s]));
  const transactions=[],personalEntries=[],cashMovements=[],obligations=[];
  for(const r of rows){
   const p=r.payload,c=r.computed,origin=origins.get(p.splitId),activityId=associations?.has(p.splitId)?associations.get(p.splitId).activityId:verifyV3HistoricalSplitActivity(origin.payload,{ownerId,activities});
-  const source={sourceType:"refund",sourceId:r.refundId,ownerId,date:p.date,currency:"MYR",activityId,originalSplitId:p.splitId};
-  transactions.push({...source,key:"refund:"+r.refundId,category:origin.payload.category,note:p.note,billMinor:-p.totalMinor,personalExpenseMinor:c.personalExpenseMinor,merchantPaidMinor:-c.cashMinor,recipientId:p.recipientId,method:p.method,version:r.version,receivableMinor:c.receivableMinor,payableMinor:c.payableMinor});
+  const source={sourceType:"refund",sourceId:r.refundId,ownerId,date:p.date,currency:"MYR",activityId,originalSplitId:p.splitId,foreignCurrency:p.fx?.currency??null};
+  transactions.push({...source,key:"refund:"+r.refundId,category:origin.payload.category,note:p.note,billMinor:-p.totalMinor,foreignTotalMinor:p.fx?-p.originalMinor:null,personalExpenseMinor:c.personalExpenseMinor,merchantPaidMinor:-c.cashMinor,recipientId:p.recipientId,method:p.method,version:r.version,receivableMinor:c.receivableMinor,payableMinor:c.payableMinor});
   if(c.personalExpenseMinor)personalEntries.push({...source,key:"refund:"+r.refundId+":expense",kind:"expense",minor:c.personalExpenseMinor,category:origin.payload.category,note:p.note});
   if(c.cashMinor)cashMovements.push({...source,key:"refund:"+r.refundId+":cash",kind:"merchant-refund",minor:c.cashMinor,method:p.method});
   for(const d of c.obligations)obligations.push({...source,key:"refund:"+r.refundId+":debt:"+d.contactId+":"+d.direction,contactId:d.contactId,direction:d.direction,originalMinor:d.minor,outstandingMinor:d.minor,associationVersion:associations?.get(p.splitId)?.version??1,dueDate:null});
