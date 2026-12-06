@@ -5,6 +5,8 @@ import {localDateMY} from "./financeCalendar.js";
 import {verifyV3OfflineOwnerTest} from "./financeV3OfflineVault.js";
 import {submitV3FrozenSplitCommandTest} from "./financeV3SplitService.js";
 import {submitV3FrozenDebtEventTest} from "./financeV3DebtService.js";
+import {submitV3ActivityOperationTest} from "./financeV3ActivityService.js";
+import {submitV3DebtStateTest} from "./financeV3DebtState.js";
 import {fetchV3UnifiedSnapshotTest} from "./financeV3UnifiedSnapshot.js";
 import {claimV3OfflineOperation,recoverV3ExpiredLeases,confirmV3OfflineOperation,failV3OfflineOperation,reconcileV3OfflineSnapshot,inspectV3OfflineQueue} from "./financeV3OfflineJournal.js";
 function owned(state,ownerId){
@@ -42,6 +44,10 @@ export async function syncV3OfflineStepTest({client,target,ownerId,session,crypt
    receipt={...verified,ownerId,kind:"split.create",status:"committed"};
   }else if(operation.kind==="debt.append"){
    receipt=await submitV3FrozenDebtEventTest(client,{target,ownerId,event:operation.intent});
+  }else if(operation.kind.startsWith("activity.")){
+   receipt=await submitV3ActivityOperationTest(client,{target,ownerId,command:operation.intent,contacts:state.journal.confirmedSnapshot.contacts});
+  }else if(operation.kind==="debt.state"){
+   receipt=await submitV3DebtStateTest(client,{target,ownerId,command:operation.intent});
   }else throw Error("Unsupported queued RPC");
  }catch(error){
   const disposition=failure(error);
