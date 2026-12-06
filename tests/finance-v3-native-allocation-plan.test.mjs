@@ -87,9 +87,15 @@ test("Native batch history rejects tampered MYR amount, nominal mapping, stale v
  assert.equal(read([...agreements,{...e,allowCrossActivity:true}],different).fxGainMinor,50);
  const r=reversal(5,e);assert.throws(()=>read([...agreements,e,{...r,allocations:[book(ra,599,3),book(rb,900,3)]}]),/restore every/);
 });
-test("Native batch transport remains explicitly blocked before TEST server migration",async()=>{
- const e=batch(4);let dispatched=false;
- const client={auth:{getUser:async()=>{dispatched=true;return {data:{user:{id:own}}};}},rpc:async()=>{dispatched=true;}};
- await assert.rejects(submitV3FrozenDebtEventTest(client,{target:"test",ownerId:own,event:e}),/persistence is not enabled/);
- assert.equal(dispatched,false);
+import {FINANCE_TEST_PROJECT_URL} from "../src/financeSupabaseTarget.js";
+test("Native batch transport verifies TEST target, owner and exact immutable receipt",async()=>{
+ const e=batch(4);let calls=0;
+ const ack={status:"committed",ownerId:own,id:e.id,operationId:e.operationId,sequence:e.sequence,payload:e};
+ const client={supabaseUrl:FINANCE_TEST_PROJECT_URL,auth:{getUser:async()=>({data:{user:{id:own}}})},rpc:async(name,{p_payload})=>{calls++;assert.equal(name,"finance_v3_append_debt_event");assert.deepEqual(p_payload,e);return {data:ack};}};
+ await assert.rejects(submitV3FrozenDebtEventTest(client,{target:"production",ownerId:own,event:e}),/TEST only/);
+ await assert.rejects(submitV3FrozenDebtEventTest({...client,auth:{getUser:async()=>({data:{user:{id:friend}}})}},{target:"test",ownerId:own,event:e}),/not authenticated/);
+ assert.equal(calls,0);
+ assert.deepEqual(await submitV3FrozenDebtEventTest(client,{target:"test",ownerId:own,event:e}),ack);
+ assert.equal(calls,1);
+ await assert.rejects(submitV3FrozenDebtEventTest({...client,rpc:async()=>({data:{...ack,payload:{...e,cashMinor:1551}}})},{target:"test",ownerId:own,event:e}),/Unverified debt event receipt/);
 });
