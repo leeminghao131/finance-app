@@ -144,3 +144,41 @@ test("FX confirmation on next Malaysian day can persist and verify exact receipt
  assert.equal(j.confirmedSnapshot.asOfDate,asOfDate);assert.equal(inspectV3OfflineQueue(j).awaitingSnapshotCount,1);
  j=reconcileV3OfflineSnapshot(j,{...s,asOfDate:nextDate,fxConfirmations:[ack]});assert.equal(inspectV3OfflineQueue(j).hasUnconfirmed,false);
 });
+
+import {buildV3SplitMove,verifyV3SplitMoveReceipt,canV3MoveSplit} from "../src/financeV3SplitMove.js";
+test("Split Activity move, unlink and relink preserve original FX bill, adjustments, cash and principal",async()=>{
+ const initial=snapshot(),b={...activity,id:id(150),title:"Other trip",status:"planned",startedOn:null,endedOn:null,version:1,plannedMonth:"2027-06"};
+ const a=confirmation(initial);
+ const s={...initial,fxConfirmations:[a.receipt],splitMoveAuthority:1,splitMoves:[],legacy:{...initial.legacy,activities:[activity,b]}};
+ let current=s;const original=structuredClone(s.splits[0]),before=deriveV3ReportContext(s),beforeDebt=before.model.debt.obligations.map(d=>({key:d.key,minor:d.outstandingMinor})),acks=[];
+ for(const [i,destination] of [b.id,null,activityId].entries()){
+  const p=buildV3SplitMove({snapshot:current,operationId:id(151+i),splitId:original.id,activityId:destination});
+  const ack=verifyV3SplitMoveReceipt(p,{status:"committed",ownerId,operationId:p.operationId,splitId:p.splitId,version:p.expectedVersion+1,debtSequence:0,payload:p},ownerId);
+  acks.push(ack);current={...current,splitMoves:[...current.splitMoves,ack]};
+  const ctx=deriveV3ReportContext(current),m=ctx.model;
+  assert.deepEqual(current.splits[0],original);
+  assert.deepEqual(current.fxConfirmations[0],a.receipt);
+  assert.equal(m.totalBalanceMinor,before.model.totalBalanceMinor);
+  assert.equal(m.personal.expenseMinor,before.model.personal.expenseMinor);
+  assert.deepEqual(m.debt.obligations.map(d=>({key:d.key,minor:d.outstandingMinor})),beforeDebt);
+  assert.ok(m.debt.obligations.every(d=>d.activityId===destination&&d.version===i+2));
+  assert.ok(m.personalEntries.every(e=>e.activityId===destination));
+  assert.equal(m.splitTransactions[0].associationVersion,i+2);
+  assert.equal(buildV3ActivityReport(ctx,b.id).personal.expenseMinor,destination===b.id?m.personal.expenseMinor:0);
+ }
+ const old=hydrateV3WorkspaceSnapshot(s),debt=old.debt.obligations.find(d=>d.direction==="receivable"),draft={ownerId,id:id(155),operationId:id(156),contactId:friend,date:asOfDate,kind:"settlement",direction:"receivable",method:"BANK",allocations:[{debtKey:debt.key,amount:"1"}]};
+ const oldEvent=buildV3SettlementDraft(draft,{snapshot:old,methods:["BANK"]});
+ assert.throws(()=>deriveV3ReportContext({...current,debtEvents:[oldEvent]}),/version conflict/);
+ const freshEvent=buildV3SettlementDraft(draft,{snapshot:hydrateV3WorkspaceSnapshot(current),methods:["BANK"]});
+ assert.equal(freshEvent.allocations[0].expectedVersion,4);
+ const settled={...current,debtEvents:[freshEvent]};
+ assert.equal(canV3MoveSplit(settled,original.id),false);
+ assert.throws(()=>buildV3SplitMove({snapshot:settled,operationId:id(159),splitId:original.id,activityId:b.id}),/settlement history/);
+ assert.throws(()=>deriveV3ReportContext({...settled,splitMoves:[...settled.splitMoves,{...acks[0],version:5,operationId:id(160),debtSequence:1,payload:{...acks[0].payload,operationId:id(160),expectedVersion:4}}]}),/settled debt/);
+ let j=createV3OfflineJournal({ownerId,confirmedSnapshot:s});
+ const ack=acks[0];j=await enqueueV3OfflineOperation(j,{kind:"split.relink",id:ack.operationId,intent:ack.payload,cryptoProvider:webcrypto});
+ const lease=claimV3OfflineOperation(j,{leaseId:id(161),now:Date.parse(stamp)});
+ j=await confirmV3OfflineOperation(lease.journal,{id:ack.operationId,leaseId:id(161),receipt:ack,cryptoProvider:webcrypto});
+ j=reconcileV3OfflineSnapshot(j,{...s,splitMoves:[ack]});
+ assert.equal(inspectV3OfflineQueue(j).hasUnconfirmed,false);assert.throws(()=>reconcileV3OfflineSnapshot(j,s),/regressed/);
+});
