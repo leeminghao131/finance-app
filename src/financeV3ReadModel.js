@@ -8,6 +8,7 @@ import {projectV3Splits,applyV3MerchantCash} from "./financeV3LedgerProjection.j
 import {replayV3DebtEvents,summarizeV3Debts,projectV3DebtNotifications} from "./financeV3DebtProjection.js";
 import {v3Uuid} from "./financeV3Contacts.js";
 import {projectV3DebtStates} from "./financeV3DebtState.js";
+import {projectV3Wallet} from "./financeV3Wallet.js";
 const safe=(n,label)=>{if(!Number.isSafeInteger(n))throw Error(label+" exceeds integer precision");return n===0?0:n;};
 const sum=(rows,get)=>rows.reduce((s,r)=>safe(s+get(r),"Ledger total"),0);
 const idKey=(type,id)=>type+":"+encodeURIComponent(String(id));
@@ -39,7 +40,7 @@ export function summarizeV3PersonalEntries(entries,{ownerId,first,last,activityI
  if(activityId!=null)v3Uuid(activityId,"Activity ID");
  let incomeMinor=0,expenseMinor=0,count=0;const categories=new Map(),daily=new Map(),keys=new Set();
  for(const r of entries){
-  if(r.ownerId!==ownerId||!["record","split","refund","settlement-adjustment","fx-confirmation"].includes(r.sourceType)||!["income","expense"].includes(r.kind)||!Number.isSafeInteger(r.minor)||(r.sourceType==="refund"?r.kind!=="expense"||r.minor>=0:r.sourceType==="settlement-adjustment"?r.minor===0:r.sourceType==="fx-confirmation"?r.kind!=="expense"||r.minor===0:r.minor<=0)||typeof r.key!=="string"||!r.key||keys.has(r.key))throw Error("Invalid or duplicate personal entry");
+  if(r.ownerId!==ownerId||!["record","split","refund","settlement-adjustment","fx-confirmation","wallet"].includes(r.sourceType)||!["income","expense"].includes(r.kind)||!Number.isSafeInteger(r.minor)||(r.sourceType==="refund"?r.kind!=="expense"||r.minor>=0:r.sourceType==="settlement-adjustment"?r.minor===0:r.sourceType==="fx-confirmation"?r.kind!=="expense"||r.minor===0:r.minor<=0)||typeof r.key!=="string"||!r.key||keys.has(r.key))throw Error("Invalid or duplicate personal entry");
   keys.add(r.key);requireCalendarDate(r.date);
   if(r.date<first||r.date>last||(activityId!=null&&r.activityId!==activityId))continue;
   count++;
@@ -77,7 +78,8 @@ export function buildV3ReadModel({snapshot,ownerId,asOfDate,accountMethods,openi
  const notificationState=snapshot.notificationAuthority===1?projectV3DebtStates(rawDebt.obligations,snapshot.debtStates,ownerId):null;
  const debt=notificationState?{...rawDebt,obligations:notificationState.obligations}:rawDebt;
  const debtSummary=summarizeV3Debts(debt.obligations,{ownerId,asOfDate});
- const personalEntries=[...readLegacyPersonal(legacy,ownerId,asOfDate),...projection.personalEntries,...debt.personalEntries];
+ const wallet=projectV3Wallet(snapshot.walletEvents??[],{ownerId,asOfDate,activities:legacy.activities});
+ const personalEntries=[...readLegacyPersonal(legacy,ownerId,asOfDate),...projection.personalEntries,...debt.personalEntries,...wallet.personalEntries];
  const first=personalEntries.reduce((earliest,e)=>e.date<earliest?e.date:earliest,asOfDate);
  const personal=summarizeV3PersonalEntries(personalEntries,{ownerId,first,last:asOfDate});
  const claimMovements=claimCashMovements(legacy.claims,legacy.repayments);
@@ -86,16 +88,18 @@ export function buildV3ReadModel({snapshot,ownerId,asOfDate,accountMethods,openi
  const oldAccounts=withClaimMethodBalances(calculateMethodBalances(currentRecords,currentTransfers,accountMethods,openingBalances,normalizeMethod),claimMovements,asOfDate,normalizeMethod);
  const merchantAccounts=applyV3MerchantCash(oldAccounts,projection,normalizeMethod);
  const accounts=applyDebtCash(merchantAccounts,debt.cashMovements,normalizeMethod);
+ for(const a of accounts){a.walletCashDeltaMinor=0;}
+ for(const m of wallet.cashMovements){const method=normalizeMethod(m.method);if(!method)throw Error("Invalid wallet cash account");let a=accounts.find(r=>r.method===method);if(!a){a={method,balance:0,walletCashDeltaMinor:0};accounts.push(a);}a.balance=safe(cents(a.balance)+m.minor,"Wallet MYR account balance")/100;a.walletCashDeltaMinor=safe(a.walletCashDeltaMinor+m.minor,"Wallet account movement");}
  const legacyIncome=sum(currentRecords.filter(r=>r.type==="income"),r=>cents(r.amount));
  const legacyExpense=sum(currentRecords.filter(r=>r.type==="expense"),r=>cents(r.amount));
  const merchantCashMinor=sum(projection.cashMovements,m=>m.minor);
  const settlementCashMinor=sum(debt.cashMovements,m=>m.minor);
  const claimCashMinor=claimCashSenUntil(claimMovements,asOfDate);
- const totalBalanceMinor=[cents(openingTotal(openingBalances)),legacyIncome,-legacyExpense,claimCashMinor,merchantCashMinor,settlementCashMinor].reduce((s,n)=>safe(s+n,"Cash balance"),0);
+ const totalBalanceMinor=[cents(openingTotal(openingBalances)),legacyIncome,-legacyExpense,claimCashMinor,merchantCashMinor,settlementCashMinor,wallet.myrCashDeltaMinor].reduce((s,n)=>safe(s+n,"Cash balance"),0);
  if(sum(accounts,a=>cents(a.balance))!==totalBalanceMinor)throw Error("Account and aggregate cash totals disagree");
  const splitExpense=sum(projection.personalEntries,e=>e.minor)+sum(debt.personalEntries,e=>e.kind==="expense"?e.minor:-e.minor);
  if(safe(-merchantCashMinor-settlementCashMinor,"Split actual outflow")!==safe(splitExpense+debtSummary.receivableMinor-debtSummary.payableMinor-debt.fxGainMinor,"Split conservation"))throw Error("Split/debt conservation failure");
  const notifications=projectV3DebtNotifications(debt.obligations,{ownerId,asOfDate,readRevisions:notificationState?.readRevisions??readRevisions});
- return {ownerId,asOfDate,personalEntries,personal,accounts,totalBalanceMinor,merchantCashMinor,settlementCashMinor,claimCashMinor,settlementFxGainMinor:debt.fxGainMinor,
+ return {ownerId,asOfDate,personalEntries,personal,accounts,totalBalanceMinor,wallet,totalAssetBookMinor:safe(totalBalanceMinor+wallet.bookCostMinor,"Total cash assets at book cost"),merchantCashMinor,settlementCashMinor,claimCashMinor,settlementFxGainMinor:debt.fxGainMinor,
   splitTransactions:projection.transactions,refundTransactions:projection.refundTransactions,fxConfirmationTransactions:projection.fxConfirmationTransactions,estimatedOwnerMinor:sum(projection.transactions,r=>r.estimatedOwnerMinor??0),hasEstimatedFx:projection.transactions.some(r=>r.estimated),debt, debtSummary,notifications};
 }
