@@ -1138,13 +1138,18 @@ useEffect(() => {
           if(!isTestEnvironment)return {legacy:await fetchFinanceSnapshot(supabase,accountId,progress),v3:null};
           const {fetchV3UnifiedSnapshotTest}=await import("./financeV3UnifiedSnapshot.js");
           const v3=await fetchV3UnifiedSnapshotTest(supabase,{target:"test",ownerId:accountId,asOfDate:today(),cryptoProvider:globalThis.crypto,onProgress:progress});
-          return {legacy:v3.legacy,v3};
+          // A device with an existing encrypted journal must re-enter the
+          // isolated workspace even if a pending split has not reached cloud.
+          const {createV3IndexedDBVaultStore}=await import("./financeV3OfflineVault.js");
+          const hasLocalVault=(await createV3IndexedDBVaultStore(globalThis.indexedDB).read(accountId))!==null;
+          return {legacy:v3.legacy,v3,hasLocalVault};
         },
         ()=>ledgerMutationEpochRef.current,isCurrent
       );
       if(!loaded||!isCurrent())return;
       const snapshot=loaded.legacy;
       setV3Snapshot(loaded.v3);
+      if(loaded.hasLocalVault)setV3WorkspaceOpen(true);
       // Older Record writers compare numeric IDs. Preserve their historical
       // in-memory type only where the exact bigint string fits a safe integer.
       // Larger IDs are never rounded and require the protected V3 reader.
