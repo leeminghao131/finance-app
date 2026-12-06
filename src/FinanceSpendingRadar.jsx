@@ -16,7 +16,7 @@ const labels={
 };
 const symbol={category:"◈",weekday:"◉",frequency:"▥",large:"✦",trend:"⌁",outlier:"◇"};
 
-export default function FinanceSpendingRadar({records=[],asOfDate,disabled=false}){
+export default function FinanceSpendingRadar({records=[],asOfDate,disabled=false,typedPersonalEntries=false}){
   const {language}=useFinanceLanguage(),zh=language==="zh",t=(cn,en)=>zh?cn:en;
   const [kind,setKind]=useState("all");
   const [baselineMonths,setBaselineMonths]=useState(3);
@@ -24,9 +24,9 @@ export default function FinanceSpendingRadar({records=[],asOfDate,disabled=false
   const [expanded,setExpanded]=useState(null);
   const [showAll,setShowAll]=useState(false);
   const result=useMemo(()=>{
-    try{return discoverSpendingPatterns(records,{asOfDate,baselineMonths});}
+    try{return discoverSpendingPatterns(records,{asOfDate,baselineMonths,typedPersonalEntries});}
     catch(error){return {status:"error",findings:[],explanation:String(error?.message||error)};}
-  },[records,asOfDate,baselineMonths]);
+  },[records,asOfDate,baselineMonths,typedPersonalEntries]);
   const availableCategories=useMemo(()=>[...new Set(result.findings.map(x=>x.category)
     .filter(x=>!/^[0-9]+$/.test(x)))].sort((a,b)=>a.localeCompare(b)),
     [result]);
@@ -44,7 +44,7 @@ export default function FinanceSpendingRadar({records=[],asOfDate,disabled=false
       <div className="mh-radar-orbit" aria-hidden="true"><span>✧</span></div>
       <div>
         <h2>{t("消费雷达","Spending Radar")}</h2>
-        <p>{t("从已保存 Expense 中寻找有依据的消费规律","Explainable patterns from your saved Expenses")}</p>
+        <p>{typedPersonalEntries?t("分析已确认的个人购买金额，不含退款及成本调整","Patterns from confirmed personal purchases; excludes refund and cost adjustments"):t("从已保存 Expense 中寻找有依据的消费规律","Explainable patterns from your saved Expenses")}</p>
       </div>
     </header>
     <div className="mh-radar-toolbar">
