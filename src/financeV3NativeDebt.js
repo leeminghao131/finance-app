@@ -1,6 +1,7 @@
 // Native denomination is an explicit agreement, never a market revaluation.
 // Ledger amounts stay integer MYR sen; nominal foreign units are separate.
 import {V3_FX_DIGITS} from "./financeV3FxSplit.js";
+import {requireCalendarDate} from "./financeCalendar.js";
 const MAX=99999999999999;
 const positive=n=>Number.isSafeInteger(n)&&n>0&&n<=MAX;
 const exact=(v,keys)=>v&&Object.getPrototypeOf(v)===Object.prototype&&Object.keys(v).length===keys.length&&keys.every(k=>Object.hasOwn(v,k));
@@ -32,6 +33,7 @@ export function v3NativeFxAdjustment(event,original=event){
 // Each debt retains its own weighted MYR book release and frozen revision.
 export function planV3NativeAllocations({obligations,allocations,ownerId,contactId,currency,date,kind,direction=null,actualMyrMinor=0,allowCrossActivity=false}){
  if(!Array.isArray(obligations)||!Array.isArray(allocations)||!allocations.length||allocations.length>2000||!ownerId||!contactId||!Object.hasOwn(V3_FX_DIGITS,currency)||typeof date!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(date)||!["settlement","offset"].includes(kind)||typeof allowCrossActivity!=="boolean")throw Error("Explicit native allocation scope required");
+ requireCalendarDate(date);
  if(kind==="settlement"?(!["receivable","payable"].includes(direction)||!positive(actualMyrMinor)):(direction!==null||actualMyrMinor!==0))throw Error("Invalid native settlement cash or direction");
  const byKey=new Map();
  for(const d of obligations){if(typeof d?.key!=="string"||byKey.has(d.key)||d.ownerId!==ownerId)throw Error("Unverified obligation identity or owner");byKey.set(d.key,d);}
@@ -41,6 +43,7 @@ export function planV3NativeAllocations({obligations,allocations,ownerId,contact
   seen.add(a.debtKey);
   const d=byKey.get(a.debtKey);
   if(!d||d.cancelled||d.contactId!==contactId||d.currency!=="MYR"||d.native?.currency!==currency||d.date>date||d.native.agreedOn>date||!["receivable","payable"].includes(d.direction)||!(d.activityId===null||typeof d.activityId==="string")||!positive(d.native.outstandingMinor)||!positive(d.native.originalMinor)||d.native.outstandingMinor>d.native.originalMinor||!positive(d.outstandingMinor)||!positive(d.originalMinor)||d.outstandingMinor>d.originalMinor)throw Error("Debt outside native owner/contact/currency/date scope");
+  requireCalendarDate(d.date);requireCalendarDate(d.native.agreedOn);
   if(!positive(a.expectedVersion)||a.expectedVersion!==d.version)throw Error("Debt version conflict");
   if(kind==="settlement"&&d.direction!==direction)throw Error("Mixed native settlement direction");
   scopes.add(d.activityId);
