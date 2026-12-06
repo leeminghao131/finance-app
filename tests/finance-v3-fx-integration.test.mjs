@@ -277,3 +277,43 @@ test("Foreign refund encrypted command preserves both currency evidence and exac
  j=reconcileV3OfflineSnapshot(j,a.snapshot);assert.equal(inspectV3OfflineQueue(j).hasUnconfirmed,false);
  assert.throws(()=>reconcileV3OfflineSnapshot(j,s),/regressed/);
 });
+
+import {v3NativeBookRelease} from "../src/financeV3NativeDebt.js";
+function nativeDraft(s,kind,fields={}){
+ return buildV3SettlementDraft({ownerId,id:id(400+s.debtEvents.length),operationId:id(410+s.debtEvents.length),contactId:friend,kind,date:"2026-12-04",nativeDebtKey:hydrateV3WorkspaceSnapshot(s).debt.obligations.find(d=>d.sourceType==="split"&&d.direction==="receivable").key,nativeCurrency:"CNY",nativeAmount:"30",nativeMyrAmount:"18",method:"BANK",confirmNative:true,...fields},{snapshot:hydrateV3WorkspaceSnapshot(s),methods:["BANK"]});
+}
+test("Native denomination is a noncash agreement; nominal partial, full and reversed repayments preserve MYR ledger",()=>{
+ const s=foreignRefundStart(),before=deriveV3ReportContext(s),agreement=nativeDraft(s,"denominate"),a={...s,debtEvents:[agreement]},ctx=deriveV3ReportContext(a);
+ const key=agreement.allocations[0].debtKey,d=ctx.model.debt.obligations.find(d=>d.key===key);
+ assert.equal(d.outstandingMinor,1800);assert.equal(d.native.outstandingMinor,3000);assert.equal(d.native.currency,"CNY");assert.equal(d.version,2);
+ assert.equal(ctx.model.totalBalanceMinor,before.model.totalBalanceMinor);assert.equal(ctx.model.personal.expenseMinor,before.model.personal.expenseMinor);
+ assert.equal(ctx.model.debtSummary.groups.find(g=>g.currency==="CNY").nativeReceivableMinor,3000);
+ assert.equal(ctx.model.notifications.find(n=>n.id==="debt:"+key).native.outstandingMinor,3000);
+ const repayment=nativeDraft(a,"native-settlement",{nativeAmount:"10",nativeMyrAmount:"6.20"}),b={...a,debtEvents:[agreement,repayment]},after=deriveV3ReportContext(b),remaining=after.model.debt.obligations.find(d=>d.key===key);
+ assert.equal(repayment.allocations[0].minor,600);assert.equal(remaining.outstandingMinor,1200);assert.equal(remaining.native.outstandingMinor,2000);assert.equal(after.model.totalBalanceMinor,before.model.totalBalanceMinor+620);assert.equal(after.model.settlementFxGainMinor,20);assert.equal(after.model.personal.expenseMinor,before.model.personal.expenseMinor);
+ const report=buildV3ContactSettlementReport(after,{contactId:friend,first:date,last:asOfDate});
+ assert.equal(report.rows.find(r=>r.key===key).native.outstandingMinor,2000);assert.equal(report.settlements.find(r=>r.kind==="denominate").amountMinor,0);assert.equal(report.fxSettlements[0].foreignMinor,1000);assert.equal(report.fxSettlements[0].gainMinor,20);
+ const reverse=nativeDraft(b,"reverse",{reversesEventId:repayment.id}),c={...b,debtEvents:[...b.debtEvents,reverse]},restored=deriveV3ReportContext(c);
+ assert.equal(restored.model.debt.obligations.find(d=>d.key===key).native.outstandingMinor,3000);assert.equal(restored.model.totalBalanceMinor,before.model.totalBalanceMinor);assert.equal(restored.model.settlementFxGainMinor,0);
+ const full=nativeDraft(c,"native-settlement",{nativeAmount:"30",nativeMyrAmount:"17.50"}),final=deriveV3ReportContext({...c,debtEvents:[...c.debtEvents,full]});
+ assert.equal(final.model.debt.obligations.find(d=>d.key===key).native.outstandingMinor,0);assert.equal(final.model.debt.obligations.find(d=>d.key===key).outstandingMinor,0);assert.equal(final.model.settlementFxGainMinor,-50);
+ assert.deepEqual(c.splits,s.splits);assert.deepEqual(c.fxConfirmations,s.fxConfirmations);
+});
+test("Native agreement and repayment fail closed on ordinary settlement, wrong denomination, stale version or overpayment",()=>{
+ const s=foreignRefundStart();assert.throws(()=>nativeDraft(s,"denominate",{confirmNative:false}),/Confirm explicit/);
+ const agreement=nativeDraft(s,"denominate"),a={...s,debtEvents:[agreement]},key=agreement.allocations[0].debtKey;
+ assert.throws(()=>nativeDraft(a,"denominate"),/untouched/);
+ assert.throws(()=>nativeDraft(a,"settlement",{direction:"receivable",allocations:[{debtKey:key,amount:"6"}]}),/original-currency repayment/);
+ assert.throws(()=>nativeDraft(a,"native-settlement",{nativeAmount:"30.01"}),/exceeds outstanding/);
+ assert.throws(()=>nativeDraft(a,"reverse",{reversesEventId:agreement.id}),/unavailable/);
+ assert.throws(()=>v3NativeBookRelease({outstandingMinor:1,native:{outstandingMinor:10}},1),/too small/);
+ const p=nativeDraft(a,"native-settlement",{nativeAmount:"10",nativeMyrAmount:"6.20"});assert.throws(()=>deriveV3ReportContext({...a,debtEvents:[agreement,{...p,native:{...p.native,currency:"JPY"}}]}),/original-currency repayment/);
+ assert.throws(()=>deriveV3ReportContext({...a,debtEvents:[agreement,{...p,allocations:[{...p.allocations[0],minor:620}]}]}),/book release mismatch/);
+});
+test("Native debt agreement encrypted exact intent and receipt reconcile with cloud history",async()=>{
+ const s=foreignRefundStart(),p=nativeDraft(s,"denominate");let j=createV3OfflineJournal({ownerId,confirmedSnapshot:s});
+ j=await enqueueV3OfflineOperation(j,{kind:"debt.append",id:p.operationId,intent:p,cryptoProvider:webcrypto});
+ const claim=claimV3OfflineOperation(j,{leaseId:id(440),now:Date.parse(stamp)});assert.deepEqual(claim.operation.intent.native,p.native);
+ const ack={status:"committed",ownerId,operationId:p.operationId,id:p.id,sequence:p.sequence,payload:p};j=await confirmV3OfflineOperation(claim.journal,{id:p.operationId,leaseId:id(440),receipt:ack,cryptoProvider:webcrypto});
+ j=reconcileV3OfflineSnapshot(j,{...s,debtEvents:[p]});assert.equal(inspectV3OfflineQueue(j).hasUnconfirmed,false);assert.throws(()=>reconcileV3OfflineSnapshot(j,s),/regressed/);
+});
