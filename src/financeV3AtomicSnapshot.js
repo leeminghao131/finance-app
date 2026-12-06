@@ -14,6 +14,7 @@ import {validateClaimSnapshot} from "./financeClaims.js";
 import {validateV3SavedSplit} from "./financeV3SplitService.js";
 import {validateV3SavedDebtEvent} from "./financeV3DebtService.js";
 import {projectV3Splits,summarizeV3Projection} from "./financeV3LedgerProjection.js";
+import {decodeV3SplitChange} from "./financeV3SplitChange.js";
 import {decodeV3SplitMove} from "./financeV3SplitMove.js";
 import {replayV3DebtEvents,projectV3DebtNotifications} from "./financeV3DebtProjection.js";
 import {decodeV3DebtStateRow,projectV3DebtStates} from "./financeV3DebtState.js";
@@ -45,10 +46,10 @@ function checkRows(rows,ownerId,key,cap){
 }
 function checkSources(raw,ownerId,asOfDate){
  if(raw?.schemaVersion!==1||raw.ownerId!==ownerId||raw.asOfDate!==asOfDate||!raw.sources||!raw.counts)throw Error("Invalid atomic snapshot owner/schema/date");
- const keys=[...arrays,"settingsRow"];
+ const keys=[...arrays,...(Object.hasOwn(raw.sources,"splitChanges")?["splitChanges"]:[]),"settingsRow"];
  if(Object.keys(raw.sources).length!==keys.length||Object.keys(raw.counts).length!==keys.length||keys.some(k=>!Object.hasOwn(raw.sources,k)||!Object.hasOwn(raw.counts,k)))throw Error("Incomplete atomic snapshot sources");
  const s=raw.sources;
- for(const key of arrays){
+ for(const key of keys.filter(k=>k!=="settingsRow")){
   const cap=["activities","monthRows"].includes(key)?1000:250000;
   checkRows(s[key],ownerId,key,cap);
   if(raw.counts[key]!==s[key].length)throw Error("Atomic snapshot count mismatch: "+key);
@@ -95,15 +96,16 @@ export async function decodeV3AtomicSnapshot(raw,{ownerId,asOfDate,cryptoProvide
  projectV3Wallet(walletEvents,{ownerId,asOfDate,activities});
  const refunds=verifyV3RefundHistory(s.refunds.map(r=>decodeV3RefundRow(r,ownerId)),{ownerId,asOfDate,splits,fxConfirmations});
  const splitMoves=s.splitMoves.map(r=>decodeV3SplitMove(r,ownerId));
- const projection=projectV3Splits(splits,{ownerId,asOfDate,activities,refunds,fxConfirmations,splitMoves,debtEvents});
+ const splitChanges=(s.splitChanges??[]).map(r=>decodeV3SplitChange(r,ownerId));
+ const projection=projectV3Splits(splits,{ownerId,asOfDate,activities,refunds,fxConfirmations,splitMoves,debtEvents,splitChanges,debtStates:s.debtStates.map(r=>decodeV3DebtStateRow(r,ownerId)),receipts});
  const splitSummary=summarizeV3Projection(projection),originalDebt=replayV3DebtEvents(projection.obligations,debtEvents,{ownerId,asOfDate});
  const debtStates=s.debtStates.map(r=>decodeV3DebtStateRow(r,ownerId));
  const state=projectV3DebtStates(originalDebt.obligations,debtStates,ownerId),debt={...originalDebt,obligations:state.obligations};
  const notifications=projectV3DebtNotifications(debt.obligations,{ownerId,asOfDate,readRevisions:state.readRevisions});
  // Cross-table operation UUID collisions fail closed; journal uses one namespace.
- const ops=[...splits.map(r=>r.operationId),...debtEvents.map(r=>r.operationId),...activityOperations.map(r=>r.operationId),...debtStates.map(r=>r.operationId),...settingsOperations.map(r=>r.operationId),...legacyOperations.map(r=>r.operationId),...refunds.map(r=>r.operationId),...fxConfirmations.map(r=>r.operationId),...splitMoves.map(r=>r.operationId),...walletEvents.map(r=>r.operationId)];
+ const ops=[...splits.map(r=>r.operationId),...debtEvents.map(r=>r.operationId),...activityOperations.map(r=>r.operationId),...debtStates.map(r=>r.operationId),...settingsOperations.map(r=>r.operationId),...legacyOperations.map(r=>r.operationId),...refunds.map(r=>r.operationId),...fxConfirmations.map(r=>r.operationId),...splitMoves.map(r=>r.operationId),...walletEvents.map(r=>r.operationId),...splitChanges.map(r=>r.operationId)];
  if(new Set(ops).size!==ops.length)throw Error("Duplicate owner operation identity across authorities");
- return {authoritySchema:1,notificationAuthority:1,receiptAuthority:1,settingsAuthority:1,legacyOperationAuthority:1,refundAuthority:1,fxConfirmationAuthority:1,splitMoveAuthority:1,walletAuthority:1,ownerId,asOfDate,legacy,contacts,activityOperations,splits,debtEvents,debtStates,receipts,settingsOperations,legacyOperations,refunds,fxConfirmations,splitMoves,walletEvents,projection,splitSummary,debt,notifications};
+ return {authoritySchema:1,notificationAuthority:1,receiptAuthority:1,settingsAuthority:1,legacyOperationAuthority:1,refundAuthority:1,fxConfirmationAuthority:1,splitMoveAuthority:1,walletAuthority:1,...(Object.hasOwn(s,"splitChanges")?{splitChangeAuthority:1,splitChanges}:{}),ownerId,asOfDate,legacy,contacts,activityOperations,splits,debtEvents,debtStates,receipts,settingsOperations,legacyOperations,refunds,fxConfirmations,splitMoves,walletEvents,projection,splitSummary,debt,notifications};
 }
 export async function fetchV3AtomicSnapshotTest(client,{target,ownerId,asOfDate,cryptoProvider,onProgress}){
  v3Uuid(ownerId,"owner ID");requireCalendarDate(asOfDate);
