@@ -4,7 +4,20 @@ import {createV3OfflineJournal,enqueueV3OfflineOperation,reconcileV3OfflineSnaps
 import {createV3IndexedDBVaultStore,createV3OfflineVault,verifyV3OfflineOwnerTest} from "./financeV3OfflineVault.js";
 import {syncV3OfflineStepTest} from "./financeV3OfflineSync.js";
 import {FINANCE_TEST_PROJECT_URL} from "./financeSupabaseTarget.js";
+import {projectV3Splits,summarizeV3Projection} from "./financeV3LedgerProjection.js";
+import {replayV3DebtEvents,projectV3DebtNotifications} from "./financeV3DebtProjection.js";
+import {projectV3DebtStates} from "./financeV3DebtState.js";
 const canonical=v=>v===null||typeof v!=="object"?JSON.stringify(v):Array.isArray(v)?"["+v.map(canonical).join(",")+"]":"{"+Object.keys(v).sort().map(k=>JSON.stringify(k)+":"+canonical(v[k])).join(",")+"}";
+// Decrypt only within a live, owner-bound local lease. Derived fields are
+// rebuilt from the same confirmed financial authorities, never cached guesses.
+export function hydrateV3WorkspaceSnapshot(s){
+ if(s?.authoritySchema!==1)throw Error("Complete encrypted atomic snapshot required");
+ const {ownerId,asOfDate}=s,projection=projectV3Splits(s.splits,{ownerId,asOfDate,activities:s.legacy.activities});
+ const rawDebt=replayV3DebtEvents(projection.obligations,s.debtEvents,{ownerId,asOfDate});
+ const states=s.notificationAuthority===1?projectV3DebtStates(rawDebt.obligations,s.debtStates,ownerId):null;
+ const debt=states?{...rawDebt,obligations:states.obligations}:rawDebt;
+ return {...structuredClone(s),projection,splitSummary:summarizeV3Projection(projection),debt,notifications:projectV3DebtNotifications(debt.obligations,{ownerId,asOfDate,readRevisions:states?.readRevisions??{}})};
+}
 export function createV3Workspace({client,target,ownerId,store,cryptoProvider,ownerIsCurrent,now=Date.now}){
  if(target!=="test"||client?.supabaseUrl!==FINANCE_TEST_PROJECT_URL||typeof ownerIsCurrent!=="function")throw Error("Internal TEST workspace required");
  const ensure=()=>{if(closed||!ownerIsCurrent())throw Error("Workspace locked or owner changed");};
@@ -14,7 +27,7 @@ export function createV3Workspace({client,target,ownerId,store,cryptoProvider,ow
  const open=()=>{ensure();if(closed||!session)throw Error("Unlock the encrypted TEST workspace first");};
  async function serial(fn){
   ensure();if(closed||busy)throw Error("Workspace is locked or busy");
-  busy=true;try{return await fn();}finally{busy=false;if(closed&&session){session.lock();session=null;}}
+  busy=true;try{return await fn();}finally{busy=false;if(closed){if(session){session.lock();session=null;}await store.close?.();}}
  }
  async function reconcile(snapshot){
   open();
@@ -33,22 +46,36 @@ export function createV3Workspace({client,target,ownerId,store,cryptoProvider,ow
    catch(e){session.lock();session=null;throw e;}
   });
  }
+ async function unlockOffline({passphrase}){
+  return serial(async()=>{
+   if(session)throw Error("Workspace is already unlocked");
+   session=await vault.unlock({ownerId,passphrase});
+   try{ensure();const state=await session.read();ensure();return {snapshot:hydrateV3WorkspaceSnapshot(state.journal.confirmedSnapshot),queue:inspectV3OfflineQueue(state.journal),expiresAt:state.expiresAt};}
+   catch(e){session.lock();session=null;throw e;}
+  });
+ }
+ async function readConfirmed(){open();const state=await session.read();ensure();return {snapshot:hydrateV3WorkspaceSnapshot(state.journal.confirmedSnapshot),queue:inspectV3OfflineQueue(state.journal),expiresAt:state.expiresAt};}
  async function inspect(){open();return inspectV3OfflineQueue((await session.read()).journal);}
  async function update(snapshot){return serial(async()=>inspectV3OfflineQueue((await reconcile(snapshot)).journal));}
  // The caller uses the exact preview command. A different operation is blocked
  // while anything is unresolved, including a verified ACK not yet in snapshot.
- async function enqueue({kind,id,intent,snapshot}){
-  return serial(async()=>{
-   open();const state=await reconcile(snapshot);
+ async function queueOperation(state,{kind,id,intent}){
    const prior=state.journal.operations.find(o=>o.id===id);
    if(prior){
-    if(prior.kind!==kind||canonical(prior.intent)!==canonical(intent))throw Error("Frozen operation cannot be changed");
+    if(prior.kind!==kind||canonical(prior.intent)!==canonical(intent)||prior.status==="abandoned")throw Error("Frozen operation cannot be changed or replayed after abandonment");
     return inspectV3OfflineQueue(state.journal);
    }
    if(inspectV3OfflineQueue(state.journal).hasUnconfirmed)throw Error("Resolve the existing pending operation before starting another");
    const next=await enqueueV3OfflineOperation(state.journal,{kind,id,intent,cryptoProvider});ensure();
    const saved=await session.save(next,state.revision);return inspectV3OfflineQueue(saved.journal);
-  });
+ }
+ async function enqueue({kind,id,intent,snapshot}){
+  return serial(async()=>{open();const state=await reconcile(snapshot);return queueOperation(state,{kind,id,intent});});
+ }
+ // Offline enqueue never renews the online lease or marks the snapshot synced.
+ // The exact command is persisted only in the owner-bound encrypted vault.
+ async function enqueueOffline({kind,id,intent}){
+  return serial(async()=>{open();const state=await session.read();return queueOperation(state,{kind,id,intent});});
  }
  async function sync(){return serial(async()=>{open();await verify(ownerId);return syncV3OfflineStepTest({client,target,ownerId,session,cryptoProvider,now});});}
  async function retryFailed(id){return serial(async()=>{open();const state=await session.read();const next=retryV3FailedOperation(state.journal,id);ensure();const saved=await session.save(next,state.revision);return inspectV3OfflineQueue(saved.journal);});}
@@ -60,8 +87,8 @@ export function createV3Workspace({client,target,ownerId,store,cryptoProvider,ow
    return inspectV3OfflineQueue(saved.journal);
   });
  }
- function lock(){closed=true;if(!busy&&session){session.lock();session=null;}}
- return {unlock,inspect,update,enqueue,sync,retryFailed,keepCloud,lock};
+ function lock(){closed=true;if(!busy){if(session){session.lock();session=null;}void store.close?.();}}
+ return {unlock,unlockOffline,readConfirmed,inspect,update,enqueue,enqueueOffline,sync,retryFailed,keepCloud,lock};
 }
 export function createBrowserV3Workspace(options){
  return createV3Workspace({...options,store:createV3IndexedDBVaultStore(globalThis.indexedDB),cryptoProvider:globalThis.crypto});
