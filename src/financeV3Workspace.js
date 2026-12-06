@@ -7,7 +7,7 @@ import {FINANCE_TEST_PROJECT_URL} from "./financeSupabaseTarget.js";
 const canonical=v=>v===null||typeof v!=="object"?JSON.stringify(v):Array.isArray(v)?"["+v.map(canonical).join(",")+"]":"{"+Object.keys(v).sort().map(k=>JSON.stringify(k)+":"+canonical(v[k])).join(",")+"}";
 export function createV3Workspace({client,target,ownerId,store,cryptoProvider,ownerIsCurrent,now=Date.now}){
  if(target!=="test"||client?.supabaseUrl!==FINANCE_TEST_PROJECT_URL||typeof ownerIsCurrent!=="function")throw Error("Internal TEST workspace required");
- const ensure=()=>{if(!ownerIsCurrent())throw Error("Workspace owner changed");};
+ const ensure=()=>{if(closed||!ownerIsCurrent())throw Error("Workspace locked or owner changed");};
  const verify=async id=>{ensure();const confirmed=await verifyV3OfflineOwnerTest(client,{target,ownerId:id});ensure();return confirmed;};
  const vault=createV3OfflineVault({store,cryptoProvider,verifyOnlineOwner:verify,now});
  let session=null,busy=false,closed=false;
