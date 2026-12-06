@@ -71,7 +71,7 @@ export function buildV3ReadModel({snapshot,ownerId,asOfDate,accountMethods,openi
  const legacy=snapshot.legacy;
  for(const k of ["records","deletedRecords","transfers","deletedTransfers","activities","activityLinks","claims","repayments","monthRows"])if(!Array.isArray(legacy[k]))throw Error("Incomplete legacy snapshot");
  if(!Array.isArray(accountMethods)||!openingBalances||typeof openingBalances!=="object"||Array.isArray(openingBalances))throw Error("Complete account configuration required");
- const projection=projectV3Splits(snapshot.splits,{ownerId,asOfDate});
+ const projection=projectV3Splits(snapshot.splits,{ownerId,asOfDate,activities:legacy.activities});
  const debt=replayV3DebtEvents(projection.obligations,snapshot.debtEvents,{ownerId,asOfDate});
  const debtSummary=summarizeV3Debts(debt.obligations,{ownerId,asOfDate});
  const personalEntries=[...readLegacyPersonal(legacy,ownerId,asOfDate),...projection.personalEntries];
