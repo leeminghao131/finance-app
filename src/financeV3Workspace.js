@@ -79,7 +79,7 @@ export function createV3Workspace({client,target,ownerId,store,cryptoProvider,ow
  async function enqueueOffline({kind,id,intent}){
   return serial(async()=>{open();const state=await session.read();return queueOperation(state,{kind,id,intent},true);});
  }
- async function sync(){return serial(async()=>{open();await verify(ownerId);return syncV3OfflineStepTest({client,target,ownerId,session,cryptoProvider,now});});}
+ async function sync(){return serial(async()=>{open();const queue=inspectV3OfflineQueue((await session.read()).journal);if(queue.failedCount||queue.conflictCount)throw Error("Resolve the rejected operation before continuing synchronization");await verify(ownerId);return syncV3OfflineStepTest({client,target,ownerId,session,cryptoProvider,now});});}
  async function retryFailed(id){return serial(async()=>{open();const state=await session.read();const next=retryV3FailedOperation(state.journal,id);ensure();const saved=await session.save(next,state.revision);return inspectV3OfflineQueue(saved.journal);});}
  async function keepCloud(id,snapshot,confirmed){
   return serial(async()=>{
