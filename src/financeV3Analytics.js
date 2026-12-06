@@ -55,6 +55,7 @@ export function v3MerchantMethodRatio(ctx,{first,last}){
   if(r.minor>=0)throw Error("Invalid merchant cash");
   const key=v3AccountMethod(r.method);const effective=r.sourceType==="split"?ctx.model.splitTransactions.find(s=>s.sourceId===r.sourceId)?.fxDetails?.find(d=>d.paymentId===r.paymentId)?.recognizedMinor:undefined;map.set(key,add(map.get(key)??0,effective??-r.minor));
  }
+ for(const e of ctx.model.wallet.events.filter(e=>e.payload.kind==="wallet.spend"&&inside(e.payload))){const key=e.payload.currency+" CASH",cost=e.computed.personalExpenseMinor;if(cost)map.set(key,add(map.get(key)??0,cost));}
  const totalMinor=sum([...map.values()],x=>x);
  return {totalMinor,rows:[...map].map(([method,minor])=>({method,minor,percent:totalMinor?minor/totalMinor*100:0})).sort((a,b)=>b.minor-a.minor||cmp(a.method,b.method))};
 }
@@ -67,7 +68,7 @@ export function v3SearchTransactions(ctx,filters={}){
  if(activityId!==undefined&&activityId!==null&&!ctx.snapshot.legacy.activities.some(a=>a.id===activityId))throw Error("Unknown Activity filter");
  if(filters.sourceType!==undefined&&!["all","record","split","refund","settlement-adjustment","fx-confirmation","wallet"].includes(filters.sourceType))throw Error("Unknown source filter");
  const splitById=new Map(ctx.snapshot.splits.map(s=>[s.id,s]));
- const rows=ctx.model.personalEntries.filter(r=>r.sourceType==="record"||r.sourceType==="wallet").map(r=>({...r,personalMinor:r.minor,merchantMinor:r.kind==="expense"?r.minor:0,methods:r.method?[v3AccountMethod(r.method)]:[],contacts:[]}));
+ const rows=ctx.model.personalEntries.filter(r=>r.sourceType==="record"||r.sourceType==="wallet").map(r=>({...r,personalMinor:r.minor,merchantMinor:r.kind==="expense"?r.minor:0,methods:r.sourceType==="wallet"?[r.foreignCurrency+" CASH"]:r.method?[v3AccountMethod(r.method)]:[],contacts:[]}));
  for(const r of ctx.model.splitTransactions){
   const p=splitById.get(r.sourceId)?.payload;
   if(!p)throw Error("Missing split authority");
