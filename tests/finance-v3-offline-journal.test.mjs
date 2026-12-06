@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {webcrypto} from "node:crypto";
+import {previewV3Split} from "../src/financeV3SplitCore.js";
 import {createV3OfflineJournal,enqueueV3OfflineOperation,claimV3OfflineOperation,recoverV3ExpiredLeases,confirmV3OfflineOperation,failV3OfflineOperation,retryV3FailedOperation,reconcileV3OfflineSnapshot,inspectV3OfflineQueue,assertV3OfflineJournalTransition} from "../src/financeV3OfflineJournal.js";
 const uid=n=>"00000000-0000-4000-8000-"+String(n).padStart(12,"0");
 const ownerId=uid(1),friend=uid(2),splitId=uid(11),splitOp=uid(12),date="2026-12-06";
@@ -42,11 +43,11 @@ test("V3 offline receipt enables dependent settlement but remains outstanding un
  assert.equal(next.operation.id,debt.operationId);
  j=await confirmV3OfflineOperation(next.journal,{id:debt.operationId,leaseId:uid(32),receipt:debtReceipt,cryptoProvider:webcrypto});
  assert.equal(inspectV3OfflineQueue(j).awaitingSnapshotCount,2);
- const saved={...snapshot(),splits:[{sourceType:"split",ownerId,id:splitId,operationId:splitOp,payload:splitIntent}],debtEvents:[debt]};
+ const saved={...snapshot(),splits:[{sourceType:"split",ownerId,id:splitId,operationId:splitOp,date,version:1,payload:splitIntent,computed:previewV3Split(splitIntent)}],debtEvents:[debt]};
  const confirmed=reconcileV3OfflineSnapshot(j,saved);
  assert.equal(inspectV3OfflineQueue(confirmed).hasUnconfirmed,false);
  assert.throws(()=>reconcileV3OfflineSnapshot(confirmed,snapshot()),/regressed/);
- assert.throws(()=>reconcileV3OfflineSnapshot(j,{...saved,debtEvents:[{...debt,cashMinor:4999}]}),/differs/);
+ assert.throws(()=>reconcileV3OfflineSnapshot(j,{...saved,debtEvents:[{...debt,cashMinor:4999}]}),/differs|Actual cash/);
 });
 test("V3 offline failed operation may retry without mutating intent; conflicts block dependents",async()=>{
  const j=await enqueueDebt(await enqueueSplit(empty())),first=lease(j);
