@@ -1,6 +1,6 @@
 // Internal TEST workspace orchestration. Every monetary command must be
 // encrypted and CAS-persisted before its RPC is dispatched. No legacy writers.
-import {createV3OfflineJournal,enqueueV3OfflineOperation,reconcileV3OfflineSnapshot,inspectV3OfflineQueue,retryV3FailedOperation} from "./financeV3OfflineJournal.js";
+import {createV3OfflineJournal,enqueueV3OfflineOperation,reconcileV3OfflineSnapshot,inspectV3OfflineQueue,retryV3FailedOperation,abandonV3RejectedOperation} from "./financeV3OfflineJournal.js";
 import {createV3IndexedDBVaultStore,createV3OfflineVault,verifyV3OfflineOwnerTest} from "./financeV3OfflineVault.js";
 import {syncV3OfflineStepTest} from "./financeV3OfflineSync.js";
 import {FINANCE_TEST_PROJECT_URL} from "./financeSupabaseTarget.js";
@@ -52,8 +52,16 @@ export function createV3Workspace({client,target,ownerId,store,cryptoProvider,ow
  }
  async function sync(){return serial(async()=>{open();await verify(ownerId);return syncV3OfflineStepTest({client,target,ownerId,session,cryptoProvider,now});});}
  async function retryFailed(id){return serial(async()=>{open();const state=await session.read();const next=retryV3FailedOperation(state.journal,id);ensure();const saved=await session.save(next,state.revision);return inspectV3OfflineQueue(saved.journal);});}
+ async function keepCloud(id,snapshot,confirmed){
+  return serial(async()=>{
+   open();await verify(ownerId);const state=await session.read();
+   const next=abandonV3RejectedOperation(state.journal,{id,verifiedSnapshot:snapshot,verifiedAt:now(),confirmKeepCloud:confirmed});
+   ensure();const saved=await session.save(next,state.revision);
+   return inspectV3OfflineQueue(saved.journal);
+  });
+ }
  function lock(){closed=true;if(!busy&&session){session.lock();session=null;}}
- return {unlock,inspect,update,enqueue,sync,retryFailed,lock};
+ return {unlock,inspect,update,enqueue,sync,retryFailed,keepCloud,lock};
 }
 export function createBrowserV3Workspace(options){
  return createV3Workspace({...options,store:createV3IndexedDBVaultStore(globalThis.indexedDB),cryptoProvider:globalThis.crypto});
