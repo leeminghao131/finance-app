@@ -65,7 +65,7 @@ export function v3SearchTransactions(ctx,filters={}){
  const f=validateAdvancedFilter(filters),needle=f.keyword.toLocaleLowerCase();
  const activityId=filters.activityId;
  if(activityId!==undefined&&activityId!==null&&!ctx.snapshot.legacy.activities.some(a=>a.id===activityId))throw Error("Unknown Activity filter");
- if(filters.sourceType!==undefined&&!["all","record","split"].includes(filters.sourceType))throw Error("Unknown source filter");
+ if(filters.sourceType!==undefined&&!["all","record","split","refund"].includes(filters.sourceType))throw Error("Unknown source filter");
  const splitById=new Map(ctx.snapshot.splits.map(s=>[s.id,s]));
  const rows=ctx.model.personalEntries.filter(r=>r.sourceType==="record").map(r=>({...r,personalMinor:r.minor,merchantMinor:r.kind==="expense"?r.minor:0,methods:r.method?[v3AccountMethod(r.method)]:[],contacts:[]}));
  for(const r of ctx.model.splitTransactions){
@@ -73,6 +73,7 @@ export function v3SearchTransactions(ctx,filters={}){
   if(!p)throw Error("Missing split authority");
   rows.push({...r,kind:"expense",personalMinor:r.personalExpenseMinor,merchantMinor:r.merchantPaidMinor,methods:[...new Set(p.payments.filter(x=>x.payerId==="self").map(x=>v3AccountMethod(x.methodId)))],contacts:p.participantIds.filter(id=>id!=="self")});
  }
+ for(const r of ctx.model.refundTransactions??[]){const p=ctx.snapshot.refunds.find(x=>x.refundId===r.sourceId)?.payload;if(!p)throw Error("Missing refund authority");rows.push({...r,kind:"expense",personalMinor:r.personalExpenseMinor,merchantMinor:r.merchantPaidMinor,methods:p.method?[v3AccountMethod(p.method)]:[],contacts:[...new Set([p.recipientId,...p.shares.map(s=>s.participantId)].filter(id=>id!=="self"))]});}
  const min=f.min===""?null:cents(f.min),max=f.max===""?null:cents(f.max);
  const wantedMethods=f.methods.map(v3AccountMethod);
  const selected=rows.filter(r=>{
@@ -80,7 +81,7 @@ export function v3SearchTransactions(ctx,filters={}){
   if(filters.sourceType&&filters.sourceType!=="all"&&r.sourceType!==filters.sourceType)return false;
   if(activityId!==undefined&&r.activityId!==activityId)return false;
   if(f.categories.length&&!f.categories.includes(r.category)||wantedMethods.length&&!r.methods.some(m=>wantedMethods.includes(m)))return false;
-  if(min!==null&&r.personalMinor<min||max!==null&&r.personalMinor>max)return false;
+  if(min!==null&&Math.abs(r.personalMinor)<min||max!==null&&Math.abs(r.personalMinor)>max)return false;
   return !needle||[r.date,r.category,r.note,r.kind,...r.methods,...r.contacts.map(id=>ctx.names.get(id)),ctx.snapshot.legacy.activities.find(a=>a.id===r.activityId)?.title].some(v=>String(v??"").toLocaleLowerCase().includes(needle));
  });
  const direction=f.sort==="oldest"?1:-1;
@@ -96,8 +97,9 @@ export function v3CalendarMonth(ctx,month){
  // semantics. Split and settlement events are additional typed sources.
  const events=financeCalendarEventsForRange({records:legacy.records,transfers:legacy.transfers,claims:legacy.claims,repayments:legacy.repayments,bills:validateBills(settings.recurring_bills??[]),plannedIncomes:settings.forecast_plans??[],first,last,asOfDate});
  const inside=range(first,last),payments=new Map();
- for(const p of ctx.projection.cashMovements)payments.set(p.sourceId,add(payments.get(p.sourceId)??0,p.minor));
- for(const s of ctx.model.splitTransactions.filter(inside))events.push({id:s.key,sourceType:"split",sourceId:s.sourceId,date:s.date,kind:"expense",title:s.category,note:s.note,amountSen:s.personalExpenseMinor,cashSen:payments.get(s.sourceId)??0,planned:false,status:"actual",billMinor:s.billMinor,method:""});
+ for(const p of ctx.projection.cashMovements)payments.set(p.sourceType+":"+p.sourceId,add(payments.get(p.sourceType+":"+p.sourceId)??0,p.minor));
+ for(const s of ctx.model.splitTransactions.filter(inside))events.push({id:s.key,sourceType:"split",sourceId:s.sourceId,date:s.date,kind:"expense",title:s.category,note:s.note,amountSen:s.personalExpenseMinor,cashSen:payments.get("split:"+s.sourceId)??0,planned:false,status:"actual",billMinor:s.billMinor,method:""});
+ for(const r of (ctx.model.refundTransactions??[]).filter(inside))events.push({id:r.key,sourceType:"refund",sourceId:r.sourceId,date:r.date,kind:"expense",title:r.category+" · Refund",note:r.note,amountSen:r.personalExpenseMinor,cashSen:payments.get("refund:"+r.sourceId)??0,planned:false,status:"actual",billMinor:r.billMinor,method:r.method??""});
  for(const e of ctx.model.debt.history.filter(inside))events.push({id:"debt-event:"+e.id,sourceType:"debt-event",sourceId:e.id,date:e.date,kind:"debt-"+e.kind,title:ctx.names.get(e.contactId)??"",note:"",amountSen:Math.abs(e.cashMinor),cashSen:e.cashMinor,planned:false,status:"actual",method:e.method??""});
  if(new Set(events.map(e=>e.id)).size!==events.length)throw Error("Duplicate calendar event");
  events.sort((a,b)=>cmp(a.date,b.date)||cmp(a.id,b.id));
@@ -130,7 +132,7 @@ export function v3CashForecast(ctx,{month=ctx.model.asOfDate.slice(0,7),horizon=
  const currentMinor=running;
  if(!historical&&currentMinor!==ctx.model.totalBalanceMinor)throw Error("Forecast starting balance disagrees with ledger");
  const trailStart=previousCalendarDays(trailingDays,asOfDate);
- const expenseMinor=sum(ctx.model.personalEntries.filter(r=>r.kind==="expense"&&r.date>=trailStart&&r.date<=asOfDate),r=>r.minor);
+ const expenseMinor=Math.max(0,sum(ctx.model.personalEntries.filter(r=>r.kind==="expense"&&r.date>=trailStart&&r.date<=asOfDate),r=>r.minor));
  const daysLeft=historical?0:Math.max(0,inclusiveCalendarDays(asOfDate,target)-1);
  if(daysLeft>366)throw Error("Forecast range exceeds one year");
  const plans=ctx.snapshot.legacy.settingsRow?.forecast_plans??[];
