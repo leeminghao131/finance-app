@@ -1,0 +1,82 @@
+// Editable form adapter: decimal strings stay strings until strict integer conversion.
+import {allocateV3Split,previewV3Split} from "./financeV3SplitCore.js";
+import {buildV3SplitCreateCommand} from "./financeV3SplitCommand.js";
+const MAX=99999999999999;
+export function parseV3DraftMinor(raw,{digits=2,allowZero=true}={}){
+ if(typeof raw!=="string"||!Number.isInteger(digits)||digits<0||digits>6)throw Error("Invalid amount input");
+ const rule=digits===0?/^(?:0|[1-9][0-9]*)$/:new RegExp("^(?:0|[1-9][0-9]*)(?:\\.[0-9]{1,"+digits+"})?$");
+ if(!rule.test(raw)||raw.length>20)throw Error("Enter a nonnegative amount with at most "+digits+" decimal places");
+ const [whole,fraction=""]=raw.split(".");
+ const n=BigInt(whole)*10n**BigInt(digits)+BigInt(fraction.padEnd(digits,"0")||"0");
+ if(n>BigInt(MAX)||(!allowZero&&n===0n))throw Error("Amount outside permitted range");
+ return Number(n);
+}
+export function draftMinorText(minor,digits=2){
+ if(!Number.isSafeInteger(minor)||minor<0)throw Error("Invalid draft amount");
+ const p=10**digits;
+ return digits?Math.floor(minor/p)+"."+String(minor%p).padStart(digits,"0"):String(minor);
+}
+function ruleFromDraft(r,people,depth=0){
+ if(!r||depth>1)throw Error("Choose a split mode explicitly");
+ if(r.mode==="equal")return {mode:"equal"};
+ if(r.mode==="individual")return {mode:"individual",participantId:r.participantId};
+ const fields={custom:["minor",2],percentage:["basisPoints",2],weighted:["weight",0]};
+ if(Object.hasOwn(fields,r.mode)){
+  const [key,digits]=fields[r.mode];
+  return {mode:r.mode,allocations:people.map(participantId=>({participantId,[key]:parseV3DraftMinor(r.values?.[participantId]??"",{digits})}))};
+ }
+ if(r.mode==="itemized"&&depth===0){
+  if(!Array.isArray(r.lines)||!r.lines.length)throw Error("Add at least one item or adjustment");
+  return {mode:"itemized",lines:r.lines.map(l=>{
+   const row={id:l.id,kind:l.kind,description:String(l.description??"").trim(),rule:ruleFromDraft(l.rule,people,1)};
+   if(l.kind==="item")return {...row,quantity:parseV3DraftMinor(l.quantity,{digits:0,allowZero:false}),unitMinor:parseV3DraftMinor(l.amount)};
+   return {...row,minor:parseV3DraftMinor(l.amount)};
+  })};
+ }
+ throw Error("Choose a split mode explicitly");
+}
+export function v3DraftAllocations(draft){
+ const people=draft.participantIds;
+ if(!Array.isArray(people)||!people.includes("self"))throw Error("Owner participant required");
+ const totalMinor=parseV3DraftMinor(draft.amount,{allowZero:false}),rule=ruleFromDraft(draft.rule,people);
+ return {totalMinor,rule,allocations:allocateV3Split({totalMinor,participantIds:people,rule})};
+}
+function paymentRows(draft){
+ if(!Array.isArray(draft.payments))throw Error("Payment rows required");
+ return draft.payments.map(p=>({id:p.id,payerId:p.payerId,methodId:p.payerId==="self"?p.methodId:null,minor:parseV3DraftMinor(p.amount,{allowZero:false})}));
+}
+// Deterministic suggestion only. The UI must make the suggestion an explicit
+// editable matrix and require review before commit. Never infer debts from nets.
+export function suggestV3DraftFunding(draft){
+ const {allocations,totalMinor}=v3DraftAllocations(draft),payments=paymentRows(draft);
+ if(payments.reduce((n,p)=>n+p.minor,0)!==totalMinor)throw Error("Payments do not equal bill");
+ const rest=new Map(allocations.map(a=>[a.participantId,a.minor]));
+ const remaining=new Map(payments.map(p=>[p.id,p.minor]));
+ const funding={};
+ for(const p of payments)funding[p.id]={};
+ const allocate=(p,person)=>{
+  const amount=Math.min(remaining.get(p.id),rest.get(person)??0);
+  if(amount>0){funding[p.id][person]=draftMinorText(amount);remaining.set(p.id,remaining.get(p.id)-amount);rest.set(person,rest.get(person)-amount);}
+ };
+ // Cover each payer's own share first, then assign unmatched contributions
+ // in stable order. This is a suggestion, not an assertion of actual funding.
+ for(const p of payments)allocate(p,p.payerId);
+ for(const p of payments)for(const person of [...draft.participantIds].sort())allocate(p,person);
+ if([...remaining.values(),...rest.values()].some(n=>n!==0))throw Error("Unable to suggest complete funding");
+ return funding;
+}
+export function buildV3DraftPreview(draft,context){
+ if(draft.currency!=="MYR")throw Error("Foreign currency persistence not yet integrated");
+ const {totalMinor,rule}=v3DraftAllocations(draft),payments=paymentRows(draft),funding=[];
+ if(draft.fundingReviewed!==true)throw Error("Review and confirm payment funding allocations");
+ for(const p of payments)for(const participantId of draft.participantIds){
+  const raw=draft.funding?.[p.id]?.[participantId]??"0";
+  const minor=parseV3DraftMinor(raw);
+  if(minor>0)funding.push({paymentId:p.id,participantId,minor});
+ }
+ const input={ownerId:draft.ownerId,splitId:draft.splitId,operationId:draft.operationId,date:draft.date,currency:"MYR",category:draft.category,note:draft.note??"",totalMinor,participantIds:draft.participantIds,selfId:"self",rule,payments,funding,activitySelection:draft.activitySelection};
+ const command=buildV3SplitCreateCommand(input,context);
+ // Re-derive independently from the final wire payload.
+ const computed=previewV3Split(command.payload);
+ return {...command,computed};
+}
