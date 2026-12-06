@@ -41,7 +41,7 @@ export default function FinanceV3AnalyticsPanel({ctx,onSettingsSubmit,settingsDi
  },[ctx,tab,month,horizon,trailing]);
  const d=outcome.data,cat=x=>builtInFinanceCategory(x,language);
  const dayInfo=tab==="calendar"&&d?.daily.find(r=>r.date===day);
- return <div className="space-y-3">
+ return <div className={calendarOnly?"mh-cosmic-panel space-y-3 rounded-2xl p-3":"space-y-3"}>
  {!calendarOnly&&<div className="flex flex-wrap gap-2">{[["budget",t("月度预算","Monthly budget")],["calendar",t("日历／热力图","Calendar / heatmap")],["forecast",t("现金流预测","Cash flow forecast")],["savings",t("储蓄与账户核对","Savings and checks")]].map(([k,v])=><button type="button" key={k} className={btn+(tab===k?" ring-2 ring-blue-500":"")} onClick={()=>setTab(k)}>{v}</button>)}</div>}
  {!calendarOnly&&<p className="text-xs text-slate-500">{t("统一账本统计。月度预算与预计收入可通过加密队列保存；储蓄目标及账户核对暂仅供查看。","Unified ledger analytics. Budget and expected income use the encrypted queue; savings goals and account checks remain read-only.")}</p>}
  {tab!=="savings"&&<label className="block text-sm">{t("月份（独立于交易筛选）","Month (independent of transaction filters)")}<input type="month" className={input} value={month} onChange={e=>{if(e.target.value){setMonth(e.target.value);setDay(e.target.value+"-01");}}}/></label>}
