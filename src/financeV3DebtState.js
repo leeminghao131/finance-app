@@ -53,7 +53,7 @@ export function projectV3DebtStates(obligations,events,ownerId){
  const projected=obligations.map(d=>{
   const state=latest.get(d.key);
   if(state?.payload.readRevision!==null&&state?.payload.readRevision!==undefined)readRevisions["debt:"+d.key]=state.payload.readRevision;
-  return {...d,dueDate:state?.payload.dueDate??d.dueDate??null};
+  return {...d,dueDate:state?state.payload.dueDate:(d.dueDate??null)};
  });
  return {obligations:projected,readRevisions,latest:[...latest.values()]};
 }
