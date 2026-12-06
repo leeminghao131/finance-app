@@ -186,3 +186,48 @@ test("Cumulative full refund caps each person's share, friend recipient never cr
  assert.throws(()=>verifyV3RefundHistory([{...r,version:2}],{ownerId,asOfDate,splits:s.splits}),/Unverified/);
  const ctx=deriveV3ReportContext(next);assert.equal(ctx.model.totalBalanceMinor,105000);assert.equal(ctx.model.personal.expenseMinor,11000);assert.equal(ctx.model.debt.obligations.find(d=>d.sourceType==="refund").direction,"receivable");
 });
+
+import {buildV3SettlementDraft} from "../src/financeV3SettlementDraft.js";
+for(const disposition of ["refundable","credit","gift","rounding"]){
+ test("Explicit MYR excess "+disposition+" preserves full cash and exact reversal",()=>{
+  const s=fixture(),m=deriveV3ReportContext(s).model,key=s.debtEvents[0].allocations[0].debtKey;
+  const d=buildV3SettlementDraft({id:uid(801),operationId:uid(802),ownerId,contactId:friend,date:asOfDate,kind:"settlement",direction:"receivable",method:"BANK",allocations:[{debtKey:key,amount:"90"}],actualAmount:"95",excessDisposition:disposition,excessActivityId:activityId},{snapshot:{...s,debt:m.debt},methods:["BANK"]});
+  assert.equal(d.cashMinor,9500);assert.equal(d.excess.minor,500);
+  const n={...s,debtEvents:[...s.debtEvents,d]},ctx=deriveV3ReportContext(n),debt=ctx.model.debt;
+  const isDebt=["refundable","credit"].includes(disposition);
+  assert.equal(ctx.model.totalBalanceMinor,114500);
+  assert.equal(ctx.model.personal.incomeMinor,isDebt?50000:50500);
+  assert.equal(ctx.model.personal.expenseMinor,17000);
+  assert.equal(debt.obligations.find(x=>x.key===key).outstandingMinor,0);
+  assert.equal(debt.obligations.filter(x=>x.sourceType==="overpayment").length,isDebt?1:0);
+  if(isDebt)assert.equal(debt.obligations.find(x=>x.sourceType==="overpayment").outstandingMinor,500);
+  const report=buildV3ContactSettlementReport(ctx,{contactId:friend,first:date,last:asOfDate});
+  assert.equal(report.excesses[0].amountMinor,500);assert.equal(report.excesses[0].disposition,disposition);
+  assert.ok(!JSON.stringify(v3ContactReportTable(report)).includes("BANK"));
+  assert.equal(v3CalendarMonth(ctx,"2026-12").daily.find(x=>x.date===asOfDate).cashSen,9500);
+  const reverse=buildV3SettlementDraft({id:uid(803),operationId:uid(804),ownerId,contactId:friend,date:asOfDate,kind:"reverse",reversesEventId:d.id},{snapshot:{...n,debt},methods:["BANK"]});
+  const restored=deriveV3ReportContext({...n,debtEvents:[...n.debtEvents,reverse]});
+  assert.equal(restored.model.totalBalanceMinor,105000);assert.equal(restored.model.personal.incomeMinor,50000);assert.equal(restored.model.personal.expenseMinor,17000);
+  assert.equal(restored.model.debt.obligations.find(x=>x.key===key).outstandingMinor,9000);
+  if(isDebt){const cancelled=restored.model.debt.obligations.find(x=>x.sourceType==="overpayment");assert.equal(cancelled.outstandingMinor,0);assert.equal(cancelled.cancelled,true);}
+ });
+ test("Paid MYR excess "+disposition+" does not misstate personal expense",()=>{
+  const s=fixture(),m=deriveV3ReportContext(s).model,debt=m.debt.obligations.find(d=>d.contactId===friend&&d.direction==="payable");
+  const d=buildV3SettlementDraft({id:uid(811),operationId:uid(812),ownerId,contactId:friend,date:asOfDate,kind:"settlement",direction:"payable",method:"BANK",allocations:[{debtKey:debt.key,amount:"60"}],actualAmount:"65",excessDisposition:disposition,excessActivityId:activityId},{snapshot:{...s,debt:m.debt},methods:["BANK"]});
+  const ctx=deriveV3ReportContext({...s,debtEvents:[...s.debtEvents,d]}),isDebt=["refundable","credit"].includes(disposition);
+  assert.equal(ctx.model.totalBalanceMinor,98500);assert.equal(ctx.model.personal.expenseMinor,isDebt?17000:17500);
+  assert.equal(v3BudgetForMonth(ctx,"2026-12").expenseMinor,isDebt?17000:17500);
+  if(isDebt)assert.equal(ctx.model.debt.obligations.find(x=>x.sourceType==="overpayment").direction,"receivable");
+ });
+}
+test("Excess requires explicit valid disposition and full allocated debt; a used credit blocks parent reversal",()=>{
+ const s=fixture(),m=deriveV3ReportContext(s).model,key=s.debtEvents[0].allocations[0].debtKey;
+ const args={snapshot:{...s,debt:m.debt},methods:["BANK"]},draft={id:uid(821),operationId:uid(822),ownerId,contactId:friend,date:asOfDate,kind:"settlement",direction:"receivable",method:"BANK",allocations:[{debtKey:key,amount:"90"}],actualAmount:"95",excessActivityId:activityId};
+ assert.throws(()=>buildV3SettlementDraft(draft,args),/disposition/);
+ assert.throws(()=>buildV3SettlementDraft({...draft,excessDisposition:"credit",allocations:[{debtKey:key,amount:"80"}]},args),/settle selected/);
+ const d=buildV3SettlementDraft({...draft,excessDisposition:"credit"},args);
+ const n={...s,debtEvents:[...s.debtEvents,d]},ctx=deriveV3ReportContext(n),extra=ctx.model.debt.obligations.find(x=>x.sourceType==="overpayment");
+ const use=buildV3SettlementDraft({id:uid(823),operationId:uid(824),ownerId,contactId:friend,date:asOfDate,kind:"settlement",direction:"payable",method:"BANK",allocations:[{debtKey:extra.key,amount:"5"}]},{snapshot:{...n,debt:ctx.model.debt},methods:["BANK"]});
+ const used={...n,debtEvents:[...n.debtEvents,use]},usedCtx=deriveV3ReportContext(used);
+ assert.throws(()=>buildV3SettlementDraft({id:uid(825),operationId:uid(826),ownerId,contactId:friend,date:asOfDate,kind:"reverse",reversesEventId:d.id},{snapshot:{...used,debt:usedCtx.model.debt},methods:["BANK"]}),/Reverse applications/);
+});
