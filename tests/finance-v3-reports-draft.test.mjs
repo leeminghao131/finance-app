@@ -154,3 +154,35 @@ test("V3 forecast starts at reconciled actual cash, uses personal expense rate a
  assert.equal(historic.historical,true);assert.equal(historic.predictedMinor,100000);assert.equal(historic.expectedIncomeMinor,0);
  assert.equal(JSON.stringify(snapshot),before);
 });
+
+import {buildV3RefundCommand,computeV3Refund,verifyV3RefundHistory} from "../src/financeV3Refund.js";
+import {buildV3DebtEvent} from "../src/financeV3DebtService.js";
+function refundAck(p){return {status:"committed",ownerId,operationId:p.operationId,refundId:p.refundId,version:p.expectedVersion+1,payload:p,computed:computeV3Refund(p)};}
+test("MYR merchant refund after full repayment preserves original bill, settlement, and opposite debt",()=>{
+ const s={...fixture(),refundAuthority:1,refunds:[]};
+ const original=structuredClone(s.splits[0]),settlement=s.debtEvents[0];
+ settlement.cashMinor=14000;settlement.allocations[0].minor=14000;
+ const p=buildV3RefundCommand({snapshot:s,splitId:original.id,refundId:uid(701),operationId:uid(702),date:asOfDate,recipientId:"self",method:"BANK",shares:[{participantId:"self",amount:"30"},{participantId:friend,amount:"70"}]});
+ const ack=refundAck(p);assert.deepEqual(ack.computed,{personalExpenseMinor:-3000,cashMinor:10000,receivableMinor:0,payableMinor:7000,obligations:[{contactId:friend,direction:"payable",minor:7000}]});
+ const n={...s,refunds:[ack]},ctx=deriveV3ReportContext(n),m=ctx.model;
+ assert.deepEqual(n.splits[0],original);assert.equal(m.personal.expenseMinor,14000);assert.equal(m.totalBalanceMinor,124000);
+ assert.equal(m.debt.obligations.find(d=>d.key===settlement.allocations[0].debtKey).outstandingMinor,0);
+ const refundDebt=m.debt.obligations.find(d=>d.sourceType==="refund");assert.equal(refundDebt.outstandingMinor,7000);
+ const a=buildV3ActivityReport(ctx,activityId);assert.equal(a.billMinor,55000);assert.equal(a.personal.expenseMinor,14000);assert.equal(a.merchantPaidMinor,35000);
+ const period=buildV3PeriodReport(ctx,{first:asOfDate,last:asOfDate});assert.equal(period.personal.expenseMinor,-3000);assert.equal(period.cashDeltaMinor,10000);
+ const c=v3CalendarMonth(ctx,"2026-12");assert.equal(c.daily.find(r=>r.date===asOfDate).expenseSen,-3000);assert.equal(c.daily.find(r=>r.date===asOfDate).cashSen,10000);
+ const report=buildV3ContactSettlementReport(ctx,{contactId:friend,first:date,last:asOfDate});assert.ok(report.rows.some(r=>r.sourceType==="refund"&&r.billMinor===-10000&&r.outstandingMinor===7000));
+ const search=v3SearchTransactions(ctx,{sourceType:"refund"});assert.equal(search.length,1);assert.equal(search[0].personalMinor,-3000);
+ assert.equal(v3BudgetForMonth(ctx,"2026-12").expenseMinor,14000);
+ assert.equal(v3CashForecast(ctx).currentMinor,124000);
+ const d=buildV3DebtEvent({id:uid(703),operationId:uid(704),ownerId,contactId:friend,date:asOfDate,currency:"MYR",kind:"settlement",direction:"payable",method:"BANK",cashMinor:-7000,allocations:[{debtKey:refundDebt.key,minor:7000,expectedVersion:1}],allowCrossActivity:false,reversesEventId:null},{snapshot:n,ownerId,asOfDate});
+ const paid=deriveV3ReportContext({...n,debtEvents:[...n.debtEvents,d]});assert.equal(paid.model.totalBalanceMinor,117000);assert.equal(paid.model.personal.expenseMinor,14000);assert.equal(paid.model.debt.obligations.find(d=>d.key===refundDebt.key).outstandingMinor,0);
+});
+test("Cumulative full refund caps each person's share, friend recipient never credits owner cash",()=>{
+ const s={...fixture(),refundAuthority:1,refunds:[]},origin=s.splits[0];
+ const a=buildV3RefundCommand({snapshot:s,splitId:origin.id,refundId:uid(711),operationId:uid(712),date:asOfDate,recipientId:friend,method:null,shares:[{participantId:"self",amount:"60"},{participantId:friend,amount:"140"}]});
+ const r=refundAck(a);assert.equal(r.computed.cashMinor,0);assert.equal(r.computed.personalExpenseMinor,-6000);assert.equal(r.computed.receivableMinor,6000);
+ const next={...s,refunds:[r]};assert.throws(()=>buildV3RefundCommand({snapshot:next,splitId:origin.id,refundId:uid(713),operationId:uid(714),date:asOfDate,recipientId:"self",method:"BANK",shares:[{participantId:"self",amount:"0.01"}]}),/exceeds/);
+ assert.throws(()=>verifyV3RefundHistory([{...r,version:2}],{ownerId,asOfDate,splits:s.splits}),/Unverified/);
+ const ctx=deriveV3ReportContext(next);assert.equal(ctx.model.totalBalanceMinor,105000);assert.equal(ctx.model.personal.expenseMinor,11000);assert.equal(ctx.model.debt.obligations.find(d=>d.sourceType==="refund").direction,"receivable");
+});
