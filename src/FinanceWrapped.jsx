@@ -137,7 +137,7 @@ export default function FinanceWrapped({records=[],monthRows=[],budgetTemplate={
       
     </div>},
   ]:[],[a,w,zh,hideNotes,display]);
-  const slides=useMemo(()=>cur&&(mode==="activity"?activitySlides:[
+  const slides=useMemo(()=>!cur?[]:(mode==="activity"?activitySlides:[
     {title:zh?"你的财务故事":"Your finance story",body:<div className="text-center"><p className="text-sm text-slate-300">MH Finance Wrapped</p><p className="mt-4 text-3xl font-bold text-amber-200">{w.label}</p></div>},
     {title:zh?"收支总览":"Income & Expense",body:<div className="grid gap-3 sm:grid-cols-2">
       <div className={card}><p>{zh?"总收入":"Income"}</p><p className="mt-1 text-xl font-bold text-emerald-300">{display(cur.income)}</p></div>
@@ -240,7 +240,7 @@ export default function FinanceWrapped({records=[],monthRows=[],budgetTemplate={
             </label>
           </div>
         </div>
-        {report.error?<p role="alert" className="rounded-xl border border-red-600 bg-red-950/50 p-3 text-sm text-red-100">{report.error}</p>:
+        {report.error?<p role="alert" className="rounded-xl border border-red-600 bg-red-950/50 p-3 text-sm text-red-100">{report.error}</p>:w&&slides.length>0&&
           <>
             <div className="mh-wrap-shell">
               <div className="mh-wrap-hero">
@@ -297,7 +297,7 @@ export default function FinanceWrapped({records=[],monthRows=[],budgetTemplate={
               }}>{zh?"⇩ 保存回顾 PNG":"⇩ Save Wrapped PNG"}</button>
               <details className="mh-wrap-details">
                 <summary>{zh?"查看原始统计明细":"View detailed statistics"}</summary>
-                <div className="mh-wrap-details__body">{slides[slide].body}</div>
+                <div className="mh-wrap-details__body">{slides[Math.min(slide,slides.length-1)]?.body}</div>
               </details>
             </div>
           </>}
