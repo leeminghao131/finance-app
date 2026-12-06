@@ -24,7 +24,7 @@ export default function FinanceSpendingRadar({records=[],asOfDate,disabled=false
   const [expanded,setExpanded]=useState(null);
   const [showAll,setShowAll]=useState(false);
   const result=useMemo(()=>{
-    try{return discoverSpendingPatterns(records,{asOfDate,baselineMonths,typedPersonalEntries});}
+    try{return typedPersonalEntries?discoverSpendingPatterns(records,{asOfDate,baselineMonths,typedPersonalEntries:true}):discoverSpendingPatterns(records,{asOfDate,baselineMonths});}
     catch(error){return {status:"error",findings:[],explanation:String(error?.message||error)};}
   },[records,asOfDate,baselineMonths,typedPersonalEntries]);
   const availableCategories=useMemo(()=>[...new Set(result.findings.map(x=>x.category)

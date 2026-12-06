@@ -137,7 +137,7 @@ export default function FinanceWrapped({records=[],monthRows=[],budgetTemplate={
       
     </div>},
   ]:[],[a,w,zh,hideNotes,display]);
-  const slides=useMemo(()=>!cur?[]:(mode==="activity"?activitySlides:[
+  const slides=useMemo(()=>cur&&(mode==="activity"?activitySlides:[
     {title:zh?"你的财务故事":"Your finance story",body:<div className="text-center"><p className="text-sm text-slate-300">MH Finance Wrapped</p><p className="mt-4 text-3xl font-bold text-amber-200">{w.label}</p></div>},
     {title:zh?"收支总览":"Income & Expense",body:<div className="grid gap-3 sm:grid-cols-2">
       <div className={card}><p>{zh?"总收入":"Income"}</p><p className="mt-1 text-xl font-bold text-emerald-300">{display(cur.income)}</p></div>
@@ -166,7 +166,7 @@ export default function FinanceWrapped({records=[],monthRows=[],budgetTemplate={
     </div>},
     {title:zh?"与上一期间相比":"Compared with prior period",body:<div className="space-y-3">{[["Income",w.changes.income],["Expense",w.changes.expense],["Net",w.changes.net]].map(([name,change])=><div key={name} className="flex justify-between gap-3 rounded-xl bg-white/10 p-3"><span>{name}</span><b>{hideAmounts?"RM ••••":(change>0?"+":"")+money(change)}</b></div>)}<p className="text-xs text-slate-400">Compared with the immediately preceding period of equal length.</p></div>},
     {title:zh?"下一个目标":"Your next chapter",body:<div className="text-center"><p className="text-3xl">✨</p><p className="mt-4 text-xl font-bold">{cur.count} {zh?"笔收支记录":"recorded transactions"}</p></div>},
-  ]),[activitySlides,cur,mode,w,zh,hideNotes,hideAmounts,display]);
+  ])||[],[activitySlides,cur,mode,w,zh,hideNotes,hideAmounts,display,buildReport]);
   // All playback and navigation state belongs solely to this display component.
   // No saving, chart calculations, or database service is involved.
   useEffect(()=>{
@@ -297,7 +297,7 @@ export default function FinanceWrapped({records=[],monthRows=[],budgetTemplate={
               }}>{zh?"⇩ 保存回顾 PNG":"⇩ Save Wrapped PNG"}</button>
               <details className="mh-wrap-details">
                 <summary>{zh?"查看原始统计明细":"View detailed statistics"}</summary>
-                <div className="mh-wrap-details__body">{slides[Math.min(slide,slides.length-1)]?.body}</div>
+                <div className="mh-wrap-details__body">{slides[slide]?slides[slide].body:slides[slides.length-1]?.body}</div>
               </details>
             </div>
           </>}

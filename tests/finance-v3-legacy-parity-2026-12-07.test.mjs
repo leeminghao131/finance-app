@@ -122,3 +122,14 @@ test("06/07: capability is false on old server, other owner or non-test target",
  assert.equal(await checkV3OrdinaryFxCapability(make("https://example.com",owner,true),owner),false);
  assert.equal(calls,2);
 });
+
+test("Restored tools keep old call paths, typed callback invalidation, and safe empty Wrapped report",()=>{
+ const read=p=>readFileSync(new URL("../src/"+p,import.meta.url),"utf8");
+ const radar=read("FinanceSpendingRadar.jsx"),wrapped=read("FinanceWrapped.jsx"),scenario=read("FinanceScenarioSimulator.jsx");
+ assert.match(radar,/typedPersonalEntries\?discoverSpendingPatterns\(records,\{asOfDate,baselineMonths,typedPersonalEntries:true\}\):discoverSpendingPatterns\(records,\{asOfDate,baselineMonths\}\)/);
+ assert.match(wrapped,/const slides=useMemo\(\(\)=>cur&&/);
+ assert.match(wrapped,/\]\)\|\|\[\],\[activitySlides,cur,mode,w,zh,hideNotes,hideAmounts,display,buildReport\]/);
+ assert.match(wrapped,/w&&slides.length>0&&/);
+ assert.match(wrapped,/slides\[slide\]\?slides\[slide\]\.body:slides\[slides.length-1\]\?\.body/);
+ assert.match(scenario,/\[saved,records,totalBalance,asOfDate,simulate\]/);
+});

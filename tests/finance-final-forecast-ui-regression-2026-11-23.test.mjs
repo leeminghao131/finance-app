@@ -79,7 +79,9 @@ test("FINAL P2-09/13: date-responsive review and scenario caches track Malaysia 
   assert.match(inbox,/\[records,reviewState,asOfDate\]/);
   assert.match(hub,/const today=asOfDate/);
   assert.match(scenario,/currentBalance:totalBalance,asOfDate,months/);
-  assert.match(scenario,/\[saved,records,totalBalance,asOfDate\]/);
+  // V3 adds a verified read-only simulator callback to the original cache dependencies.
+  assert.match(scenario,/\[saved,records,totalBalance,asOfDate,simulate\]/);
+  assert.match(scenario,/const run=simulate\?\?\(options=>simulateFinanceScenarios\(records,options\)\)/);
   assert.match(dock,/asOfDate=\{asOfDate\} disabled=\{disabled\} dockButton/);
   assert.match(app,/userId=\{user\?\.id\} asOfDate=\{localToday\}/);
 });
