@@ -12,17 +12,17 @@ const btn="min-h-11 rounded-xl border border-slate-300 bg-white px-3 py-2 font-s
 function Value({label,n}){return <div className="rounded-xl bg-slate-50 p-3"><p className="text-xs text-slate-600">{label}</p><b className="break-all">{n===null?"—":v3Money(n)}</b></div>;}
 function Table({headers,rows}){return <div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead><tr>{headers.map((x,i)=><th className="border-b p-2" key={i}>{x}</th>)}</tr></thead><tbody>{rows.map((r,i)=><tr key={i}>{r.map((x,j)=><td key={j} className="border-b border-slate-100 p-2 break-words">{x}</td>)}</tr>)}</tbody></table></div>;}
 function ErrorBox({error}){return <p role="alert" className="rounded-xl bg-red-50 p-3 text-red-900">{error}</p>;}
-export function FinanceV3PeriodCharts({ctx,period}){
+export function FinanceV3PeriodCharts({ctx,period,balanceLimit=1500}){
  const {language}=useFinanceLanguage(),t=(cn,en)=>language==="zh"?cn:en;
  const [selected,setSelected]=useState(null);
  const ratio=useMemo(()=>v3MerchantMethodRatio(ctx,{first:period.first,last:period.last}),[ctx,period.first,period.last]);
- const bars=useMemo(()=>period.daily.map(r=>({date:r.date,dateKey:r.date,day:r.date.slice(5),income:r.incomeMinor/100,expense:r.expenseMinor/100,balanceGreen:r.balanceMinor/100>1500?r.balanceMinor/100:null,balanceRed:r.balanceMinor/100<=1500?r.balanceMinor/100:null})),[period]);
+ const bars=useMemo(()=>period.daily.map(r=>({date:r.date,dateKey:r.date,day:r.date.slice(5),income:r.incomeMinor/100,expense:r.expenseMinor/100,balanceGreen:r.balanceMinor/100>balanceLimit?r.balanceMinor/100:null,balanceRed:r.balanceMinor/100<=balanceLimit?r.balanceMinor/100:null})),[period,balanceLimit]);
  const day=period.daily.find(r=>r.date===selected);
  return <div className="grid gap-3 lg:grid-cols-2">
  <div className={card}><h3 className="font-bold">{t("个人消费分类比例","Personal expense categories")}</h3><FinanceCategoryBubbleChart data={period.personal.categories.map(r=>({name:r.category,value:r.minor/100}))}/></div>
  <div className={card}><h3 className="font-bold">{t("实际商家付款方式比例","Actual merchant payment methods")}</h3><p className="text-xs text-slate-600">{t("仅统计本人支付商家的现金，包含代垫；朋友代付、债务还款、账户转账不计入此比例。","Owner merchant cash only, including advances. Excludes payments by friends, debt settlement and transfers.")}</p><FinanceMethodDonutChart data={ratio.rows.map(r=>({name:r.method,value:r.minor/100}))}/><Value label={t("本人商家付款总额","Owner merchant payments")} n={ratio.totalMinor}/></div>
  <div className={card}><h3 className="font-bold">{t("收支趋势","Income / expense trend")}</h3><div className="h-64"><FinanceNativeChart kind="bars" rows={bars} selectedDate={selected??""} onSelectDate={r=>setSelected(r.date)}/></div></div>
- <div className={card}><h3 className="font-bold">{t("真实账户余额趋势","Actual account balance trend")}</h3><div className="h-64"><FinanceNativeChart kind="balance" rows={bars} selectedDate={selected??""} onSelectDate={r=>setSelected(r.date)}/></div></div>
+ <div className={card}><h3 className="font-bold">{t("真实账户余额趋势","Actual account balance trend")}</h3><div className="h-64"><FinanceNativeChart kind="balance" alertLimit={balanceLimit} rows={bars} selectedDate={selected??""} onSelectDate={r=>setSelected(r.date)}/></div></div>
  {day&&<div className={card+" lg:col-span-2"}><h3 className="font-bold">{day.date}</h3><div className="grid grid-cols-2 gap-2 sm:grid-cols-4"><Value label={t("收入","Income")} n={day.incomeMinor}/><Value label={t("个人消费","Personal expense")} n={day.expenseMinor}/><Value label={t("实际现金变化","Cash change")} n={day.cashMinor}/><Value label={t("实际余额","Actual balance")} n={day.balanceMinor}/></div></div>}
  </div>;
 }
