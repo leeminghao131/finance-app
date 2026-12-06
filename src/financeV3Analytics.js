@@ -65,7 +65,7 @@ export function v3SearchTransactions(ctx,filters={}){
  const f=validateAdvancedFilter(filters),needle=f.keyword.toLocaleLowerCase();
  const activityId=filters.activityId;
  if(activityId!==undefined&&activityId!==null&&!ctx.snapshot.legacy.activities.some(a=>a.id===activityId))throw Error("Unknown Activity filter");
- if(filters.sourceType!==undefined&&!["all","record","split","refund","settlement-adjustment"].includes(filters.sourceType))throw Error("Unknown source filter");
+ if(filters.sourceType!==undefined&&!["all","record","split","refund","settlement-adjustment","fx-confirmation"].includes(filters.sourceType))throw Error("Unknown source filter");
  const splitById=new Map(ctx.snapshot.splits.map(s=>[s.id,s]));
  const rows=ctx.model.personalEntries.filter(r=>r.sourceType==="record").map(r=>({...r,personalMinor:r.minor,merchantMinor:r.kind==="expense"?r.minor:0,methods:r.method?[v3AccountMethod(r.method)]:[],contacts:[]}));
  for(const r of ctx.model.splitTransactions){
@@ -75,6 +75,7 @@ export function v3SearchTransactions(ctx,filters={}){
  }
  for(const r of ctx.model.refundTransactions??[]){const p=ctx.snapshot.refunds.find(x=>x.refundId===r.sourceId)?.payload;if(!p)throw Error("Missing refund authority");rows.push({...r,kind:"expense",personalMinor:r.personalExpenseMinor,merchantMinor:r.merchantPaidMinor,methods:p.method?[v3AccountMethod(p.method)]:[],contacts:[...new Set([p.recipientId,...p.shares.map(s=>s.participantId)].filter(id=>id!=="self"))]});}
  for(const e of ctx.model.personalEntries.filter(e=>e.sourceType==="settlement-adjustment"))rows.push({...e,personalMinor:e.minor,merchantMinor:0,methods:e.method?[v3AccountMethod(e.method)]:[],contacts:[e.contactId]});
+ for(const r of ctx.model.fxConfirmationTransactions??[]){const original=ctx.snapshot.splits.find(s=>s.id===r.originalSplitId);rows.push({...r,kind:"expense",personalMinor:r.personalExpenseMinor,merchantMinor:r.merchantPaidMinor,methods:r.method?[v3AccountMethod(r.method)]:[],contacts:original.payload.participantIds.filter(id=>id!=="self")});}
  const min=f.min===""?null:cents(f.min),max=f.max===""?null:cents(f.max);
  const wantedMethods=f.methods.map(v3AccountMethod);
  const selected=rows.filter(r=>{
@@ -99,9 +100,10 @@ export function v3CalendarMonth(ctx,month){
  const events=financeCalendarEventsForRange({records:legacy.records,transfers:legacy.transfers,claims:legacy.claims,repayments:legacy.repayments,bills:validateBills(settings.recurring_bills??[]),plannedIncomes:settings.forecast_plans??[],first,last,asOfDate});
  const inside=range(first,last),payments=new Map();
  for(const p of ctx.projection.cashMovements)payments.set(p.sourceType+":"+p.sourceId,add(payments.get(p.sourceType+":"+p.sourceId)??0,p.minor));
- for(const s of ctx.model.splitTransactions.filter(inside))events.push({id:s.key,sourceType:"split",sourceId:s.sourceId,date:s.date,kind:"expense",title:s.category,note:s.note,amountSen:s.personalExpenseMinor,cashSen:payments.get("split:"+s.sourceId)??0,planned:false,status:"actual",billMinor:s.billMinor,method:""});
+ for(const s of ctx.model.splitTransactions.filter(inside))events.push({id:s.key,sourceType:"split",sourceId:s.sourceId,date:s.date,kind:"expense",title:s.category,note:s.note,amountSen:s.personalExpenseMinor,cashSen:payments.get("split:"+s.sourceId)??0,estimated:!!s.estimated,planned:false,status:"actual",billMinor:s.billMinor,method:""});
  for(const r of (ctx.model.refundTransactions??[]).filter(inside))events.push({id:r.key,sourceType:"refund",sourceId:r.sourceId,date:r.date,kind:"expense",title:r.category+" · Refund",note:r.note,amountSen:r.personalExpenseMinor,cashSen:payments.get("refund:"+r.sourceId)??0,planned:false,status:"actual",billMinor:r.billMinor,method:r.method??""});
  for(const e of ctx.model.personalEntries.filter(r=>r.sourceType==="settlement-adjustment"&&inside(r)))events.push({id:e.key,sourceType:e.sourceType,sourceId:e.sourceId,date:e.date,kind:e.kind,title:e.category,note:"",amountSen:e.minor,cashSen:0,planned:false,status:"actual",method:e.method??""});
+ for(const r of ctx.model.fxConfirmationTransactions??[]){if(inside({date:r.originalDate})&&r.personalExpenseMinor)events.push({id:r.key+":expense",sourceType:"fx-confirmation",sourceId:r.sourceId,date:r.originalDate,kind:"expense",title:r.category+" · FX adjustment",note:"",amountSen:r.personalExpenseMinor,cashSen:0,planned:false,status:"actual",method:""});if(inside(r))events.push({id:r.key+":cash",sourceType:"fx-confirmation",sourceId:r.sourceId,date:r.date,kind:"fx-confirmation",title:"FX debit confirmation",note:"",amountSen:Math.abs(r.merchantPaidMinor),cashSen:-r.merchantPaidMinor,planned:false,status:"actual",method:r.method??""});}
  for(const e of ctx.model.debt.history.filter(inside))events.push({id:"debt-event:"+e.id,sourceType:"debt-event",sourceId:e.id,date:e.date,kind:"debt-"+e.kind,title:ctx.names.get(e.contactId)??"",note:"",amountSen:Math.abs(e.cashMinor),cashSen:e.cashMinor,planned:false,status:"actual",method:e.method??""});
  if(new Set(events.map(e=>e.id)).size!==events.length)throw Error("Duplicate calendar event");
  events.sort((a,b)=>cmp(a.date,b.date)||cmp(a.id,b.id));
