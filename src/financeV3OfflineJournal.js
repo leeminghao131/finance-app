@@ -143,3 +143,21 @@ export function inspectV3OfflineQueue(journal){
  failedCount:outstanding.filter(o=>o.status==="failed").length,conflictCount:outstanding.filter(o=>o.status==="conflict").length,
  awaitingSnapshotCount:outstanding.filter(o=>o.status==="synced").length,hasUnconfirmed:outstanding.length>0};
 }
+
+// Storage guard: ordinary saves cannot discard immutable confirmed or pending
+// history. A future explicit, separately authorized discard/export workflow is
+// required to purge local operations, including logout and cache cleanup.
+export function assertV3OfflineJournalTransition(before,after){
+ const ownerId=before?.ownerId;
+ validateV3OfflineJournal(before,ownerId);validateV3OfflineJournal(after,ownerId);
+ const old=verifySnapshot(before.confirmedSnapshot,ownerId),next=verifySnapshot(after.confirmedSnapshot,ownerId);
+ for(const [id,row] of old)if(!next.has(id)||!same(next.get(id),row))throw Error("Confirmed immutable history regressed");
+ if(after.operations.length<before.operations.length)throw Error("Offline operation history cannot be discarded");
+ const fields=o=>({ownerId:o.ownerId,id:o.id,kind:o.kind,intent:o.intent,fingerprint:o.fingerprint,dependencies:o.dependencies});
+ for(let i=0;i<before.operations.length;i++){
+  const a=before.operations[i],b=after.operations[i];
+  if(!same(fields(a),fields(b))||b.attempts<a.attempts)throw Error("Frozen offline operation changed");
+  if(a.status==="synced"&&(b.status!=="synced"||!same(a.receipt,b.receipt)))throw Error("Committed receipt cannot regress");
+ }
+ return after;
+}
