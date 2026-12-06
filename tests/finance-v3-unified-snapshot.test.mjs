@@ -12,7 +12,7 @@ function split(){
  funding:[{paymentId:uid(13),participantId:"self",minor:6000},{paymentId:uid(13),participantId:friend,minor:14000}]};
  return {sourceType:"split",ownerId,id:payload.splitId,operationId:uid(12),date,version:1,payload,computed:previewV3Split(payload)};
 }
-const base=()=>({ownerId,asOfDate:date,verifyOwner:async()=>{},readLegacy:async()=>legacy(),readSplits:async()=>[split()]});
+const base=()=>({ownerId,asOfDate:date,verifyOwner:async()=>{},readLegacy:async()=>legacy(),readSplits:async()=>[split()],readDebtEvents:async()=>[]});
 test("unified V3 reads keep legacy and split authorities separate, without double counting",async()=>{
  const old=legacy(),splits=[split()],before=JSON.stringify({old,splits});
  const result=await readStableV3UnifiedSnapshot({...base(),readLegacy:async()=>old,readSplits:async()=>splits});
@@ -58,4 +58,18 @@ test("unified V3 wrapper fails closed outside TEST without issuing reads",async(
  const client={supabaseUrl:"https://example.invalid",auth:{getUser:async()=>{called=true;throw Error("must not call");}}};
  await assert.rejects(fetchV3UnifiedSnapshotTest(client,{target:"production",ownerId,asOfDate:date}),/TEST only/);
  assert.equal(called,false);
+});
+
+const event=()=>({id:uid(70),operationId:uid(71),sequence:1,ownerId,contactId:friend,date,currency:"MYR",kind:"settlement",direction:"receivable",method:"BANK",cashMinor:5000,allocations:[{debtKey:"split:"+uid(11)+":debt:"+friend+":receivable",minor:5000,expectedVersion:1}],allowCrossActivity:false,reversesEventId:null});
+test("V3 unified snapshot verifies settlement history and retries all three sources when debt changes",async()=>{
+ let reads=0,oldReads=0,splitReads=0;
+ const result=await readStableV3UnifiedSnapshot({...base(),readLegacy:async()=>{oldReads++;return legacy();},readSplits:async()=>{splitReads++;return [split()];},readDebtEvents:async()=>++reads===1?[]:[event()]});
+ assert.equal(reads,4);assert.equal(oldReads,4);assert.equal(splitReads,4);
+ assert.equal(result.debt.obligations[0].outstandingMinor,9000);assert.equal(result.debt.cashMovements[0].minor,5000);
+});
+test("V3 unified snapshot never silently substitutes empty settlement history",async()=>{
+ await assert.rejects(readStableV3UnifiedSnapshot({...base(),readDebtEvents:undefined}),/history reader required/);
+ await assert.rejects(readStableV3UnifiedSnapshot({...base(),readDebtEvents:async()=>undefined}),/history required/);
+ await assert.rejects(readStableV3UnifiedSnapshot({...base(),readSplits:async()=>[],readDebtEvents:async()=>[event()]}),/scope/);
+ await assert.rejects(readStableV3UnifiedSnapshot({...base(),readDebtEvents:async()=>[{...event(),sequence:2}]}),/sequence/);
 });
