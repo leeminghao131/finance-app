@@ -39,7 +39,7 @@ export function summarizeV3PersonalEntries(entries,{ownerId,first,last,activityI
  if(activityId!=null)v3Uuid(activityId,"Activity ID");
  let incomeMinor=0,expenseMinor=0,count=0;const categories=new Map(),daily=new Map(),keys=new Set();
  for(const r of entries){
-  if(r.ownerId!==ownerId||!["record","split","refund"].includes(r.sourceType)||!["income","expense"].includes(r.kind)||!Number.isSafeInteger(r.minor)||(r.sourceType==="refund"?r.kind!=="expense"||r.minor>=0:r.minor<=0)||typeof r.key!=="string"||!r.key||keys.has(r.key))throw Error("Invalid or duplicate personal entry");
+  if(r.ownerId!==ownerId||!["record","split","refund","settlement-adjustment"].includes(r.sourceType)||!["income","expense"].includes(r.kind)||!Number.isSafeInteger(r.minor)||(r.sourceType==="refund"?r.kind!=="expense"||r.minor>=0:r.sourceType==="settlement-adjustment"?r.minor===0:r.minor<=0)||typeof r.key!=="string"||!r.key||keys.has(r.key))throw Error("Invalid or duplicate personal entry");
   keys.add(r.key);requireCalendarDate(r.date);
   if(r.date<first||r.date>last||(activityId!=null&&r.activityId!==activityId))continue;
   count++;
@@ -77,7 +77,7 @@ export function buildV3ReadModel({snapshot,ownerId,asOfDate,accountMethods,openi
  const notificationState=snapshot.notificationAuthority===1?projectV3DebtStates(rawDebt.obligations,snapshot.debtStates,ownerId):null;
  const debt=notificationState?{...rawDebt,obligations:notificationState.obligations}:rawDebt;
  const debtSummary=summarizeV3Debts(debt.obligations,{ownerId,asOfDate});
- const personalEntries=[...readLegacyPersonal(legacy,ownerId,asOfDate),...projection.personalEntries];
+ const personalEntries=[...readLegacyPersonal(legacy,ownerId,asOfDate),...projection.personalEntries,...debt.personalEntries];
  const first=personalEntries.reduce((earliest,e)=>e.date<earliest?e.date:earliest,asOfDate);
  const personal=summarizeV3PersonalEntries(personalEntries,{ownerId,first,last:asOfDate});
  const claimMovements=claimCashMovements(legacy.claims,legacy.repayments);
@@ -93,7 +93,7 @@ export function buildV3ReadModel({snapshot,ownerId,asOfDate,accountMethods,openi
  const claimCashMinor=claimCashSenUntil(claimMovements,asOfDate);
  const totalBalanceMinor=[cents(openingTotal(openingBalances)),legacyIncome,-legacyExpense,claimCashMinor,merchantCashMinor,settlementCashMinor].reduce((s,n)=>safe(s+n,"Cash balance"),0);
  if(sum(accounts,a=>cents(a.balance))!==totalBalanceMinor)throw Error("Account and aggregate cash totals disagree");
- const splitExpense=sum(projection.personalEntries,e=>e.minor);
+ const splitExpense=sum(projection.personalEntries,e=>e.minor)+sum(debt.personalEntries,e=>e.kind==="expense"?e.minor:-e.minor);
  if(safe(-merchantCashMinor-settlementCashMinor,"Split actual outflow")!==safe(splitExpense+debtSummary.receivableMinor-debtSummary.payableMinor,"Split conservation"))throw Error("Split/debt conservation failure");
  const notifications=projectV3DebtNotifications(debt.obligations,{ownerId,asOfDate,readRevisions:notificationState?.readRevisions??readRevisions});
  return {ownerId,asOfDate,personalEntries,personal,accounts,totalBalanceMinor,merchantCashMinor,settlementCashMinor,claimCashMinor,
