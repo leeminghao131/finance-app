@@ -15,7 +15,7 @@ import {replayV3DebtEvents} from "./financeV3DebtProjection.js";
 import {validateV3DebtEventEnvelope} from "./financeV3DebtService.js";
 import {fingerprintV3Command,verifyV3CreateReceipt} from "./financeV3SplitCommand.js";
 import {verifyV3FxSplitPayload} from "./financeV3FxSplit.js";
-import {validateV3FxConfirmation,verifyV3FxConfirmationReceipt,verifyV3FxConfirmationHistory,computeV3FxConfirmation} from "./financeV3FxConfirmation.js";
+import {validateV3FxConfirmation,verifyV3FxConfirmationReceipt,verifyV3FxConfirmationHistory,computeV3FxConfirmation,v3FxIntentContext} from "./financeV3FxConfirmation.js";
 const STATES=["draft","pending","syncing","synced","failed","conflict","abandoned"];
 const MAX_OPS=10000;
 const ERRORS=["transport","conflict","server-rejected","receipt-unverified","lease-expired"];
@@ -138,7 +138,7 @@ export function validateV3OfflineJournal(journal,ownerId){
   const entity=op.kind==="split.create"?"split:"+op.intent.splitId:op.kind==="debt.append"?"debt:"+op.intent.id:op.kind.startsWith("activity.")?"activity:"+op.intent.activityId+":"+op.intent.expectedVersion:op.kind==="fx.confirm"?"fx:"+op.intent.splitId+":"+op.intent.paymentId:op.kind==="refund.create"?"refund:"+op.intent.splitId+":"+op.intent.expectedVersion:V3_LEGACY_KINDS.includes(op.kind)?op.kind.split(".")[0]+":"+(op.intent.entityId??op.id)+":"+op.intent.expectedVersion:V3_SETTINGS_KINDS.includes(op.kind)?"settings:"+(op.intent.month??"global")+":"+op.intent.expectedVersion:"reminder:"+op.intent.debtKey+":"+op.intent.expectedVersion;
   if(seen.has(op.id)||(op.status!=="abandoned"&&entities.has(entity)))throw Error("Duplicate offline operation or entity");
   for(const id of op.dependencies)if(!seen.has(id)&&!confirmed.has(id))throw Error("Missing or forward dependency");
-  if(op.kind==="fx.confirm"){const snapshot=journal.confirmedSnapshot;if(snapshot.fxConfirmationAuthority!==1)throw Error("Missing confirmed FX authority");const context={ownerId,splits:snapshot.splits,asOfDate:snapshot.asOfDate};computeV3FxConfirmation(op.intent,context.splits.find(s=>s.id===op.intent.splitId),context.asOfDate);if(op.status==="synced")verifyV3FxConfirmationReceipt(op.intent,op.receipt,context);}
+  if(op.kind==="fx.confirm"){const snapshot=journal.confirmedSnapshot;if(snapshot.fxConfirmationAuthority!==1)throw Error("Missing confirmed FX authority");const context=v3FxIntentContext(snapshot,op.intent);computeV3FxConfirmation(op.intent,context.splits.find(s=>s.id===op.intent.splitId),context.asOfDate);if(op.status==="synced")verifyV3FxConfirmationReceipt(op.intent,op.receipt,context);}
   if(op.status==="synced"&&op.kind.startsWith("activity."))verifyV3ActivityReceipt(op.intent,op.receipt,{ownerId,contacts:journal.confirmedSnapshot.contacts});
   const saved=confirmed.get(op.id);
   if(saved&&(saved.kind!==op.kind||!same(saved.intent,op.intent)))throw Error("Cloud operation differs from frozen intent");
@@ -196,7 +196,7 @@ export async function confirmV3OfflineOperation(journal,{id,leaseId,receipt,cryp
   const verified=await verifyV3CreateReceipt({operationId:op.id,payload:op.intent},r,cryptoProvider);
   if(verified.fingerprint!==op.fingerprint)throw Error("Frozen split receipt mismatch");
  }else if(op.kind.startsWith("activity."))verifyV3ActivityReceipt(op.intent,r,{ownerId:j.ownerId,contacts:j.confirmedSnapshot.contacts});
- else if(op.kind==="fx.confirm")verifyV3FxConfirmationReceipt(op.intent,r,{ownerId:j.ownerId,splits:j.confirmedSnapshot.splits,asOfDate:j.confirmedSnapshot.asOfDate});
+ else if(op.kind==="fx.confirm")verifyV3FxConfirmationReceipt(op.intent,r,v3FxIntentContext(j.confirmedSnapshot,op.intent));
  else if(op.kind==="refund.create")verifyV3RefundReceipt(op.intent,r,j.ownerId);
  else if(V3_LEGACY_KINDS.includes(op.kind))verifyV3LegacyReceipt(op.intent,r,j.ownerId);
  else if(V3_SETTINGS_KINDS.includes(op.kind))verifyV3SettingsReceipt(op.intent,r,j.ownerId);
