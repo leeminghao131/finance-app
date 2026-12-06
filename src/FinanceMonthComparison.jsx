@@ -47,7 +47,7 @@ export default function FinanceMonthComparison({records=[],asOfDate=localDateMY(
         {[
           ["Income",value.first.income,value.second.income,value.changes.income],
           ["Expense",value.first.expense,value.second.expense,value.changes.expense],
-          ["Net cash flow",value.first.net,value.second.net,value.changes.net],
+          [compareMonths?"Personal net income":"Net cash flow",value.first.net,value.second.net,value.changes.net],
         ].map(([name,a,b,change])=><div key={name} className="rounded-xl bg-slate-50 p-3 ring-1 ring-slate-100">
           <p className="text-sm font-semibold text-slate-700">{name}</p>
           <p className="mt-2 text-xs text-slate-500">{firstMonth}: <b className="text-slate-800">{money(a)}</b></p>
