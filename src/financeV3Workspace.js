@@ -7,6 +7,7 @@ import {FINANCE_TEST_PROJECT_URL} from "./financeSupabaseTarget.js";
 import {projectV3Splits,summarizeV3Projection} from "./financeV3LedgerProjection.js";
 import {replayV3DebtEvents,projectV3DebtNotifications} from "./financeV3DebtProjection.js";
 import {projectV3DebtStates} from "./financeV3DebtState.js";
+import {canStageIndependentV3Creates,isV3IndependentCreate} from "./financeV3PendingCreates.js";
 const canonical=v=>v===null||typeof v!=="object"?JSON.stringify(v):Array.isArray(v)?"["+v.map(canonical).join(",")+"]":"{"+Object.keys(v).sort().map(k=>JSON.stringify(k)+":"+canonical(v[k])).join(",")+"}";
 // Decrypt only within a live, owner-bound local lease. Derived fields are
 // rebuilt from the same confirmed financial authorities, never cached guesses.
@@ -59,13 +60,14 @@ export function createV3Workspace({client,target,ownerId,store,cryptoProvider,ow
  async function update(snapshot){return serial(async()=>inspectV3OfflineQueue((await reconcile(snapshot)).journal));}
  // The caller uses the exact preview command. A different operation is blocked
  // while anything is unresolved, including a verified ACK not yet in snapshot.
- async function queueOperation(state,{kind,id,intent}){
+ async function queueOperation(state,{kind,id,intent},offline=false){
    const prior=state.journal.operations.find(o=>o.id===id);
    if(prior){
     if(prior.kind!==kind||canonical(prior.intent)!==canonical(intent)||prior.status==="abandoned")throw Error("Frozen operation cannot be changed or replayed after abandonment");
     return inspectV3OfflineQueue(state.journal);
    }
-   if(inspectV3OfflineQueue(state.journal).hasUnconfirmed)throw Error("Resolve the existing pending operation before starting another");
+   const queue=inspectV3OfflineQueue(state.journal);
+   if(queue.hasUnconfirmed&&!(offline&&isV3IndependentCreate(kind)&&canStageIndependentV3Creates(queue)))throw Error("Resolve the existing pending operation before starting another");
    const next=await enqueueV3OfflineOperation(state.journal,{kind,id,intent,cryptoProvider});ensure();
    const saved=await session.save(next,state.revision);return inspectV3OfflineQueue(saved.journal);
  }
@@ -75,7 +77,7 @@ export function createV3Workspace({client,target,ownerId,store,cryptoProvider,ow
  // Offline enqueue never renews the online lease or marks the snapshot synced.
  // The exact command is persisted only in the owner-bound encrypted vault.
  async function enqueueOffline({kind,id,intent}){
-  return serial(async()=>{open();const state=await session.read();return queueOperation(state,{kind,id,intent});});
+  return serial(async()=>{open();const state=await session.read();return queueOperation(state,{kind,id,intent},true);});
  }
  async function sync(){return serial(async()=>{open();await verify(ownerId);return syncV3OfflineStepTest({client,target,ownerId,session,cryptoProvider,now});});}
  async function retryFailed(id){return serial(async()=>{open();const state=await session.read();const next=retryV3FailedOperation(state.journal,id);ensure();const saved=await session.save(next,state.revision);return inspectV3OfflineQueue(saved.journal);});}
