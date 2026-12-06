@@ -11,7 +11,7 @@ import {projectV3Splits} from "./financeV3LedgerProjection.js";
 import {replayV3DebtEvents} from "./financeV3DebtProjection.js";
 import {validateV3DebtEventEnvelope} from "./financeV3DebtService.js";
 import {fingerprintV3Command,verifyV3CreateReceipt} from "./financeV3SplitCommand.js";
-const STATES=["draft","pending","syncing","synced","failed","conflict"];
+const STATES=["draft","pending","syncing","synced","failed","conflict","abandoned"];
 const MAX_OPS=10000;
 const ERRORS=["transport","conflict","server-rejected","receipt-unverified","lease-expired"];
 function canonical(v){
@@ -78,6 +78,9 @@ function validateOperation(op,ownerId){
   if(validateV3DebtStateCommand(op.intent,ownerId).operationId!==op.id||op.fingerprint!==null)throw Error("Invalid frozen reminder intent");
  }else throw Error("Offline operation kind not implemented");
  if(op.lastError!==null&&!ERRORS.includes(op.lastError))throw Error("Invalid offline failure reason");
+ if(op.status==="abandoned"){
+  if(!op.resolution||op.resolution.choice!=="keep-cloud"||!["failed","conflict"].includes(op.resolution.previousStatus)||!Number.isSafeInteger(op.resolution.verifiedAt)||op.resolution.verifiedAt<=0||op.lastError===null)throw Error("Invalid explicit conflict resolution");
+ }else if(op.resolution!==undefined)throw Error("Unexpected offline conflict resolution");
  if(op.status==="syncing"){v3Uuid(op.leaseId,"sync lease ID");if(!Number.isSafeInteger(op.leaseExpiresAt)||op.leaseExpiresAt<=0)throw Error("Invalid sync lease");}
  else if(op.leaseId!==null||op.leaseExpiresAt!==null)throw Error("Unexpected sync lease");
  if(op.status==="synced"){
@@ -97,12 +100,13 @@ export function validateV3OfflineJournal(journal,ownerId){
  for(const op of journal.operations){
   validateOperation(op,ownerId);
   const entity=op.kind==="split.create"?"split:"+op.intent.splitId:op.kind==="debt.append"?"debt:"+op.intent.id:op.kind.startsWith("activity.")?"activity:"+op.intent.activityId+":"+op.intent.expectedVersion:"reminder:"+op.intent.debtKey+":"+op.intent.expectedVersion;
-  if(seen.has(op.id)||entities.has(entity))throw Error("Duplicate offline operation or entity");
+  if(seen.has(op.id)||(op.status!=="abandoned"&&entities.has(entity)))throw Error("Duplicate offline operation or entity");
   for(const id of op.dependencies)if(!seen.has(id)&&!confirmed.has(id))throw Error("Missing or forward dependency");
   if(op.status==="synced"&&op.kind.startsWith("activity."))verifyV3ActivityReceipt(op.intent,op.receipt,{ownerId,contacts:journal.confirmedSnapshot.contacts});
   const saved=confirmed.get(op.id);
   if(saved&&(saved.kind!==op.kind||!same(saved.intent,op.intent)))throw Error("Cloud operation differs from frozen intent");
-  seen.set(op.id,op);entities.add(entity);
+  if(saved&&op.status==="abandoned")throw Error("Previously abandoned operation appeared in cloud; verify before continuing");
+  seen.set(op.id,op);if(op.status!=="abandoned")entities.add(entity);
  }
  canonical(journal);
  return journal;
@@ -171,6 +175,18 @@ export function retryV3FailedOperation(journal,id){
  if(!op||op.status!=="failed")throw Error("Only failed operations may retry; conflicts require explicit resolution");
  op.status="pending";op.lastError=null;return validateV3OfflineJournal(j,j.ownerId);
 }
+// A rejected/conflicting exact command may be abandoned only by an explicit
+// keep-cloud decision after a fresh verified snapshot. Preserve the full intent,
+// error and audit history. Never abandon an uncertain network/ACK outcome.
+export function abandonV3RejectedOperation(journal,{id,verifiedSnapshot,verifiedAt,confirmKeepCloud}){
+ if(confirmKeepCloud!==true||!Number.isSafeInteger(verifiedAt)||verifiedAt<=0)throw Error("Explicit keep-cloud confirmation required");
+ const j=reconcileV3OfflineSnapshot(journal,verifiedSnapshot,{syncedAt:verifiedAt});
+ const op=j.operations.find(o=>o.id===id);
+ if(!op||!["failed","conflict"].includes(op.status)||verifySnapshot(j.confirmedSnapshot,j.ownerId).has(id))throw Error("Only an uncommitted rejected operation can be abandoned");
+ if(j.operations.some(o=>o.status!=="abandoned"&&o.dependencies.includes(id)))throw Error("Dependent operations must be resolved first");
+ op.resolution={choice:"keep-cloud",previousStatus:op.status,verifiedAt};op.status="abandoned";
+ return validateV3OfflineJournal(j,j.ownerId);
+}
 // Snapshot replacement is explicit and must come from verified online readers.
 // Never quietly discard a confirmed immutable operation or mismatching intent.
 function verifyReceiptProgress(before,after){
@@ -191,10 +207,10 @@ export function reconcileV3OfflineSnapshot(journal,confirmedSnapshot,{syncedAt=n
 }
 export function inspectV3OfflineQueue(journal){
  const j=validateV3OfflineJournal(journal,journal.ownerId),confirmed=verifySnapshot(j.confirmedSnapshot,j.ownerId);
- const outstanding=j.operations.filter(o=>!confirmed.has(o.id));
+ const outstanding=j.operations.filter(o=>!confirmed.has(o.id)&&o.status!=="abandoned");
  return {lastSyncAt:j.lastSyncAt,outstanding:outstanding.map(o=>structuredClone(o)),pendingCount:outstanding.filter(o=>o.status==="pending"||o.status==="syncing").length,
  failedCount:outstanding.filter(o=>o.status==="failed").length,conflictCount:outstanding.filter(o=>o.status==="conflict").length,
- awaitingSnapshotCount:outstanding.filter(o=>o.status==="synced").length,hasUnconfirmed:outstanding.length>0};
+ awaitingSnapshotCount:outstanding.filter(o=>o.status==="synced").length,abandonedCount:j.operations.filter(o=>o.status==="abandoned").length,hasUnconfirmed:outstanding.length>0};
 }
 
 // Storage guard: ordinary saves cannot discard immutable confirmed or pending
@@ -215,6 +231,8 @@ export function assertV3OfflineJournalTransition(before,after){
   const a=before.operations[i],b=after.operations[i];
   if(!same(fields(a),fields(b))||b.attempts<a.attempts)throw Error("Frozen offline operation changed");
   if(a.status==="synced"&&(b.status!=="synced"||!same(a.receipt,b.receipt)))throw Error("Committed receipt cannot regress");
+  if(a.status==="abandoned"&&(b.status!=="abandoned"||!same(a.resolution,b.resolution)||a.lastError!==b.lastError))throw Error("Resolved rejected history cannot regress");
+  if(a.status!=="abandoned"&&b.status==="abandoned"&&(!["failed","conflict"].includes(a.status)||b.resolution.previousStatus!==a.status||b.lastError!==a.lastError||next.has(b.id)||b.resolution.verifiedAt!==after.lastSyncAt))throw Error("Unsafe conflict resolution");
  }
  return after;
 }
