@@ -70,6 +70,8 @@ export function buildV3ActivityReport(ctx,activityId){
  const a=ctx.snapshot.legacy.activities.find(x=>x.id===activityId&&x.userId===ctx.model.ownerId);
  if(!a)throw Error("Unknown owner Activity");
  const entries=ctx.model.personalEntries.filter(e=>e.activityId===activityId&&e.kind==="expense");
+ const adjustments=entries.filter(e=>e.sourceType==="settlement-adjustment");
+ const adjustmentExpenseMinor=sum(adjustments,e=>e.minor);
  const splitTransactions=ctx.model.splitTransactions.filter(r=>r.activityId===activityId);
  const refundTransactions=(ctx.model.refundTransactions??[]).filter(r=>r.activityId===activityId);
  const ordinary=entries.filter(r=>r.sourceType==="record");
@@ -85,7 +87,7 @@ export function buildV3ActivityReport(ctx,activityId){
  const currencies=new Map();
  for(const r of ordinary){const code=r.foreignCurrency??"MYR";currencies.set(code,add(currencies.get(code)??0,r.minor));}
  for(const r of [...splitTransactions,...refundTransactions])currencies.set("MYR",add(currencies.get("MYR")??0,r.personalExpenseMinor));
- return {activity:a,personal,entries,splitTransactions,refundTransactions,obligations,billMinor,merchantPaidMinor,otherShareMinor:billMinor-personal.expenseMinor,
+ return {activity:a,personal,entries,splitTransactions,refundTransactions,obligations,billMinor,merchantPaidMinor,otherShareMinor:billMinor-personal.expenseMinor+adjustmentExpenseMinor,adjustmentExpenseMinor,
   receivableMinor,payableMinor,netDebtMinor:receivableMinor-payableMinor,budgetMinor,remainingMinor:budgetMinor===null?null:budgetMinor-personal.expenseMinor,
   currencies:[...currencies].map(([currency,personalMinor])=>({currency,personalMinor}))};
 }
@@ -105,6 +107,11 @@ export function buildV3ContactSettlementReport(ctx,{contactId,first,last,activit
  const selectedKeys=new Set(selected.map(d=>d.key));
  const splitMap=new Map(ctx.snapshot.splits.map(r=>[r.id,r]));
  const rows=selected.map(d=>{
+  if(d.sourceType==="overpayment"){
+   const event=ctx.model.debt.history.find(e=>e.id===d.sourceId&&e.contactId===contactId);
+   if(!event?.excess)throw Error("Missing original excess settlement");
+   return {key:d.key,date:d.date,activity:ctx.snapshot.legacy.activities.find(x=>x.id===d.activityId)?.title??"",category:event.excess.disposition==="credit"?"预付款":"待退还超额款",sourceType:d.sourceType,billMinor:0,contactShareMinor:0,direction:d.direction,originalMinor:d.originalMinor,repaidMinor:d.cancelled?0:d.originalMinor-d.outstandingMinor,outstandingMinor:d.outstandingMinor,currency:d.currency,disposition:event.excess.disposition,cancelled:!!d.cancelled};
+  }
   const refund=d.sourceType==="refund"?ctx.snapshot.refunds?.find(r=>r.refundId===d.sourceId):null;
   const split=splitMap.get(refund?.payload.splitId??d.sourceId);
   if(!split)throw Error("Missing original bill");
@@ -162,7 +169,7 @@ export function v3ActivityReportTable(ctx,{activityId,first,last,zh=false}){
  const t=(cn,en)=>zh?cn:en,inRange=range(ctx,{first,last}),all=buildV3ActivityReport(ctx,activityId);
  const entries=all.entries.filter(inRange),splitTransactions=all.splitTransactions.filter(inRange),refundTransactions=all.refundTransactions.filter(inRange),ordinary=entries.filter(e=>e.sourceType==="record");
  const obligations=all.obligations.filter(inRange),keys=new Set(obligations.map(d=>d.key)),debtByKey=new Map(obligations.map(d=>[d.key,d]));
- const personalMinor=sum(entries,r=>r.minor),ordinaryMinor=sum(ordinary,r=>r.minor);
+ const personalMinor=sum(entries,r=>r.minor),ordinaryMinor=sum(ordinary,r=>r.minor),adjustmentMinor=sum(entries.filter(r=>r.sourceType==="settlement-adjustment"),r=>r.minor);
  const billMinor=add(ordinaryMinor,sum([...splitTransactions,...refundTransactions],r=>r.billMinor));
  const merchantMinor=add(ordinaryMinor,sum([...splitTransactions,...refundTransactions],r=>r.merchantPaidMinor));
  const recv=sum(obligations.filter(d=>d.direction==="receivable"),d=>d.outstandingMinor),pay=sum(obligations.filter(d=>d.direction==="payable"),d=>d.outstandingMinor);
@@ -174,12 +181,12 @@ export function v3ActivityReportTable(ctx,{activityId,first,last,zh=false}){
  return [[t("活动结算报告","Activity settlement report"),all.activity.title],
   [t("原始消费范围","Original expense range"),first,last],[t("结算截至","Settlements through"),ctx.model.asOfDate],
   [t("期间个人消费 MYR","Period personal expense MYR"),personalMinor/100,t("相关账单 MYR","Related recorded bills MYR"),billMinor/100],
-  [t("本人商家付款 MYR","Owner merchant payments MYR"),merchantMinor/100,t("其他参与者份额 MYR","Other recorded shares MYR"),(billMinor-personalMinor)/100],
+  [t("本人商家付款 MYR","Owner merchant payments MYR"),merchantMinor/100,t("其他参与者份额 MYR","Other recorded shares MYR"),(billMinor-personalMinor+adjustmentMinor)/100],
   [t("该范围应收 MYR","Receivable MYR"),recv/100,t("该范围应付 MYR","Payable MYR"),pay/100],[],
   [t("全活动个人预算 MYR","Full Activity personal budget MYR"),all.budgetMinor===null?"":all.budgetMinor/100,t("全活动剩余预算 MYR","Full Activity budget remaining MYR"),all.remainingMinor===null?"":all.remainingMinor/100],[],
   [t("日期","Date"),t("分类","Category"),t("来源","Source"),t("账单 MYR","Bill MYR"),t("个人消费 MYR","Personal expense MYR"),t("本人商家付款 MYR","Owner merchant MYR")],
   ...ordinary.map(r=>[r.date,r.category,"record",r.minor/100,r.minor/100,r.minor/100]),
-  ...[...splitTransactions,...refundTransactions].map(r=>[r.date,r.category,r.sourceType,r.billMinor/100,r.personalExpenseMinor/100,r.merchantPaidMinor/100]),[],
+  ...[...splitTransactions,...refundTransactions].map(r=>[r.date,r.category,r.sourceType,r.billMinor/100,r.personalExpenseMinor/100,r.merchantPaidMinor/100]),...entries.filter(e=>e.sourceType==="settlement-adjustment").map(e=>[e.date,e.category,e.sourceType,0,e.minor/100,0]),[],
   [t("联系人","Contact"),t("消费日期","Original date"),t("方向","Direction"),t("原债务 MYR","Original MYR"),t("已偿还 MYR","Repaid MYR"),t("剩余 MYR","Outstanding MYR")],
   ...obligations.map(d=>[ctx.names.get(d.contactId)??"",d.date,d.direction,d.originalMinor/100,(d.originalMinor-d.outstandingMinor)/100,d.outstandingMinor/100]),[],
   [t("结算日期","Settlement date"),t("联系人","Contact"),t("操作","Operation"),t("方向","Direction"),t("金额 MYR","Amount MYR"),t("原始消费日期","Original date")],...settlements];
