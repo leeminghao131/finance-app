@@ -1,7 +1,7 @@
 // Read-only presentation utilities. Never generate fake legacy records or write money.
 import {calendarMonthEnd,requireCalendarDate,previousCalendarDays} from "./financeCalendar.js";
 import {summarizeV3PersonalEntries} from "./financeV3ReadModel.js";
-import {financeWrapped} from "./financeStage1Analytics.js";
+import {financeWrapped,cents} from "./financeStage1Analytics.js";
 import {v3BudgetForMonth,v3MerchantMethodRatio} from "./financeV3Analytics.js";
 export function v3LegacyRange(mode,{today,month,year,first,last}){
  requireCalendarDate(today);
@@ -86,4 +86,17 @@ export function buildV3Wrapped(ctx,{mode,month,quarterStart,year,selectedActivit
  const entries=[];
  for(let i=0;i<months;i++){const m=shift(first.slice(0,7),i),b=v3BudgetForMonth(ctx,m);if(b.source==="missing"){missingMonths++;continue;}if(b.source==="saved")savedMonths++;else templateMonths++;total=sum(total,b.budgetTotalMinor);spent=sum(spent,b.trackedMinor);entries.push({month:m,fromSavedSnapshot:b.source==="saved",amount:rm(b.budgetTotalMinor)});}
  return {...base,current,previous,budget:{available:savedMonths+templateMonths>0,total:rm(total),spent:rm(spent),remaining:rm(sum(total,-spent)),usage:total?Math.round(spent/total*1000)/10:null,savedMonths,templateMonths,missingMonths,entries},changes:{income:rm(Math.round(current.income*100)-Math.round(previous.income*100)),expense:rm(Math.round(current.expense*100)-Math.round(previous.expense*100)),net:rm(Math.round(current.net*100)-Math.round(previous.net*100))},daysWithRecords:current.trend.length,disclaimer:"Confirmed personal ledger; merchant payments shown separately from personal consumption."};
+}
+
+/** Original 90-day simulation, using the typed personal ledger. */
+export function simulateV3PersonalScenario(ctx,{months=12,incomeDelta="",spendingDelta=""}={}){
+ const asOfDate=ctx.model.asOfDate,first=previousCalendarDays(90,asOfDate),n=Number(months);
+ if(![3,6,12,24].includes(n))throw Error("Choose 3, 6, 12 or 24 months.");
+ const p=summarizeV3PersonalEntries(ctx.model.personalEntries,{ownerId:ctx.model.ownerId,first,last:asOfDate});
+ const income=Math.round(p.incomeMinor/3),expense=Math.round(p.expenseMinor/3);
+ const start=ctx.model.totalBalanceMinor,change=sum(cents(incomeDelta||0),-cents(spendingDelta||0));
+ if(!Number.isSafeInteger(start))throw Error("Invalid confirmed MYR balance");
+ const net=sum(income,-expense),adjusted=sum(net,change);
+ const series=delta=>Array.from({length:n+1},(_,month)=>({month,balance:rm(sum(start,delta*month))}));
+ return {baseline:series(net),scenario:series(adjusted),startingBalance:rm(start),historicalDays:90,historicIncome:rm(income),historicExpense:rm(expense),monthlyImprovement:rm(change),finalDifference:rm(sum(0,change*n)),sampleRecords:p.count,estimated:true,disclaimer:"Illustrative MYR projection from the last 90 days of confirmed personal consumption and income. No future debt settlements, FX wallet exchanges or other cash movements assumed."};
 }

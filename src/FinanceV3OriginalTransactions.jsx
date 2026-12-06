@@ -1,6 +1,6 @@
 // TEST-only original-entity editor. All writes use frozen encrypted commands;
 // no direct Supabase table writes and no synthetic legacy IDs.
-import React,{useMemo,useRef,useState} from "react";
+import React,{useEffect,useMemo,useRef,useState} from "react";
 import {useFinanceLanguage,localizedFinanceConfirm} from "./FinanceLanguageLayer.jsx";
 import {builtInFinanceCategory} from "./financeLanguage.js";
 import {buildV3LegacyOperation} from "./financeV3LegacyService.js";
@@ -16,7 +16,7 @@ const btn="min-h-11 rounded-xl border border-slate-300 bg-white px-3 py-2 text-s
 const baseMethods=["TNG","CASH","BANK","GRAB PAY"],baseExpense=["饮食","教育","住房","日用","交通","娱乐","运动","医疗","美容"],baseIncome=["Salary","Allowance","Part-time","Gift","Others"];
 const strings=v=>Array.isArray(v)?v.filter(s=>typeof s==="string"&&s.trim()===s&&s.length):[];
 const unique=(...items)=>[...new Set(items.flat().filter(Boolean))];
-export function OriginalEditor({opening,onSubmit,onClose,disabled}){
+export function OriginalEditor({opening,onSubmit,onClose,disabled,requestedType}){
  const {language}=useFinanceLanguage(),t=(cn,en)=>language==="zh"?cn:en;
  const {snapshot,source,action,row}=opening,options=snapshot.legacy.settingsRow?.custom_options??{};
  const initialType=row?.type??opening.initialType??"expense";
@@ -29,6 +29,7 @@ export function OriginalEditor({opening,onSubmit,onClose,disabled}){
  const pending=useRef(null),locked=disabled||busy||!!pending.current;
  const calcTrigger=useRef(null),[calcOpen,setCalcOpen]=useState(false),[expression,setExpression]=useState(""),[calcResult,setCalcResult]=useState(null),[calcError,setCalcError]=useState("");
  function calculate(fill=false){try{const n=calculateV3Entry(expression);setCalcResult(n/100);setCalcError("");if(fill&&!locked){patch({amount:amountMode==="cents"?String(n):draftMinorText(n)});setCalcOpen(false);}}catch(e){setCalcError(t("计算式无效","Invalid calculation"));}}
+ useEffect(()=>{if(!requestedType||source!=="record"||action!=="create"||pending.current||busy)return;setDraft(d=>d.type===requestedType?d:{...d,type:requestedType,category:categoriesFor(requestedType)[0],method:methodsFor(requestedType)[0]});setPreview(null);setError("");},[requestedType]);
  const kind=source+"."+action,financialEdit=action==="create"||action==="edit";
  function patch(p){if(locked)return;setDraft(d=>({...d,...p}));setPreview(null);setError("");}
  function switchMode(next){

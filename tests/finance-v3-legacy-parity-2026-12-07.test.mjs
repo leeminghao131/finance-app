@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
-import {v3LegacyRange,calculateV3Entry,compareV3Months,buildV3Wrapped} from "../src/financeV3LegacyParity.js";
+import {v3LegacyRange,calculateV3Entry,compareV3Months,buildV3Wrapped,simulateV3PersonalScenario} from "../src/financeV3LegacyParity.js";
 import {discoverSpendingPatterns} from "../src/financeSpendingPatterns.js";
 import {validateV3OpeningBalances,saveV3OnlineSetting} from "../src/financeV3OnlineTools.js";
 import {FINANCE_TEST_PROJECT_URL} from "../src/financeSupabaseTarget.js";
@@ -72,4 +72,18 @@ test("Legacy parity 08-16 restored paths use V3 data and original controls, neve
  assert.match(work,/typedPersonalEntries/);
  assert.match(work,/saveOnlineSetting\("opening_balances"/);
  assert.match(original,/amountMode==="cents"\?String\(n\):draftMinorText\(n\)/);
+});
+
+test("Legacy simulator uses personal spending after refunds and confirmed MYR starting balance",()=>{
+ const ctx=context();ctx.model.totalBalanceMinor=100000;
+ const r=simulateV3PersonalScenario(ctx,{months:3,incomeDelta:"100",spendingDelta:"-50"});
+ assert.equal(r.startingBalance,1000);assert.equal(r.historicIncome,166.67);assert.equal(r.historicExpense,46.67);
+ assert.equal(r.baseline[3].balance,1360);assert.equal(r.scenario[3].balance,1810);
+ assert.equal(r.finalDifference,450);
+});
+test("Original two-column dashboard is wired to V3 encrypted entry paths",()=>{
+ const read=p=>readFileSync(new URL("../src/"+p,import.meta.url),"utf8");
+ assert.match(read("FinanceV3Dashboard.jsx"),/lg:grid-cols-\[380px_minmax\(0,1fr\)\]/);
+ assert.match(read("FinanceV3Workspace.jsx"),/inlineEntry=.*OriginalEditor/);
+ assert.match(read("FinanceV3Dashboard.jsx"),/simulate=\{scenarioReport\}/);
 });
