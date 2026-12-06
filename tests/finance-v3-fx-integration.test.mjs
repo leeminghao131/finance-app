@@ -126,3 +126,21 @@ test("Cross-currency payable uses actual MYR debit and zero personal expense; ex
  j=await confirmV3OfflineOperation(claim.journal,{id:event.operationId,leaseId:id(112),receipt,cryptoProvider:webcrypto});
  j=reconcileV3OfflineSnapshot(j,next);assert.equal(inspectV3OfflineQueue(j).hasUnconfirmed,false);
 });
+
+import {submitV3FxConfirmationTest} from "../src/financeV3FxConfirmation.js";
+import {FINANCE_TEST_PROJECT_URL} from "../src/financeSupabaseTarget.js";
+test("FX confirmation on next Malaysian day can persist and verify exact receipt without advancing cached snapshot",async()=>{
+ const s=snapshot(),nextDate="2026-12-07";
+ const draft={ownerId,operationId:id(130),confirmationId:id(131),splitId:s.splits[0].id,paymentId:id(7),date:nextDate,actualDebitMinor:3500,feeMinor:0,feeIncluded:true,rule:{mode:"equal"}};
+ assert.throws(()=>buildV3FxConfirmation(draft,s),/date scope/);
+ const cmd=buildV3FxConfirmation(draft,{...s,asOfDate:nextDate});
+ const ack={status:"committed",ownerId,operationId:draft.operationId,confirmationId:draft.confirmationId,version:1,payload:cmd.payload,computed:cmd.computed};
+ let j=createV3OfflineJournal({ownerId,confirmedSnapshot:s});j=await enqueueV3OfflineOperation(j,{kind:"fx.confirm",id:draft.operationId,intent:cmd.payload,cryptoProvider:webcrypto});
+ assert.equal(j.confirmedSnapshot.asOfDate,asOfDate);assert.equal(j.confirmedSnapshot.fxConfirmations.length,0);
+ const lease=claimV3OfflineOperation(j,{leaseId:id(132),now:Date.parse("2026-12-06T16:01:00Z")});
+ const client={supabaseUrl:FINANCE_TEST_PROJECT_URL,auth:{getUser:async()=>({data:{user:{id:ownerId}}})},rpc:async(name,{p_payload})=>{assert.equal(name,"finance_v3_confirm_fx");assert.deepEqual(p_payload,cmd.payload);return {data:ack};}};
+ const receipt=await submitV3FxConfirmationTest(client,{target:"test",ownerId,command:lease.operation.intent,snapshot:s});
+ j=await confirmV3OfflineOperation(lease.journal,{id:draft.operationId,leaseId:id(132),receipt,cryptoProvider:webcrypto});
+ assert.equal(j.confirmedSnapshot.asOfDate,asOfDate);assert.equal(inspectV3OfflineQueue(j).awaitingSnapshotCount,1);
+ j=reconcileV3OfflineSnapshot(j,{...s,asOfDate:nextDate,fxConfirmations:[ack]});assert.equal(inspectV3OfflineQueue(j).hasUnconfirmed,false);
+});
