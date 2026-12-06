@@ -161,3 +161,21 @@ test("V3 atomic settings operation history verifies latest value, preserves exac
  assert.equal(buildV3SettingsOperation({snapshot:later,kind:"budget.month",operationId:uid(902),month:p.month,value:{"饮食":"99"}}).expectedVersion,2);
  assert.throws(()=>verifyV3SettingsReceipt(p,{status:"committed",ownerId,operationId:p.operationId,payload:p,result:{...result,version:2}},ownerId),/Unverified/);
 });
+
+test("Atomic original operation receipt uses real bigint identity and retains prepayment link and exact financial fields",async()=>{
+ const {buildV3LegacyOperation}=await import("../src/financeV3LegacyService.js");
+ const x=await raw(planned),initial=await decodeV3AtomicSnapshot(x,ctx);
+ const p=buildV3LegacyOperation({snapshot:initial,kind:"record.create",operationId:uid(950),draft:{type:"expense",amount:"100",category:"饮食",method:"BANK",date:eventDate,note:"Advance"},activitySelection:{mode:"explicit",activityId}});
+ const id="9007199254740994",linkId=uid(951),after={entityId:id,version:1,deleted:false,value:p.value,fxCurrency:null};
+ x.sources.records.push({...record,id,amount:100,note:"Advance"});x.counts.records++;
+ x.sources.activityLinks.push({...link,id:linkId,record_id:id});x.counts.activityLinks++;
+ x.sources.legacyOperations=[{id:p.operationId,user_id:ownerId,version:1,payload:p,result:{before:null,after,activityId,linkId},created_at:stamp}];x.counts.legacyOperations=1;
+ const next=await decodeV3AtomicSnapshot(x,ctx);
+ assert.equal(next.legacy.records.find(r=>r.id===id).amount,100);
+ assert.equal(next.legacyOperations[0].result.after.entityId,id);
+ const m=buildV3ReadModel({snapshot:next,ownerId,asOfDate:date,accountMethods:["BANK","TNG"],openingBalances:{BANK:1000}});
+ assert.equal(m.personal.expenseMinor,21000);assert.equal(m.totalBalanceMinor,65000);
+ assert.equal(summarizeV3PersonalEntries(m.personalEntries,{ownerId,first:eventDate,last:date,activityId}).expenseMinor,21000);
+ x.sources.records.find(r=>r.id===id).amount=1;
+ await assert.rejects(decodeV3AtomicSnapshot(x,ctx),/disagrees/);
+});
