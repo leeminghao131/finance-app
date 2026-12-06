@@ -3,10 +3,14 @@
 // Legacy writers, optimistic financial projection, and browser lifecycle integration
 // are separate gates; this module never invokes a server or writes localStorage.
 import {v3Uuid} from "./financeV3Contacts.js";
+import {requireCalendarDate} from "./financeCalendar.js";
+import {projectV3Splits} from "./financeV3LedgerProjection.js";
+import {replayV3DebtEvents} from "./financeV3DebtProjection.js";
 import {validateV3DebtEventEnvelope} from "./financeV3DebtService.js";
 import {fingerprintV3Command,verifyV3CreateReceipt} from "./financeV3SplitCommand.js";
 const STATES=["draft","pending","syncing","synced","failed","conflict"];
 const MAX_OPS=10000;
+const ERRORS=["transport","conflict","server-rejected","receipt-unverified","lease-expired"];
 function canonical(v){
  if(v===null||typeof v==="boolean"||typeof v==="string"||typeof v==="number"&&Number.isFinite(v))return JSON.stringify(v);
  if(Array.isArray(v))return "["+v.map(canonical).join(",")+"]";
@@ -16,6 +20,11 @@ function canonical(v){
 const same=(a,b)=>canonical(a)===canonical(b);
 function verifySnapshot(s,ownerId){
  if(!s||s.ownerId!==ownerId||!s.legacy||!Array.isArray(s.splits)||!Array.isArray(s.debtEvents))throw Error("Complete confirmed owner snapshot required");
+ requireCalendarDate(s.asOfDate);
+ for(const k of ["records","deletedRecords","transfers","deletedTransfers","activities","activityLinks","claims","repayments","monthRows"])if(!Array.isArray(s.legacy[k]))throw Error("Incomplete confirmed legacy snapshot");
+ if(!Object.hasOwn(s.legacy,"settingsRow"))throw Error("Incomplete confirmed settings snapshot");
+ const projection=projectV3Splits(s.splits,{ownerId,asOfDate:s.asOfDate});
+ replayV3DebtEvents(projection.obligations,s.debtEvents,{ownerId,asOfDate:s.asOfDate});
  const ops=new Map();
  for(const row of s.splits){
   if(row.ownerId!==ownerId||row.sourceType!=="split"||row.payload?.ownerId!==ownerId||row.payload?.splitId!==row.id)throw Error("Invalid confirmed split owner");
@@ -42,6 +51,7 @@ function validateOperation(op,ownerId){
  }else if(op.kind==="debt.append"){
   if(validateV3DebtEventEnvelope(op.intent,ownerId).operationId!==op.id||op.fingerprint!==null)throw Error("Invalid frozen debt intent");
  }else throw Error("Offline operation kind not implemented");
+ if(op.lastError!==null&&!ERRORS.includes(op.lastError))throw Error("Invalid offline failure reason");
  if(op.status==="syncing"){v3Uuid(op.leaseId,"sync lease ID");if(!Number.isSafeInteger(op.leaseExpiresAt)||op.leaseExpiresAt<=0)throw Error("Invalid sync lease");}
  else if(op.leaseId!==null||op.leaseExpiresAt!==null)throw Error("Unexpected sync lease");
  if(op.status==="synced"){
@@ -55,6 +65,7 @@ export function validateV3OfflineJournal(journal,ownerId){
  v3Uuid(ownerId,"owner ID");
  if(journal?.schema!==1||journal.ownerId!==ownerId||!Array.isArray(journal.operations)||journal.operations.length>MAX_OPS)throw Error("Invalid owner offline journal");
  const confirmed=verifySnapshot(journal.confirmedSnapshot,ownerId),seen=new Map(),entities=new Set();
+ if(journal.operations.filter(o=>o.status==="syncing").length>1)throw Error("Multiple in-flight owner operations");
  for(const op of journal.operations){
   validateOperation(op,ownerId);
   const entity=op.kind+":"+(op.kind==="split.create"?op.intent.splitId:op.intent.id);
@@ -67,8 +78,9 @@ export function validateV3OfflineJournal(journal,ownerId){
  canonical(journal);
  return journal;
 }
+function authorityOnly(s){return structuredClone({ownerId:s.ownerId,asOfDate:s.asOfDate,legacy:s.legacy,splits:s.splits,debtEvents:s.debtEvents});}
 export function createV3OfflineJournal({ownerId,confirmedSnapshot}){
- return validateV3OfflineJournal({schema:1,ownerId,confirmedSnapshot:structuredClone(confirmedSnapshot),operations:[]},ownerId);
+ return validateV3OfflineJournal({schema:1,ownerId,confirmedSnapshot:authorityOnly(confirmedSnapshot),operations:[]},ownerId);
 }
 export async function enqueueV3OfflineOperation(journal,{kind,id,intent,dependencies=[],cryptoProvider}){
  const j=structuredClone(validateV3OfflineJournal(journal,journal.ownerId)),ownerId=j.ownerId;
@@ -77,7 +89,7 @@ export async function enqueueV3OfflineOperation(journal,{kind,id,intent,dependen
  const frozen=structuredClone(intent);
  const fingerprint=kind==="split.create"?await fingerprintV3Command({payload:frozen},cryptoProvider):null;
  if(j.operations.some(o=>o.id===id)||verifySnapshot(j.confirmedSnapshot,ownerId).has(id))throw Error("Operation ID already used");
- j.operations.push({ownerId,id,kind,intent:frozen,fingerprint,dependencies:[...dependencies],status:"pending",attempts:0,leaseId:null,leaseExpiresAt:null,receipt:null});
+ j.operations.push({ownerId,id,kind,intent:frozen,fingerprint,dependencies:[...dependencies],status:"pending",attempts:0,leaseId:null,leaseExpiresAt:null,receipt:null,lastError:null});
  return validateV3OfflineJournal(j,ownerId);
 }
 // Claim the first dependency-ready pending operation. Persist the returned
@@ -93,13 +105,13 @@ export function claimV3OfflineOperation(journal,{leaseId,now,leaseDurationMs=600
  if(j.operations.some(o=>o.status==="syncing"))return {journal:j,operation:null};
  const op=j.operations.find(o=>o.status==="pending"&&!confirmed.has(o.id)&&o.dependencies.every(id=>confirmed.has(id)||byId.get(id)?.status==="synced"));
  if(!op)return {journal:j,operation:null};
- op.status="syncing";op.attempts++;op.leaseId=leaseId;op.leaseExpiresAt=now+leaseDurationMs;
+ op.status="syncing";op.lastError=null;op.attempts++;op.leaseId=leaseId;op.leaseExpiresAt=now+leaseDurationMs;
  return {journal:validateV3OfflineJournal(j,j.ownerId),operation:structuredClone(op)};
 }
 export function recoverV3ExpiredLeases(journal,now){
  const j=structuredClone(validateV3OfflineJournal(journal,journal.ownerId));
  if(!Number.isSafeInteger(now)||now<=0)throw Error("Invalid recovery time");
- for(const o of j.operations)if(o.status==="syncing"&&o.leaseExpiresAt<=now){o.status="pending";o.leaseId=null;o.leaseExpiresAt=null;}
+ for(const o of j.operations)if(o.status==="syncing"&&o.leaseExpiresAt<=now){o.status="pending";o.lastError="lease-expired";o.leaseId=null;o.leaseExpiresAt=null;}
  return validateV3OfflineJournal(j,j.ownerId);
 }
 function leased(j,id,leaseId){
@@ -114,26 +126,26 @@ export async function confirmV3OfflineOperation(journal,{id,leaseId,receipt,cryp
   const verified=await verifyV3CreateReceipt({operationId:op.id,payload:op.intent},r,cryptoProvider);
   if(verified.fingerprint!==op.fingerprint)throw Error("Frozen split receipt mismatch");
  }else if(!r||r.ownerId!==j.ownerId||r.operationId!==op.id||r.id!==op.intent.id||r.sequence!==op.intent.sequence||r.status!=="committed"||!same(r.payload,op.intent))throw Error("Unverified debt receipt");
- op.status="synced";op.receipt=r;op.leaseId=null;op.leaseExpiresAt=null;
+ op.status="synced";op.lastError=null;op.receipt=r;op.leaseId=null;op.leaseExpiresAt=null;
  return validateV3OfflineJournal(j,j.ownerId);
 }
-export function failV3OfflineOperation(journal,{id,leaseId,status}){
- if(!["pending","failed","conflict"].includes(status))throw Error("Invalid failure disposition");
+export function failV3OfflineOperation(journal,{id,leaseId,status,reason=status==="conflict"?"conflict":status==="pending"?"transport":"server-rejected"}){
+ if(!["pending","failed","conflict"].includes(status)||!ERRORS.includes(reason))throw Error("Invalid failure disposition");
  const j=structuredClone(validateV3OfflineJournal(journal,journal.ownerId)),op=leased(j,id,leaseId);
- op.status=status;op.leaseId=null;op.leaseExpiresAt=null;
+ op.status=status;op.lastError=reason;op.leaseId=null;op.leaseExpiresAt=null;
  return validateV3OfflineJournal(j,j.ownerId);
 }
 export function retryV3FailedOperation(journal,id){
  const j=structuredClone(validateV3OfflineJournal(journal,journal.ownerId)),op=j.operations.find(o=>o.id===id);
  if(!op||op.status!=="failed")throw Error("Only failed operations may retry; conflicts require explicit resolution");
- op.status="pending";return validateV3OfflineJournal(j,j.ownerId);
+ op.status="pending";op.lastError=null;return validateV3OfflineJournal(j,j.ownerId);
 }
 // Snapshot replacement is explicit and must come from verified online readers.
 // Never quietly discard a confirmed immutable operation or mismatching intent.
 export function reconcileV3OfflineSnapshot(journal,confirmedSnapshot){
  const j=structuredClone(validateV3OfflineJournal(journal,journal.ownerId)),old=verifySnapshot(j.confirmedSnapshot,j.ownerId),next=verifySnapshot(confirmedSnapshot,j.ownerId);
  for(const [id,prior] of old){const found=next.get(id);if(!found||!same(found,prior))throw Error("Confirmed immutable history regressed");}
- j.confirmedSnapshot=structuredClone(confirmedSnapshot);
+ j.confirmedSnapshot=authorityOnly(confirmedSnapshot);
  return validateV3OfflineJournal(j,j.ownerId);
 }
 export function inspectV3OfflineQueue(journal){
