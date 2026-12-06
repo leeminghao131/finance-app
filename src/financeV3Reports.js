@@ -128,8 +128,16 @@ export function buildV3ContactSettlementReport(ctx,{contactId,first,last,activit
    settlements.push({date:e.date,kind:e.kind,direction:origin.direction,amountMinor:e.kind==="reverse"?-a.minor:a.minor,originalDate:origin.date,activity:ctx.snapshot.legacy.activities.find(x=>x.id===origin.activityId)?.title??""});
   }
  }
+ const excesses=[];
+ // Include only explicitly selected excess scope, never expose payment accounts.
+ for(const e of ctx.model.debt.history){
+  if(e.contactId!==contactId)continue;
+  const origin=e.kind==="reverse"?ctx.model.debt.history.find(x=>x.id===e.reversesEventId):e;
+  if(!origin?.excess||!inRange(origin)||(activityId!==undefined&&origin.excess.activityId!==activityId))continue;
+  excesses.push({date:e.date,kind:e.kind,direction:origin.direction,disposition:origin.excess.disposition,amountMinor:e.kind==="reverse"?-origin.excess.minor:origin.excess.minor,activity:ctx.snapshot.legacy.activities.find(x=>x.id===origin.excess.activityId)?.title??""});
+ }
  const receivableMinor=sum(rows.filter(r=>r.direction==="receivable"),r=>r.outstandingMinor),payableMinor=sum(rows.filter(r=>r.direction==="payable"),r=>r.outstandingMinor);
- return {kind:"contact",contactName:name,first,last,asOfDate:ctx.model.asOfDate,rows:rows.sort((a,b)=>compare(a.date,b.date)||compare(a.key,b.key)),settlements,receivableMinor,payableMinor,netMinor:receivableMinor-payableMinor};
+ return {kind:"contact",contactName:name,first,last,asOfDate:ctx.model.asOfDate,rows:rows.sort((a,b)=>compare(a.date,b.date)||compare(a.key,b.key)),settlements,excesses,receivableMinor,payableMinor,netMinor:receivableMinor-payableMinor};
 }
 export function v3CsvText(rows){
  if(!Array.isArray(rows)||rows.some(r=>!Array.isArray(r)))throw Error("Invalid report table");
@@ -149,10 +157,12 @@ export function v3ContactReportTable(report,{zh=false}={}){
   [t("原始消费范围","Original expense range"),report.first,report.last],
   [t("结算截至","Settlements through"),report.asOfDate],
   [t("应收","Receivable (MYR)"),report.receivableMinor/100,t("应付","Payable (MYR)"),report.payableMinor/100,t("净应收","Net receivable (MYR)"),report.netMinor/100],[],
-  [t("日期","Date"),t("活动","Activity"),t("分类","Category"),t("账单／退款 MYR","Bill / refund MYR"),t("联系人份额 MYR","Contact share MYR"),t("方向","Direction"),t("原债务 MYR","Original MYR"),t("已偿还 MYR","Repaid MYR"),t("剩余 MYR","Outstanding MYR")],
-  ...report.rows.map(r=>[r.date,r.activity,r.category,r.billMinor/100,r.contactShareMinor/100,r.direction==="receivable"?t("应收","Receivable"):t("应付","Payable"),r.originalMinor/100,r.repaidMinor/100,r.outstandingMinor/100]),[],
+  [t("日期","Date"),t("活动","Activity"),t("分类","Category"),t("账单／退款 MYR","Bill / refund MYR"),t("联系人份额 MYR","Contact share MYR"),t("方向","Direction"),t("原债务 MYR","Original MYR"),t("已偿还 MYR","Repaid MYR"),t("剩余 MYR","Outstanding MYR"),t("状态","Status")],
+  ...report.rows.map(r=>[r.date,r.activity,r.category,r.billMinor/100,r.contactShareMinor/100,r.direction==="receivable"?t("应收","Receivable"):t("应付","Payable"),r.originalMinor/100,r.repaidMinor/100,r.outstandingMinor/100,r.cancelled?t("已撤销","Reversed"):""]),[],
   [t("结算日期","Settlement date"),t("操作","Operation"),t("方向","Direction"),t("金额 MYR","Amount MYR"),t("原始消费日期","Original date"),t("活动","Activity")],
-  ...report.settlements.map(r=>[r.date,r.kind,r.direction,r.amountMinor/100,r.originalDate,r.activity])
+  ...report.settlements.map(r=>[r.date,r.kind,r.direction,r.amountMinor/100,r.originalDate,r.activity]),[],
+  [t("超额结算日期","Excess settlement date"),t("操作","Operation"),t("方向","Direction"),t("处理方式","Disposition"),t("超额 MYR","Excess MYR"),t("活动","Activity")],
+  ...(report.excesses??[]).map(r=>[r.date,r.kind,r.direction,r.disposition,r.amountMinor/100,r.activity])
  ];
 }
 
@@ -188,6 +198,6 @@ export function v3ActivityReportTable(ctx,{activityId,first,last,zh=false}){
   ...ordinary.map(r=>[r.date,r.category,"record",r.minor/100,r.minor/100,r.minor/100]),
   ...[...splitTransactions,...refundTransactions].map(r=>[r.date,r.category,r.sourceType,r.billMinor/100,r.personalExpenseMinor/100,r.merchantPaidMinor/100]),...entries.filter(e=>e.sourceType==="settlement-adjustment").map(e=>[e.date,e.category,e.sourceType,0,e.minor/100,0]),[],
   [t("联系人","Contact"),t("消费日期","Original date"),t("方向","Direction"),t("原债务 MYR","Original MYR"),t("已偿还 MYR","Repaid MYR"),t("剩余 MYR","Outstanding MYR")],
-  ...obligations.map(d=>[ctx.names.get(d.contactId)??"",d.date,d.direction,d.originalMinor/100,(d.originalMinor-d.outstandingMinor)/100,d.outstandingMinor/100]),[],
+  ...obligations.map(d=>[ctx.names.get(d.contactId)??"",d.date,d.direction,d.originalMinor/100,(d.cancelled?0:d.originalMinor-d.outstandingMinor)/100,d.outstandingMinor/100]),[],
   [t("结算日期","Settlement date"),t("联系人","Contact"),t("操作","Operation"),t("方向","Direction"),t("金额 MYR","Amount MYR"),t("原始消费日期","Original date")],...settlements];
 }
