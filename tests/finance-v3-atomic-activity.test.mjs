@@ -25,7 +25,7 @@ const eventDate="2026-12-01";
 const payload={schemaVersion:1,kind:"split.create",ownerId,splitId:uid(11),expectedVersion:0,date:eventDate,currency:"MYR",category:"饮食",note:"Synthetic",totalMinor:20000,participantIds:["self",friend],selfId:"self",rule:{mode:"custom",allocations:[{participantId:"self",minor:6000},{participantId:friend,minor:14000}]},payments:[{id:uid(13),payerId:"self",methodId:"BANK",minor:20000}],funding:[{paymentId:uid(13),participantId:"self",minor:6000},{paymentId:uid(13),participantId:friend,minor:14000}],activityMode:"explicit",activityId,activityVersion:1};
 async function raw(status=finished){
  const split={id:payload.splitId,user_id:ownerId,operation_id:uid(12),version:1,expense_date:eventDate,payload,computed:previewV3Split(payload),fingerprint:await fingerprintV3Command({payload},webcrypto),created_at:stamp};
- const sources={records:[record],transfers:[transfer],activities:[status],activityLinks:[link],claims:[],repayments:[],monthRows:[],contacts:[contact],splits:[split],debtEvents:[],activityOperations:[rawActivityOp],debtStates:[],receipts:[],settingsRow:null};
+ const sources={records:[record],transfers:[transfer],activities:[status],activityLinks:[link],claims:[],repayments:[],monthRows:[],contacts:[contact],splits:[split],debtEvents:[],activityOperations:[rawActivityOp],debtStates:[],receipts:[],settingsOperations:[],settingsRow:null};
  const counts=Object.fromEntries(Object.entries(sources).map(([k,v])=>[k,Array.isArray(v)?v.length:v===null?0:1]));
  return structuredClone({schemaVersion:1,ownerId,asOfDate:date,sources,counts});
 }
@@ -138,4 +138,26 @@ test("Receipt and reminder authority is independent of balances and survives off
  const c={supabaseUrl:FINANCE_TEST_PROJECT_URL,auth:{getUser:async()=>({data:{user:{id:ownerId}}})},rpc:async(name,args)=>{calls++;assert.equal(name,"finance_v3_apply_debt_state");assert.deepEqual(args,{p_payload:cmd});return {data:{status:"committed",ownerId,operationId:cmd.operationId,debtKey:cmd.debtKey,version:1,payload:cmd}};}};
  await assert.rejects(submitV3DebtStateTest(c,{target:"production",ownerId,command:cmd}),/TEST only/);
  assert.equal(calls,0);assert.equal((await submitV3DebtStateTest(c,{target:"test",ownerId,command:cmd})).version,1);
+});
+
+test("V3 atomic settings operation history verifies latest value, preserves exact old receipts, and rejects missing history",async()=>{
+ const {buildV3SettingsOperation,verifyV3SettingsReceipt}=await import("../src/financeV3SettingsService.js");
+ const x=await raw(),initial=await decodeV3AtomicSnapshot(x,ctx);
+ const p=buildV3SettingsOperation({snapshot:initial,kind:"budget.month",operationId:uid(901),month:"2026-12",value:{"饮食":"120","交通":""}});
+ assert.equal(p.expectedVersion,0);assert.deepEqual(p.value,{"饮食":"120.00","交通":""});
+ const result={version:1,kind:p.kind,month:p.month,value:p.value};
+ const row={id:p.operationId,user_id:ownerId,payload:p,version:1,result,created_at:stamp};
+ x.sources.settingsOperations=[row];x.counts.settingsOperations=1;
+ x.sources.monthRows=[{user_id:ownerId,month:p.month,category_budgets:p.value,version:1,created_at:stamp,updated_at:stamp}];x.counts.monthRows=1;
+ const confirmed=await decodeV3AtomicSnapshot(x,ctx);
+ assert.equal(confirmed.settingsOperations[0].result.version,1);
+ assert.equal(confirmed.splitSummary.expenseMinor,initial.splitSummary.expenseMinor);
+ const j=createV3OfflineJournal({ownerId,confirmedSnapshot:confirmed});
+ assert.throws(()=>reconcileV3OfflineSnapshot(j,{...confirmed,settingsOperations:[]}),/regressed/);
+ x.sources.monthRows[0].category_budgets={"饮食":"99.00"};
+ await assert.rejects(decodeV3AtomicSnapshot(x,ctx),/disagrees/);
+ x.sources.monthRows[0].version=2;
+ const later=await decodeV3AtomicSnapshot(x,ctx);assert.equal(later.settingsOperations.length,1);
+ assert.equal(buildV3SettingsOperation({snapshot:later,kind:"budget.month",operationId:uid(902),month:p.month,value:{"饮食":"99"}}).expectedVersion,2);
+ assert.throws(()=>verifyV3SettingsReceipt(p,{status:"committed",ownerId,operationId:p.operationId,payload:p,result:{...result,version:2}},ownerId),/Unverified/);
 });
