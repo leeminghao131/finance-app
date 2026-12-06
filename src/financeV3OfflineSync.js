@@ -22,13 +22,14 @@ function failure(error){
 export async function syncV3OfflineStepTest({client,target,ownerId,session,cryptoProvider,now=Date.now}){
  await verifyV3OfflineOwnerTest(client,{target,ownerId});
  let state=owned(await session.read(),ownerId);
- const recovered=recoverV3ExpiredLeases(state.journal,now());
- if(state.journal.operations.some(o=>o.status==="syncing"&&o.leaseExpiresAt<=now())){
+ const at=now();
+ const recovered=recoverV3ExpiredLeases(state.journal,at);
+ if(state.journal.operations.some(o=>o.status==="syncing"&&o.leaseExpiresAt<=at)){
   state=owned(await session.save(recovered,state.revision),ownerId);
  }
  if(!cryptoProvider?.randomUUID)throw Error("Secure sync lease ID unavailable");
  const leaseId=cryptoProvider.randomUUID();
- const {journal,operation}=claimV3OfflineOperation(state.journal,{leaseId,now:now()});
+ const {journal,operation}=claimV3OfflineOperation(state.journal,{leaseId,now:at});
  if(!operation)return {status:"idle",queue:inspectV3OfflineQueue(state.journal)};
  // Cross-tab CAS is mandatory. Never issue RPC if local claim was not committed.
  await session.save(journal,state.revision);
@@ -58,9 +59,10 @@ export async function syncV3OfflineStepTest({client,target,ownerId,session,crypt
 }
 export async function refreshV3OfflineSnapshotTest({client,target,ownerId,session,cryptoProvider,onProgress}){
  await verifyV3OfflineOwnerTest(client,{target,ownerId});
- const snapshot=await fetchV3UnifiedSnapshotTest(client,{target,ownerId,asOfDate:localDateMY(),onProgress,cryptoProvider});
  const state=owned(await session.read(),ownerId);
- const next=reconcileV3OfflineSnapshot(state.journal,snapshot);
+ const snapshot=await fetchV3UnifiedSnapshotTest(client,{target,ownerId,asOfDate:localDateMY(),onProgress,cryptoProvider});
+ // Refuse a stale snapshot if any other tab changed the vault during the network read.
+ const next=reconcileV3OfflineSnapshot(state.journal,snapshot,{syncedAt:Date.now()});
  const saved=owned(await session.save(next,state.revision),ownerId);
  return {revision:saved.revision,queue:inspectV3OfflineQueue(saved.journal)};
 }
