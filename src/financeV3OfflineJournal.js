@@ -85,7 +85,7 @@ function validateOperation(op,ownerId){
   v3Uuid(p.splitId,"split ID");
  }else if(op.kind==="debt.append"){
   if(validateV3DebtEventEnvelope(op.intent,ownerId).operationId!==op.id||op.fingerprint!==null)throw Error("Invalid frozen debt intent");
- }else if(["activity.plan","activity.transition"].includes(op.kind)){
+ }else if(["activity.plan","activity.transition","activity.edit"].includes(op.kind)){
   const p=validateV3ActivityOperation(op.intent,ownerId);
   if(p.kind!==op.kind||p.operationId!==op.id||op.fingerprint!==null)throw Error("Invalid frozen Activity intent");
  }else if(V3_LEGACY_KINDS.includes(op.kind)){
@@ -107,7 +107,7 @@ function validateOperation(op,ownerId){
   if(!op.receipt||op.receipt.operationId!==op.id||op.receipt.ownerId!==ownerId||op.receipt.status!=="committed")throw Error("Missing committed receipt");
   if(op.kind==="split.create"&&(op.receipt.splitId!==op.intent.splitId||op.receipt.fingerprint!==op.fingerprint||op.receipt.version!==1))throw Error("Unverified stored split receipt");
   if(op.kind==="debt.append"&&(op.receipt.id!==op.intent.id||op.receipt.sequence!==op.intent.sequence||!same(op.receipt.payload,op.intent)))throw Error("Unverified stored debt receipt");
-  if(["activity.plan","activity.transition"].includes(op.kind)&&(op.receipt.activityId!==op.intent.activityId||Number(op.receipt.result?.version)!==op.intent.expectedVersion+1||!same(op.receipt.payload,op.intent)))throw Error("Unverified stored Activity receipt");
+  if(["activity.plan","activity.transition","activity.edit"].includes(op.kind)&&(op.receipt.activityId!==op.intent.activityId||Number(op.receipt.result?.version)!==op.intent.expectedVersion+1||!same(op.receipt.payload,op.intent)))throw Error("Unverified stored Activity receipt");
   if(V3_LEGACY_KINDS.includes(op.kind))verifyV3LegacyReceipt(op.intent,op.receipt,ownerId);
   if(V3_SETTINGS_KINDS.includes(op.kind))verifyV3SettingsReceipt(op.intent,op.receipt,ownerId);
   if(op.kind==="debt.state")verifyV3DebtStateReceipt(op.intent,op.receipt,ownerId);
