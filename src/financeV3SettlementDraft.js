@@ -1,0 +1,36 @@
+// Explicit settlement draft adapter. No implicit netting, no excess payment.
+import {buildV3DebtEvent} from "./financeV3DebtService.js";
+import {parseV3DraftMinor} from "./financeV3SplitDraft.js";
+import {v3Uuid} from "./financeV3Contacts.js";
+import {requireCalendarDate} from "./financeCalendar.js";
+export function buildV3SettlementDraft(draft,{snapshot,methods}){
+ const ownerId=v3Uuid(snapshot?.ownerId,"owner ID"),asOfDate=requireCalendarDate(snapshot.asOfDate);
+ if(snapshot.authoritySchema!==1||!Array.isArray(snapshot.debt?.obligations)||!Array.isArray(snapshot.debtEvents)||draft.ownerId!==ownerId)throw Error("Verified owner debt snapshot required");
+ if(!["settlement","offset","reverse"].includes(draft.kind))throw Error("Choose settlement operation");
+ const contactId=v3Uuid(draft.contactId,"contact ID"),byKey=new Map(snapshot.debt.obligations.map(d=>[d.key,d]));
+ let direction=null,method=null,cashMinor=0,allocations=[],reversesEventId=null;
+ const makeAllocation=(key,minor)=>{
+  const debt=byKey.get(key);
+  if(!debt||debt.ownerId!==ownerId||debt.contactId!==contactId)throw Error("Debt outside selected contact");
+  return {debtKey:key,minor,expectedVersion:debt.version};
+ };
+ if(draft.kind==="reverse"){
+  const target=snapshot.debtEvents.find(e=>e.id===draft.reversesEventId&&e.contactId===contactId);
+  if(!target||target.kind==="reverse"||snapshot.debtEvents.some(e=>e.kind==="reverse"&&e.reversesEventId===target.id))throw Error("Reversal target unavailable");
+  reversesEventId=target.id;direction=target.direction;method=target.method;cashMinor=-target.cashMinor;
+  allocations=target.allocations.map(a=>makeAllocation(a.debtKey,a.minor));
+ }else{
+  if(!Array.isArray(draft.allocations)||!draft.allocations.length)throw Error("Select explicit debt amounts");
+  allocations=draft.allocations.map(a=>makeAllocation(a.debtKey,parseV3DraftMinor(a.amount,{allowZero:false})));
+  if(draft.kind==="settlement"){
+   direction=draft.direction;
+   if(!["receivable","payable"].includes(direction)||!Array.isArray(methods)||!methods.includes(draft.method))throw Error("Choose cash direction and payment account");
+   method=draft.method;
+   const amount=allocations.reduce((sum,a)=>sum+a.minor,0);
+   if(!Number.isSafeInteger(amount))throw Error("Settlement total exceeds precision");
+   cashMinor=(direction==="receivable"?1:-1)*amount;
+  }
+ }
+ const e={id:draft.id,operationId:draft.operationId,ownerId,contactId,date:draft.date,currency:"MYR",kind:draft.kind,direction,method,cashMinor,allocations,allowCrossActivity:draft.allowCrossActivity===true,reversesEventId};
+ return buildV3DebtEvent(e,{snapshot,ownerId,asOfDate});
+}
