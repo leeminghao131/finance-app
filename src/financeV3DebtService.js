@@ -62,7 +62,7 @@ export async function loadV3DebtEventsTest(client,{target,ownerId,onProgress}){
 export function buildV3DebtEvent(draft,{snapshot,ownerId,asOfDate}){
  if(snapshot?.ownerId!==ownerId||snapshot.asOfDate!==asOfDate||!Array.isArray(snapshot.splits)||!Array.isArray(snapshot.debtEvents)||draft?.ownerId!==ownerId)throw Error("Complete owner settlement snapshot required");
  const e=validateV3DebtEventEnvelope({...draft,sequence:snapshot.debtEvents.length+1},ownerId);
- const projection=projectV3Splits(snapshot.splits,{ownerId,asOfDate});
+ const projection=projectV3Splits(snapshot.splits,{ownerId,asOfDate,activities:snapshot.legacy?.activities??[]});
  replayV3DebtEvents(projection.obligations,[...snapshot.debtEvents,e],{ownerId,asOfDate});
  return e;
 }
