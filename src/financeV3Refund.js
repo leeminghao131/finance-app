@@ -1,3 +1,4 @@
+import {activeV3Splits} from "./financeV3SplitChange.js";
 // Append-only merchant refund. No previous bill or settlement is rewritten.
 // A refund may create an explicit opposite-direction obligation. Net display
 // is not a settlement: the owner can subsequently offset the two debt entries.
@@ -89,7 +90,7 @@ export function buildV3RefundCommand({snapshot,splitId,refundId,operationId,date
  const ctx={ownerId:snapshot.ownerId,asOfDate:snapshot.asOfDate,splits:snapshot.splits,fxConfirmations:snapshot.fxConfirmations??[]},prior=verifyV3RefundHistory(snapshot.refunds,ctx).filter(r=>r.payload.splitId===splitId);
  const allocations=shares.map(s=>({participantId:s.participantId,minor:parseV3DraftMinor(s.amount,{allowZero:true})})).filter(s=>s.minor>0).sort((a,b)=>cmp(a.participantId,b.participantId));
  const totalMinor=sum(allocations.map(s=>s.minor));
- const origin=ctx.splits.find(s=>s.id===splitId);if(!origin)throw Error("Unknown original bill");
+ const origin=activeV3Splits(snapshot).find(s=>s.id===splitId);if(!origin)throw Error("Unknown original bill");
  const currency=origin.payload.fx?.currency;
  const originalShares=currency?foreignShares?.map(a=>({participantId:a.participantId,minor:parseV3DraftMinor(a.amount,{digits:V3_FX_DIGITS[currency],allowZero:true})})).filter(a=>a.minor>0).sort((a,b)=>cmp(a.participantId,b.participantId)):null;
  if(currency&&(!originalShares?.length||parseV3DraftMinor(actualMyrAmount,{allowZero:false})!==totalMinor))throw Error("Explicit actual converted MYR receipt must equal refund shares");
