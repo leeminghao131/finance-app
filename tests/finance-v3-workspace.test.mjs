@@ -125,3 +125,33 @@ test("Known owner can unlock an existing lease offline, hydrate confirmed balanc
  w.lock();time+=7*86400000;network=false;w=make();
  await assert.rejects(w.unlockOffline({passphrase}),/expired/);w.lock();
 });
+
+test("Encrypted budget and forecast operations freeze editor revision, persist before dispatch and replay exact intent",async()=>{
+ const {buildV3SettingsOperation}=await import("../src/financeV3SettingsService.js");
+ const storage=store();let network=true,calls=0,first;
+ const start={...base,settingsAuthority:1,settingsOperations:[]};
+ const budget=buildV3SettingsOperation({snapshot:start,kind:"budget.month",operationId:uid(801),month:"2026-12",value:{"饮食":"200.00","交通":"50"}});
+ const ack=p=>({status:"committed",ownerId,operationId:p.operationId,payload:p,result:{version:p.expectedVersion+1,kind:p.kind,month:p.month,value:p.value}});
+ const c={supabaseUrl:FINANCE_TEST_PROJECT_URL,auth:{getUser:async()=>{if(!network)throw Error("offline");return {data:{user:{id:ownerId}}};}},rpc:async(name,{p_payload})=>{
+  assert.equal(name,"finance_v3_apply_settings_operation");
+  if(++calls===1){first=structuredClone(p_payload);throw Error("lost ACK");}
+  if(calls===2)assert.deepEqual(p_payload,first);
+  return {data:ack(p_payload)};
+ }};
+ const make=()=>createV3Workspace({client:c,target:"test",ownerId,store:storage,cryptoProvider:webcrypto,ownerIsCurrent:()=>true,now});
+ let w=make();await w.unlock({passphrase,snapshot:start});w.lock();network=false;w=make();
+ const local=await w.unlockOffline({passphrase});assert.equal(local.snapshot.settingsAuthority,1);
+ assert.equal((await w.enqueueOffline({kind:budget.kind,id:budget.operationId,intent:budget})).pendingCount,1);
+ assert.equal(calls,0);assert.equal((await w.readConfirmed()).snapshot.legacy.monthRows.length,0);
+ w.lock();network=true;w=make();await w.unlock({passphrase,snapshot:start});
+ assert.equal((await w.sync()).status,"pending");assert.equal((await w.sync()).status,"synced");
+ const next={...start,settingsOperations:[ack(budget)],legacy:{...start.legacy,monthRows:[{user_id:ownerId,month:budget.month,version:1,category_budgets:budget.value}]}};
+ assert.equal((await w.update(next)).hasUnconfirmed,false);
+ const plan=buildV3SettingsOperation({snapshot:next,kind:"forecast.plans",operationId:uid(802),value:[{id:"expected-salary",date:"2026-12-20",amount:1200.50,note:"Synthetic"}]});
+ await w.enqueue({kind:plan.kind,id:plan.operationId,intent:plan,snapshot:next});
+ assert.equal((await w.sync()).status,"synced");
+ const final={...next,settingsOperations:[...next.settingsOperations,ack(plan)],legacy:{...next.legacy,settingsRow:{version:1,forecast_plans:plan.value}}};
+ assert.equal((await w.update(final)).hasUnconfirmed,false);assert.equal(calls,3);
+ assert.equal((await w.readConfirmed()).snapshot.legacy.records.length,0);
+ w.lock();
+});
