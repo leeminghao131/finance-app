@@ -423,3 +423,25 @@ test("Wallet merchant refund retains original caps, creates only appropriate new
  const prior=foreignRefund(s);assert.throws(()=>planV3WalletMerchantRefund({...args,snapshot:prior.snapshot,shares:[{participantId:"self",foreignMinor:4001,bookMinor:2250}]}),/exceeds original/);
 });
 function foreignRefundStartWithWallet(){return {...foreignRefundStart(),walletAuthority:1,walletEvents:[]};}
+
+test("Wallet-paid split has one personal expense, one physical wallet debit and no phantom MYR account",async()=>{
+ const s=fundedWallet(),day="2026-12-04",draft={...base,date:day,fx:{...base.fx,rateDate:day},payments:[{id:id(7),payerId:"self",methodId:"WALLET:CNY",amount:"100"}],funding:{[id(7)]:{self:"50",[friend]:"50"}}};
+ const c=buildV3DraftPreview(draft,{...context,snapshot:s});
+ assert.deepEqual(c.payload.walletFunding,{paymentId:id(7),expectedVersion:2});assert.equal(c.computed.selfMerchantPaidMinor,6200);assert.equal(c.computed.personalExpenseMinor,3100);assert.equal(c.computed.receivableMinor,3100);
+ const row={id:c.payload.splitId,user_id:ownerId,operation_id:c.operationId,version:1,expense_date:day,payload:c.payload,computed:c.computed,fingerprint:await fingerprintV3Command(c,webcrypto),created_at:stamp};
+ const saved=await validateV3SavedSplit(row,ownerId,webcrypto);
+ const w=walletEvent(s,{operationId:id(7),kind:"wallet.spend",date:day,foreignMinor:10000,myrMinor:null,method:null,category:"饮食",note:"Linked split: "+saved.id,activitySelection:{mode:"exclude"}});
+ const next={...w.snapshot,splits:[saved]},ctx=deriveV3ReportContext(next);
+ assert.equal(ctx.model.totalBalanceMinor,76000);assert.equal(ctx.model.wallet.bookCostMinor,117800);assert.equal(ctx.model.totalAssetBookMinor,193800);assert.equal(ctx.model.personal.expenseMinor,3100);assert.equal(ctx.model.debtSummary.receivableMinor,3100);
+ assert.deepEqual(ctx.model.wallet.linkedSplitPaymentIds,[id(7)]);assert.equal(ctx.model.wallet.personalEntries.length,0);
+ assert.equal(v3BudgetForMonth(ctx,"2026-12").expenseMinor,3100);assert.equal(v3CalendarMonth(ctx,"2026-12").daily.find(d=>d.date===day).expenseSen,3100);
+ assert.equal(v3MerchantMethodRatio(ctx,{first:day,last:day}).totalMinor,6200);assert.equal(v3SearchTransactions(ctx,{sourceType:"split"})[0].personalMinor,3100);
+ assert.equal(buildV3ActivityReport(ctx,activityId).personal.expenseMinor,3100);
+ assert.throws(()=>deriveV3ReportContext({...next,walletEvents:s.walletEvents}),/Missing or mismatched atomic/);
+ let j=createV3OfflineJournal({ownerId,confirmedSnapshot:s});
+ j=await enqueueV3OfflineOperation(j,{kind:"split.create",id:c.operationId,intent:c.payload,cryptoProvider:webcrypto});
+ const claim=claimV3OfflineOperation(j,{leaseId:id(900),now:Date.parse(stamp)});
+ const ack={status:"committed",ownerId,operationId:c.operationId,splitId:saved.id,version:1,kind:"split.create",fingerprint:row.fingerprint};
+ j=await confirmV3OfflineOperation(claim.journal,{id:c.operationId,leaseId:id(900),receipt:ack,cryptoProvider:webcrypto});
+ j=reconcileV3OfflineSnapshot(j,next);assert.equal(inspectV3OfflineQueue(j).hasUnconfirmed,false);
+});
