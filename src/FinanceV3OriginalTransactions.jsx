@@ -13,10 +13,10 @@ const btn="min-h-11 rounded-xl border border-slate-300 bg-white px-3 py-2 text-s
 const baseMethods=["TNG","CASH","BANK","GRAB PAY"],baseExpense=["饮食","教育","住房","日用","交通","娱乐","运动","医疗","美容"],baseIncome=["Salary","Allowance","Part-time","Gift","Others"];
 const strings=v=>Array.isArray(v)?v.filter(s=>typeof s==="string"&&s.trim()===s&&s.length):[];
 const unique=(...items)=>[...new Set(items.flat().filter(Boolean))];
-function OriginalEditor({opening,onSubmit,onClose,disabled}){
+export function OriginalEditor({opening,onSubmit,onClose,disabled}){
  const {language}=useFinanceLanguage(),t=(cn,en)=>language==="zh"?cn:en;
  const {snapshot,source,action,row}=opening,options=snapshot.legacy.settingsRow?.custom_options??{};
- const initialType=row?.type??"expense";
+ const initialType=row?.type??opening.initialType??"expense";
  const categoriesFor=type=>type==="income"?unique(baseIncome,strings(options.incomeCategories)):unique(baseExpense,strings(options.expenseCategories));
  const methodsFor=type=>unique(baseMethods,strings(type==="income"?options.incomeMethods:options.expenseMethods));
  const accountMethods=unique(baseMethods,strings(options.incomeMethods),strings(options.expenseMethods));
