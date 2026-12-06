@@ -146,3 +146,39 @@ export function v3ContactReportTable(report,{zh=false}={}){
   ...report.settlements.map(r=>[r.date,r.kind,r.direction,r.amountMinor/100,r.originalDate,r.activity])
  ];
 }
+
+// Report scope never changes the natural-month or full Activity budget.
+export function v3PersonalReportTable(ctx,{first,last,zh=false}){
+ const t=(cn,en)=>zh?cn:en,period=buildV3PeriodReport(ctx,{first,last});
+ return [[t("个人收支报告","Personal income and expense report")],
+  [t("日期范围","Date range"),first,last],[t("已确认数据截至","Confirmed through"),ctx.model.asOfDate],
+  [t("收入 MYR","Income MYR"),period.personal.incomeMinor/100,t("个人消费 MYR","Personal expense MYR"),period.personal.expenseMinor/100],[],
+  [t("日期","Date"),t("来源","Source"),t("类型","Kind"),t("分类","Category"),t("个人金额 MYR","Personal amount MYR")],
+  ...period.entries.map(r=>[r.date,r.sourceType,r.kind,r.category,r.minor/100])];
+}
+export function v3ActivityReportTable(ctx,{activityId,first,last,zh=false}){
+ const t=(cn,en)=>zh?cn:en,inRange=range(ctx,{first,last}),all=buildV3ActivityReport(ctx,activityId);
+ const entries=all.entries.filter(inRange),splitTransactions=all.splitTransactions.filter(inRange),ordinary=entries.filter(e=>e.sourceType==="record");
+ const obligations=all.obligations.filter(inRange),keys=new Set(obligations.map(d=>d.key)),debtByKey=new Map(obligations.map(d=>[d.key,d]));
+ const personalMinor=sum(entries,r=>r.minor),ordinaryMinor=sum(ordinary,r=>r.minor);
+ const billMinor=add(ordinaryMinor,sum(splitTransactions,r=>r.billMinor));
+ const merchantMinor=add(ordinaryMinor,sum(splitTransactions,r=>r.merchantPaidMinor));
+ const recv=sum(obligations.filter(d=>d.direction==="receivable"),d=>d.outstandingMinor),pay=sum(obligations.filter(d=>d.direction==="payable"),d=>d.outstandingMinor);
+ const settlements=[];
+ for(const e of ctx.model.debt.history)for(const a of e.allocations.filter(x=>keys.has(x.debtKey))){
+  const d=debtByKey.get(a.debtKey);
+  settlements.push([e.date,ctx.names.get(d.contactId)??"",e.kind,d.direction,(e.kind==="reverse"?-a.minor:a.minor)/100,d.date]);
+ }
+ return [[t("活动结算报告","Activity settlement report"),all.activity.title],
+  [t("原始消费范围","Original expense range"),first,last],[t("结算截至","Settlements through"),ctx.model.asOfDate],
+  [t("期间个人消费 MYR","Period personal expense MYR"),personalMinor/100,t("相关账单 MYR","Related recorded bills MYR"),billMinor/100],
+  [t("本人商家付款 MYR","Owner merchant payments MYR"),merchantMinor/100,t("其他参与者份额 MYR","Other recorded shares MYR"),(billMinor-personalMinor)/100],
+  [t("该范围应收 MYR","Receivable MYR"),recv/100,t("该范围应付 MYR","Payable MYR"),pay/100],[],
+  [t("全活动个人预算 MYR","Full Activity personal budget MYR"),all.budgetMinor===null?"":all.budgetMinor/100,t("全活动剩余预算 MYR","Full Activity budget remaining MYR"),all.remainingMinor===null?"":all.remainingMinor/100],[],
+  [t("日期","Date"),t("分类","Category"),t("来源","Source"),t("账单 MYR","Bill MYR"),t("个人消费 MYR","Personal expense MYR"),t("本人商家付款 MYR","Owner merchant MYR")],
+  ...ordinary.map(r=>[r.date,r.category,"record",r.minor/100,r.minor/100,r.minor/100]),
+  ...splitTransactions.map(r=>[r.date,r.category,"split",r.billMinor/100,r.personalExpenseMinor/100,r.merchantPaidMinor/100]),[],
+  [t("联系人","Contact"),t("消费日期","Original date"),t("方向","Direction"),t("原债务 MYR","Original MYR"),t("已偿还 MYR","Repaid MYR"),t("剩余 MYR","Outstanding MYR")],
+  ...obligations.map(d=>[ctx.names.get(d.contactId)??"",d.date,d.direction,d.originalMinor/100,(d.originalMinor-d.outstandingMinor)/100,d.outstandingMinor/100]),[],
+  [t("结算日期","Settlement date"),t("联系人","Contact"),t("操作","Operation"),t("方向","Direction"),t("金额 MYR","Amount MYR"),t("原始消费日期","Original date")],...settlements];
+}
