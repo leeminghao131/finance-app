@@ -59,6 +59,9 @@ import FinanceNativeChart from "./FinanceNativeChart.jsx";
 // Load import/export tools only when opened; keep spreadsheet parsing out of the dashboard bundle.
 const FinanceCsvImportPanel = React.lazy(() => import("./FinanceCsvImportPanel.jsx"));
 const FinanceExcelExportPanel = React.lazy(() => import("./FinanceExcelExportPanel.jsx"));
+// TEST-only V3 panels are deferred; Production retains the existing entry flow.
+const FinanceV3ReviewPanel = React.lazy(() => import("./FinanceV3ReviewPanel.jsx"));
+const FinanceV3SplitEditor = React.lazy(() => import("./FinanceV3SplitEditor.jsx"));
 import { normalizeRecord, normalizeTransfer, toRecordPayload } from "./financeRecords.js";
 import { fetchFinanceSnapshot } from "./financeCloudService.js";
 import {loadSnapshotAfterWriteStability} from "./financeSnapshotReadGuard.js";
@@ -764,6 +767,11 @@ function FinanceVisualizerAppContent() {
   const [dataLoading, setDataLoading] = useState(false);
   const [syncStatus, setSyncStatus] = useState("");
   const [records, setRecords] = useState([]);
+  const [v3Snapshot,setV3Snapshot]=useState(null);
+  const [v3ReviewOpen,setV3ReviewOpen]=useState(false);
+  const [v3SplitOpen,setV3SplitOpen]=useState(false);
+  const v3ReviewTriggerRef=useRef(null),v3SplitTriggerRef=useRef(null);
+  const v3ContactCreateIntentRef=useRef(null);
   const [deletedRecords, setDeletedRecords] = useState([]);
   const [transfers, setTransfers] = useState([]);
   const [deletedTransfers, setDeletedTransfers] = useState([]);
@@ -967,6 +975,7 @@ function FinanceVisualizerAppContent() {
   }, []);
 
   useEffect(() => {
+    setV3Snapshot(null);setV3ReviewOpen(false);setV3SplitOpen(false);v3ContactCreateIntentRef.current=null;
     if (user) {
       liveUserIdRef.current = user.id;
       setVerifiedDataOwnerId(null);
@@ -1027,7 +1036,9 @@ function FinanceVisualizerAppContent() {
       }, 350);
     };
     const channel = supabase.channel("finance-updates-" + accountId);
-    for (const table of ["records", "transfers", "user_settings", "monthly_budgets", "finance_activities", "finance_activity_links", "finance_claims", "finance_claim_repayments"]) {
+    const watchedTables=["records", "transfers", "user_settings", "monthly_budgets", "finance_activities", "finance_activity_links", "finance_claims", "finance_claim_repayments"];
+    if(isTestEnvironment)watchedTables.push("finance_v3_contacts","finance_v3_splits","finance_v3_debt_events","finance_v3_activity_operations");
+    for (const table of watchedTables) {
       channel.on("postgres_changes", {
         event: "*", schema: "public", table, filter: "user_id=eq." + accountId,
       }, scheduleRefresh);
@@ -1117,13 +1128,19 @@ useEffect(() => {
     setDataLoading(true);setSyncProgress("");
     setSyncStatus(background?"Refreshing finance data...":"Loading complete cloud data...");
     try {
-      const snapshot=await loadSnapshotAfterWriteStability(
-        ()=>fetchFinanceSnapshot(supabase,accountId,(loaded,total,table)=>{
-          if(isCurrent())setSyncProgress(table+": "+loaded+" / "+total);
-        }),
+      const loaded=await loadSnapshotAfterWriteStability(
+        async()=>{
+          const progress=(loaded,total,table)=>{if(isCurrent())setSyncProgress(table+": "+loaded+" / "+total);};
+          if(!isTestEnvironment)return {legacy:await fetchFinanceSnapshot(supabase,accountId,progress),v3:null};
+          const {fetchV3UnifiedSnapshotTest}=await import("./financeV3UnifiedSnapshot.js");
+          const v3=await fetchV3UnifiedSnapshotTest(supabase,{target:"test",ownerId:accountId,asOfDate:today(),cryptoProvider:globalThis.crypto,onProgress:progress});
+          return {legacy:v3.legacy,v3};
+        },
         ()=>ledgerMutationEpochRef.current,isCurrent
       );
-      if(!snapshot||!isCurrent())return;
+      if(!loaded||!isCurrent())return;
+      const snapshot=loaded.legacy;
+      setV3Snapshot(loaded.v3);
       setRecords(snapshot.records);
       setDeletedRecords(snapshot.deletedRecords);
       setTransfers(snapshot.transfers);
@@ -1153,11 +1170,12 @@ useEffect(() => {
       setSyncStatus("Cloud synced — all records loaded");
       setVerifiedDataOwnerId(accountId);
       setSyncProgress("");setInitialDataReady(true);setDataLoading(false);
+      return loaded;
     }catch(error){
       if(!isCurrent())return;
       // A failed background refresh means the cached figures may be stale.
       // Hide the dashboard rather than presenting previous totals as verified.
-      setVerifiedDataOwnerId(null);setInitialDataReady(false);
+      setVerifiedDataOwnerId(null);setInitialDataReady(false);setV3Snapshot(null);
       setSyncStatus("Cloud sync failed: "+(error.message||"unknown error")+". Totals hidden until cloud data is verified.");
       setSyncProgress("");setDataLoading(false);
     }
@@ -2517,6 +2535,37 @@ async function addRecord(e) {
     return saved;
   }
 
+  // Contact changes do not mutate financial amounts. Retain the exact create
+  // ID across uncertain acknowledgements, then require a verified refresh.
+  async function createV3ContactFromUI(name) {
+    const owner=user?.id;
+    if(!isTestEnvironment||!owner||!initialDataReady||dataLoading||liveUserIdRef.current!==owner||v3Snapshot?.ownerId!==owner)throw Error("Verified TEST account required");
+    const {v3ContactName}=await import("./financeV3Contacts.js");
+    const value=v3ContactName(name),prior=v3ContactCreateIntentRef.current;
+    if(prior&&prior.ownerId===owner&&prior.name!==value)throw Error("A contact creation is awaiting confirmation; retry the same name first");
+    const intent=prior?.ownerId===owner?prior:{ownerId:owner,name:value,id:globalThis.crypto.randomUUID()};
+    v3ContactCreateIntentRef.current=intent;
+    const {createV3ContactTest}=await import("./financeV3ContactService.js");
+    await createV3ContactTest(supabase,{target:"test",...intent});
+    if(liveUserIdRef.current!==owner)throw Error("Account changed during contact save");
+    markLedgerWriteConfirmed();
+    const loaded=await loadCloudData({background:true});
+    if(loaded?.v3?.ownerId!==owner||!loaded.v3.contacts.some(c=>c.id===intent.id))throw Error("Contact saved; cloud verification still required. Retry the same contact.");
+    v3ContactCreateIntentRef.current=null;
+  }
+  async function changeV3ContactFromUI(contact,action,name) {
+    const owner=user?.id;
+    if(!isTestEnvironment||!owner||!initialDataReady||dataLoading||liveUserIdRef.current!==owner||v3Snapshot?.ownerId!==owner||contact.ownerId!==owner)throw Error("Verified TEST account required");
+    const {changeV3ContactTest}=await import("./financeV3ContactService.js");
+    try{
+      await changeV3ContactTest(supabase,{target:"test",ownerId:owner,contact,expectedVersion:contact.version,action,name});
+      if(liveUserIdRef.current!==owner)throw Error("Account changed during contact save");
+      markLedgerWriteConfirmed();
+      const loaded=await loadCloudData({background:true});
+      if(loaded?.v3?.ownerId!==owner)throw Error("Contact saved; cloud verification still required");
+    }catch(error){if(liveUserIdRef.current===owner)await loadCloudData({background:true});throw error;}
+  }
+
   async function signOut() {
     await supabase.auth.signOut();
   }
@@ -2533,6 +2582,18 @@ async function addRecord(e) {
       status={syncStatus} progress={syncProgress} onRetry={()=>loadCloudData()}
       onSignOut={signOut} isTestEnvironment={isTestEnvironment}/>;
   }
+// Temporary safety boundary: do not expose incomplete legacy totals or legacy
+// write controls when an atomic snapshot contains V3 financial authorities.
+// Only TEST can enter this path. Production remains on the original UI.
+const currentV3=isTestEnvironment&&v3Snapshot?.ownerId===user?.id?v3Snapshot:null;
+const v3NeedsUnifiedView=!!currentV3&&(currentV3.splits.length>0||currentV3.debtEvents.length>0||currentV3.activityOperations.length>0||currentV3.legacy.activities.some(a=>a.status==="planned"||a.plannedMonth!=null));
+if(isTestEnvironment&&!currentV3)return <FinanceCosmicLoadingScreen phase="waiting" status="Verified TEST snapshot required" onRetry={()=>loadCloudData()} onSignOut={signOut} isTestEnvironment/>;
+if(v3NeedsUnifiedView)return <div className="mh-ui mh-cosmic-pilot min-h-screen bg-slate-50 p-3 text-slate-900 sm:p-6">
+  <div className="mx-auto max-w-7xl space-y-4">
+    <header className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-slate-900 px-4 py-3 text-white"><b>MH Finance · TEST</b><div className="flex gap-2"><FinanceLanguageButton compactOnMobile/><button type="button" onClick={()=>loadCloudData()} disabled={dataLoading}>{isChinese?"重新核对":"Refresh"}</button><button type="button" onClick={signOut}>{isChinese?"退出登录":"Sign out"}</button></div></header>
+    {dataLoading?<p role="status">{isChinese?"正在重新核对账本…":"Rechecking ledger…"}</p>:<React.Suspense fallback={<div role="status">Loading...</div>}><FinanceV3ReviewPanel key={user.id} snapshot={currentV3} guarded onCreateContact={createV3ContactFromUI} onChangeContact={changeV3ContactFromUI}/></React.Suspense>}
+  </div>
+</div>;
 const balanceAlertLimitLabel = "RM" + Number(balanceLimit || 1500).toLocaleString("en-MY", { maximumFractionDigits: 2 });
 const addRecordTheme =
   form.type === "income"
@@ -2669,8 +2730,10 @@ return (
           <div className="rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-900">
             <span className="mr-2">🧪 TEST MODE / 测试环境</span>
             Only fake transactions. This development build cannot connect to the production database.
+            {currentV3&&<button ref={v3ReviewTriggerRef} type="button" className="ml-3 min-h-11 rounded-xl border border-amber-600 px-3 py-2" disabled={dataLoading} onClick={()=>setV3ReviewOpen(true)}>{isChinese?"V3 内部核对 / 联系人":"V3 internal review / contacts"}</button>}
           </div>
         )}
+        {currentV3&&<FinanceOverlay open={v3ReviewOpen} title={isChinese?"V3 内部核对":"V3 internal review"} widthClass="max-w-6xl" triggerRef={v3ReviewTriggerRef} onClose={()=>setV3ReviewOpen(false)}><React.Suspense fallback={<div role="status">Loading...</div>}>{v3ReviewOpen&&<FinanceV3ReviewPanel key={user.id} snapshot={currentV3} disabled={dataLoading} onCreateContact={createV3ContactFromUI} onChangeContact={changeV3ContactFromUI}/>}</React.Suspense></FinanceOverlay>}
         {undoDeleted && (
           <div role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-blue-50 p-4 text-sm text-blue-900 ring-1 ring-blue-200">
             <span><b>Moved to Recycle Bin:</b> {undoDeleted.category} · {money(undoDeleted.amount)}</span>
@@ -2770,6 +2833,13 @@ return (
 >
   💰 Income
 </button></div>
+{currentV3&&form.type==="expense"&&<div>
+  <button ref={v3SplitTriggerRef} type="button" aria-haspopup="dialog" aria-expanded={v3SplitOpen} disabled={dataLoading||fxCurrency!=="MYR"} onClick={()=>setV3SplitOpen(true)} className="min-h-11 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-bold">{isChinese?"分账消费 · 内部预览":"Split Expense · internal preview"}</button>
+  {fxCurrency!=="MYR"&&<p className="mt-1 text-xs text-amber-700">{isChinese?"外币分账保存尚未接入。":"Foreign-currency split persistence is not integrated."}</p>}
+  <FinanceOverlay open={v3SplitOpen} title={isChinese?"分账消费":"Split Expense"} widthClass="max-w-4xl" triggerRef={v3SplitTriggerRef} onClose={()=>setV3SplitOpen(false)}>
+    <React.Suspense fallback={<div role="status">Loading...</div>}>{v3SplitOpen&&<FinanceV3SplitEditor key={user.id} snapshot={currentV3} form={form} categories={expenseCategoryOptions} methods={expenseMethodOptions} writeEnabled={false} onClose={()=>setV3SplitOpen(false)}/>}</React.Suspense>
+  </FinanceOverlay>
+</div>}
 <label className={"mh-entry-amount " + (fxCurrency==="MYR"?"block":"hidden")}>
   <span className="flex flex-wrap items-center justify-between gap-2 text-sm font-medium text-slate-600">
     <span>Amount (RM)</span>
