@@ -8,7 +8,7 @@ export function buildV3SettlementDraft(draft,{snapshot,methods}){
  if(snapshot.authoritySchema!==1||!Array.isArray(snapshot.debt?.obligations)||!Array.isArray(snapshot.debtEvents)||draft.ownerId!==ownerId)throw Error("Verified owner debt snapshot required");
  if(!["settlement","offset","reverse"].includes(draft.kind))throw Error("Choose settlement operation");
  const contactId=v3Uuid(draft.contactId,"contact ID"),byKey=new Map(snapshot.debt.obligations.map(d=>[d.key,d]));
- let direction=null,method=null,cashMinor=0,allocations=[],reversesEventId=null;
+ let direction=null,method=null,cashMinor=0,allocations=[],reversesEventId=null,excess=null;
  const makeAllocation=(key,minor)=>{
   const debt=byKey.get(key);
   if(!debt||debt.ownerId!==ownerId||debt.contactId!==contactId)throw Error("Debt outside selected contact");
@@ -28,9 +28,14 @@ export function buildV3SettlementDraft(draft,{snapshot,methods}){
    method=draft.method;
    const amount=allocations.reduce((sum,a)=>sum+a.minor,0);
    if(!Number.isSafeInteger(amount))throw Error("Settlement total exceeds precision");
-   cashMinor=(direction==="receivable"?1:-1)*amount;
+   if(draft.actualAmount!==undefined&&draft.actualAmount!==""){
+    const actual=parseV3DraftMinor(draft.actualAmount,{allowZero:false});
+    if(actual<amount)throw Error("Actual cash below allocations");
+    if(actual>amount){excess={minor:actual-amount,disposition:draft.excessDisposition,activityId:draft.excessActivityId??null};}
+    cashMinor=(direction==="receivable"?1:-1)*actual;
+   }else cashMinor=(direction==="receivable"?1:-1)*amount;
   }
  }
- const e={id:draft.id,operationId:draft.operationId,ownerId,contactId,date:draft.date,currency:"MYR",kind:draft.kind,direction,method,cashMinor,allocations,allowCrossActivity:draft.allowCrossActivity===true,reversesEventId};
+ const e={id:draft.id,operationId:draft.operationId,ownerId,contactId,date:draft.date,currency:"MYR",kind:draft.kind,direction,method,cashMinor,allocations,allowCrossActivity:draft.allowCrossActivity===true,reversesEventId,...(excess?{excess}:{})};
  return buildV3DebtEvent(e,{snapshot,ownerId,asOfDate});
 }
