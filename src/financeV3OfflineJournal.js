@@ -42,7 +42,7 @@ function verifySnapshot(s,ownerId){
  else if(s.walletAuthority!==undefined||s.walletEvents?.length)throw Error("Unknown wallet authority");
  if(s.splitMoveAuthority===1){for(const r of s.splitMoves){const v=verifyV3SplitMoveReceipt(r.payload,r,ownerId);if(ops.has(v.operationId))throw Error("Duplicate split move operation");ops.set(v.operationId,{kind:"split.relink",intent:v.payload,entityId:v.splitId,version:v.version,debtSequence:v.debtSequence});}}
  else if(s.splitMoveAuthority!==undefined||s.splitMoves?.length)throw Error("Unknown split move authority");
- if(s.refundAuthority===1){for(const r of verifyV3RefundHistory(s.refunds,{ownerId,asOfDate:s.asOfDate,splits:s.splits})){if(ops.has(r.operationId))throw Error("Duplicate refund operation");ops.set(r.operationId,{kind:"refund.create",intent:r.payload,entityId:r.refundId});}}
+ if(s.refundAuthority===1){for(const r of verifyV3RefundHistory(s.refunds,{ownerId,asOfDate:s.asOfDate,splits:s.splits,fxConfirmations:s.fxConfirmations??[]})){if(ops.has(r.operationId))throw Error("Duplicate refund operation");ops.set(r.operationId,{kind:"refund.create",intent:r.payload,entityId:r.refundId});}}
  else if(s.refundAuthority!==undefined||s.refunds?.length)throw Error("Unknown refund authority");
  if(s.fxConfirmationAuthority===1){for(const r of verifyV3FxConfirmationHistory(s.fxConfirmations,{ownerId,asOfDate:s.asOfDate,splits:s.splits})){if(ops.has(r.operationId))throw Error("Duplicate FX confirmation operation");ops.set(r.operationId,{kind:"fx.confirm",intent:r.payload,entityId:r.confirmationId});}}
  else if(s.fxConfirmationAuthority!==undefined||s.fxConfirmations?.length)throw Error("Unknown FX confirmation authority");
