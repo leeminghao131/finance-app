@@ -1,0 +1,75 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
+import {v3LegacyRange,calculateV3Entry,compareV3Months,buildV3Wrapped} from "../src/financeV3LegacyParity.js";
+import {discoverSpendingPatterns} from "../src/financeSpendingPatterns.js";
+import {validateV3OpeningBalances,saveV3OnlineSetting} from "../src/financeV3OnlineTools.js";
+import {FINANCE_TEST_PROJECT_URL} from "../src/financeSupabaseTarget.js";
+
+const owner="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",today="2026-12-07";
+const entry=(id,date,kind,minor,sourceType="record",category="Food")=>({key:sourceType+":"+id,sourceId:id,sourceType,ownerId:owner,date,kind,minor,category,note:"synthetic",method:"BANK",activityId:null});
+const personalEntries=[entry("1","2026-11-01","expense",2000),entry("2","2026-12-01","income",50000),entry("s","2026-12-02","expense",15000,"split"),entry("r","2026-12-03","expense",-3000,"refund")];
+function context(){
+ const snapshot={authoritySchema:1,ownerId:owner,asOfDate:today,legacy:{activities:[],monthRows:[{month:"2026-12",category_budgets:{Food:"200.00"}}],settingsRow:{custom_options:{expenseCategories:["Food"]}}},splits:[]};
+ return {snapshot,model:{ownerId:owner,asOfDate:today,personalEntries,splitTransactions:[],wallet:{events:[]}},cash:[]};
+}
+test("Legacy parity 08 calculator fills RM and sen without factor-100 mistakes",()=>{
+ assert.equal(calculateV3Entry("100"),10000);
+ assert.equal(calculateV3Entry("3.50+12.90+2×5.40"),2720);
+ assert.equal(calculateV3Entry("(20+4.55)÷1"),2455);
+ assert.throws(()=>calculateV3Entry("1÷0"));
+ assert.throws(()=>calculateV3Entry("1;2"));
+ assert.throws(()=>calculateV3Entry("-1"));
+});
+test("Legacy parity 09 date presets use inclusive Malaysia calendar days",()=>{
+ assert.deepEqual(v3LegacyRange("recent3",{today}),{first:"2026-12-05",last:today});
+ assert.deepEqual(v3LegacyRange("recent7",{today}),{first:"2026-12-01",last:today});
+ assert.deepEqual(v3LegacyRange("recent30",{today}),{first:"2026-11-08",last:today});
+ assert.deepEqual(v3LegacyRange("month",{today,month:"2026-11"}),{first:"2026-11-01",last:"2026-11-30"});
+ assert.deepEqual(v3LegacyRange("year",{today,year:"2026"}),{first:"2026-01-01",last:today});
+ assert.deepEqual(v3LegacyRange("all",{today}),{all:true,last:today});
+});
+test("Legacy parity 10 comparison includes personal split and negative refund, not merchant advance",()=>{
+ const ctx=context(),before=JSON.stringify(ctx.model.personalEntries);
+ const result=compareV3Months(ctx,"2026-11","2026-12");
+ assert.equal(result.first.expense,20);assert.equal(result.second.expense,120);
+ assert.equal(result.second.income,500);assert.equal(result.second.net,380);
+ assert.equal(result.changes.expense,100);
+ assert.deepEqual(result.categories,[{category:"Food",first:20,second:120,change:100}]);
+ assert.equal(JSON.stringify(ctx.model.personalEntries),before);
+});
+test("Legacy parity 11 radar counts genuine typed purchases, not refund or adjustment rows",()=>{
+ const entries=[entry("one","2026-12-01","expense",10000,"split"),entry("two","2026-12-02","expense",1000,"wallet"),entry("three","2026-12-03","expense",-1000,"refund"),entry("four","2026-12-04","expense",3000,"fx-confirmation")];
+ const r=discoverSpendingPatterns(entries,{asOfDate:today,typedPersonalEntries:true});
+ assert.equal(r.analyzed,2);assert.equal(r.status,"insufficient");
+});
+test("Legacy parity 12 Wrapped net personal spending and budget reconcile after refunds",()=>{
+ const ctx=context();
+ const r=buildV3Wrapped(ctx,{mode:"monthly",month:"2026-12",quarterStart:"2026-12",year:"2026"});
+ assert.equal(r.current.expense,120);assert.equal(r.current.income,500);
+ assert.equal(r.previous.expense,20);assert.equal(r.budget.spent,120);assert.equal(r.budget.remaining,80);
+ assert.equal(r.current.largest.length,1);assert.equal(r.current.largest[0].amount,150);
+ assert.equal(r.current.methods.length,0,"friend payment must not be attributed to an invented MYR account");
+});
+test("Legacy parity 16 opening balance validates negative amounts and retains account names",()=>{
+ assert.deepEqual(validateV3OpeningBalances({BANK:"-25.10",CASH:"150.00"}),{BANK:-25.1,CASH:150});
+ assert.throws(()=>validateV3OpeningBalances({BANK:"2.555"}));
+});
+test("Legacy parity 16 rejects stale opening balance baseline before any database write",async()=>{
+ let writes=0;
+ const client={supabaseUrl:FINANCE_TEST_PROJECT_URL,from(){writes++;throw Error("must not write");}};
+ const snapshot={authoritySchema:1,ownerId:owner,legacy:{settingsRow:{version:2,opening_balances:{BANK:500}}}};
+ await assert.rejects(saveV3OnlineSetting({client,ownerId:owner,snapshot,column:"opening_balances",value:{BANK:300},baseline:JSON.stringify({BANK:100}),guard:()=>true}),/Settings changed/);
+ assert.equal(writes,0);
+});
+test("Legacy parity 08-16 restored paths use V3 data and original controls, never old writers",()=>{
+ const read=p=>readFileSync(new URL("../src/"+p,import.meta.url),"utf8");
+ const app=read("FinanceV3Dashboard.jsx"),work=read("FinanceV3Workspace.jsx"),original=read("FinanceV3OriginalTransactions.jsx");
+ assert.match(app,/FinanceInsightsDock userId=\{snapshot\.ownerId\} customSlots=\{slots\}/);
+ assert.match(app,/FinanceV3AnalyticsPanel ctx=\{d\.ctx\}[^>]+calendarOnly/);
+ assert.match(app,/mh-cosmic-panel/);
+ assert.match(work,/compareMonths=\{\(a,b\)=>compareV3Months/);
+ assert.match(work,/typedPersonalEntries/);
+ assert.match(work,/saveOnlineSetting\("opening_balances"/);
+ assert.match(original,/amountMode==="cents"\?String\(n\):draftMinorText\(n\)/);
+});
