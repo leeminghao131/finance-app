@@ -14,7 +14,7 @@ const canonical=v=>v===null||typeof v!=="object"?JSON.stringify(v):Array.isArray
 // rebuilt from the same confirmed financial authorities, never cached guesses.
 export function hydrateV3WorkspaceSnapshot(s){
  if(s?.authoritySchema!==1)throw Error("Complete encrypted atomic snapshot required");
- const {ownerId,asOfDate}=s,projection=projectV3Splits(s.splits,{ownerId,asOfDate,activities:s.legacy.activities,refunds:s.refunds??[],fxConfirmations:s.fxConfirmations??[],splitMoves:s.splitMoves??[],debtEvents:s.debtEvents});
+ const {ownerId,asOfDate}=s,projection=projectV3Splits(s.splits,{ownerId,asOfDate,activities:s.legacy.activities,refunds:s.refunds??[],fxConfirmations:s.fxConfirmations??[],splitMoves:s.splitMoves??[],debtEvents:s.debtEvents,splitChanges:s.splitChanges??[],debtStates:s.debtStates??[],receipts:s.receipts??[]});
  const rawDebt=replayV3DebtEvents(projection.obligations,s.debtEvents,{ownerId,asOfDate});
  const states=s.notificationAuthority===1?projectV3DebtStates(rawDebt.obligations,s.debtStates,ownerId):null;
  const debt=states?{...rawDebt,obligations:states.obligations}:rawDebt;
