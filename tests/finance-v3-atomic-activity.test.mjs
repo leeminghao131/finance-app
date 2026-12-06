@@ -179,3 +179,18 @@ test("Atomic original operation receipt uses real bigint identity and retains pr
  x.sources.records.find(r=>r.id===id).amount=1;
  await assert.rejects(decodeV3AtomicSnapshot(x,ctx),/disagrees/);
 });
+
+test("Atomic split move source is mandatory, owner-scoped and cannot regress in encrypted history",async()=>{
+ const x=await raw(),before=await decodeV3AtomicSnapshot(x,ctx);
+ const p={ownerId,operationId:uid(9901),kind:"split.relink",splitId:payload.splitId,expectedVersion:1,fromActivityId:activityId,activityId:null,activityVersion:null};
+ const row={user_id:ownerId,id:p.operationId,split_id:p.splitId,version:2,debt_sequence:0,payload:p,created_at:stamp};
+ x.sources.splitMoves=[row];x.counts.splitMoves=1;
+ const after=await decodeV3AtomicSnapshot(x,ctx);
+ assert.equal(after.splitMoveAuthority,1);assert.equal(after.projection.transactions[0].activityId,null);assert.equal(after.debt.obligations[0].version,2);
+ assert.deepEqual(after.splitSummary,before.splitSummary);assert.deepEqual(after.splits,before.splits);
+ const j=reconcileV3OfflineSnapshot(createV3OfflineJournal({ownerId,confirmedSnapshot:before}),after);
+ assert.throws(()=>reconcileV3OfflineSnapshot(j,before),/regressed/);
+ const missing=structuredClone(x);delete missing.sources.splitMoves;await assert.rejects(decodeV3AtomicSnapshot(missing,ctx),/Incomplete atomic/);
+ const foreign=structuredClone(x);foreign.sources.splitMoves[0].user_id=uid(9);await assert.rejects(decodeV3AtomicSnapshot(foreign,ctx),/Cross-owner/);
+ const invalid=structuredClone(x);invalid.sources.splitMoves[0].debt_sequence=1;await assert.rejects(decodeV3AtomicSnapshot(invalid,ctx),/settled debt or versions/);
+});
