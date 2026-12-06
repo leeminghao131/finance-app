@@ -38,7 +38,8 @@ export function projectV3Splits(splits,{ownerId,asOfDate,activities=[],refunds=[
   if(result.personalExpenseMinor>0)personalEntries.push({...source,key:key("split",row.id,"expense"),kind:"expense",minor:result.personalExpenseMinor,category:p.category,note:p.note,activityId,foreignCurrency:p.fx?.currency??null,estimated});
   // Keep each payment source separately auditable; method aggregation is downstream.
   for(const payment of p.payments.filter(x=>x.payerId==="self")){
-   cashMovements.push({...source,key:key("split",row.id,"payment",payment.id),paymentId:payment.id,kind:"merchant-payment",method:payment.methodId,minor:-payment.minor,activityId,estimated:fxDetails?.find(x=>x.paymentId===payment.id)?.status==="estimated"});
+   if(p.walletFunding?.paymentId===payment.id)continue;
+    cashMovements.push({...source,key:key("split",row.id,"payment",payment.id),paymentId:payment.id,kind:"merchant-payment",method:payment.methodId,minor:-payment.minor,activityId,estimated:fxDetails?.find(x=>x.paymentId===payment.id)?.status==="estimated"});
   }
   for(const debt of result.obligations)obligations.push({...source,key:key("split",row.id,"debt",debt.contactId,debt.direction),contactId:debt.contactId,direction:debt.direction,originalMinor:debt.minor,outstandingMinor:debt.minor,activityId,associationVersion:association.version,dueDate:null});
  }
