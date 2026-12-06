@@ -19,11 +19,11 @@ export function compareV3Months(ctx,firstMonth,secondMonth){
  function summarize(month){
   const end=calendarMonthEnd(month),first=month+"-01";
   const p=summarizeV3PersonalEntries(ctx.model.personalEntries,{ownerId:ctx.model.ownerId,first,last:end});
-  return {month,income:rm(p.incomeMinor),expense:rm(p.expenseMinor),net:rm(p.netMinor),count:p.count,categories:Object.fromEntries(p.categories.map(r=>[r.category,r.minor])),p};
+  return {month,income:rm(p.incomeMinor),expense:rm(p.expenseMinor),net:rm(p.netMinor),count:p.count,categories:Object.fromEntries(p.categories.map(r=>[r.category,rm(r.minor)])),p};
  }
  const a=summarize(firstMonth),b=summarize(secondMonth);
  const keys=[...new Set([...Object.keys(a.categories),...Object.keys(b.categories)])];
- const get=(x,k)=>Object.hasOwn(x.categories,k)?x.categories[k]:0;
+ const get=(x,k)=>x.p.categories.find(r=>r.category===k)?.minor??0;
  return {first:a,second:b,changes:{income:rm(sum(b.p.incomeMinor,-a.p.incomeMinor)),expense:rm(sum(b.p.expenseMinor,-a.p.expenseMinor)),net:rm(sum(b.p.netMinor,-a.p.netMinor))},categories:keys.map(category=>({category,first:rm(get(a,category)),second:rm(get(b,category)),change:rm(sum(get(b,category),-get(a,category)))})).sort((x,y)=>Math.max(Math.abs(y.first),Math.abs(y.second))-Math.max(Math.abs(x.first),Math.abs(x.second))||x.category.localeCompare(y.category))};
 }
 // Calculator is display-only; no eval/Function, no change to either amount parser.
