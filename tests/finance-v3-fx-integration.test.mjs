@@ -1,0 +1,93 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {webcrypto} from "node:crypto";
+import {buildV3DraftPreview,suggestV3DraftFunding} from "../src/financeV3SplitDraft.js";
+import {deriveV3FxBill,verifyV3FxSplitPayload,v3ReferencePaymentMinor} from "../src/financeV3FxSplit.js";
+import {buildV3FxConfirmation,verifyV3FxConfirmationReceipt} from "../src/financeV3FxConfirmation.js";
+import {deriveV3ReportContext,buildV3PeriodReport,buildV3ContactSettlementReport,buildV3ActivityReport,v3ActivityReportTable} from "../src/financeV3Reports.js";
+import {v3BudgetForMonth,v3CalendarMonth,v3CashForecast,v3MerchantMethodRatio,v3SearchTransactions} from "../src/financeV3Analytics.js";
+import {fingerprintV3Command} from "../src/financeV3SplitCommand.js";
+import {validateV3SavedSplit} from "../src/financeV3SplitService.js";
+import {buildV3SettlementDraft} from "../src/financeV3SettlementDraft.js";
+import {createV3OfflineJournal,enqueueV3OfflineOperation,claimV3OfflineOperation,confirmV3OfflineOperation,reconcileV3OfflineSnapshot,inspectV3OfflineQueue} from "../src/financeV3OfflineJournal.js";
+import {hydrateV3WorkspaceSnapshot} from "../src/financeV3Workspace.js";
+const id=n=>"00000000-0000-4000-8000-"+String(n).padStart(12,"0"),ownerId=id(1),friend=id(2),other=id(3),activityId=id(4),date="2026-11-30",asOfDate="2026-12-06",stamp="2026-11-30T00:00:00.000Z";
+const contacts=[{id:friend,ownerId,name:"Friend",version:1,createdAt:stamp,updatedAt:stamp,archivedAt:null},{id:other,ownerId,name:"Other",version:1,createdAt:stamp,updatedAt:stamp,archivedAt:null}];
+const activity={id:activityId,userId:ownerId,title:"Trip",budget:1000,status:"finished",startedOn:date,endedOn:asOfDate,version:3,plannedMonth:null,plannedOn:null,defaultCurrency:"CNY",contactIds:[friend,other]};
+const context={ownerId,contactRows:contacts,methodIds:["BANK","CASH"],categoryIds:["饮食"],activities:[activity],asOfDate};
+const base={ownerId,splitId:id(5),operationId:id(6),date,currency:"CNY",category:"饮食",note:"",amount:"100",participantIds:["self",friend],rule:{mode:"equal"},payments:[{id:id(7),payerId:"self",methodId:"BANK",amount:"60"},{id:id(8),payerId:friend,methodId:"",amount:"40"}],funding:{[id(7)]:{self:"30",[friend]:"30"},[id(8)]:{self:"20",[friend]:"20"}},fundingReviewed:true,activitySelection:{mode:"explicit",activityId},fx:{rate:"0.6",rateDate:date,source:"manual",costs:{[id(7)]:{status:"estimated"},[id(8)]:{status:"estimated"}}}};
+const build=d=>buildV3DraftPreview(d,context);
+function snapshot(d=base){
+ const c=build(d);return {authoritySchema:1,fxConfirmationAuthority:1,fxConfirmations:[],ownerId,asOfDate,contacts,activityOperations:[],splits:[{sourceType:"split",id:c.payload.splitId,operationId:c.operationId,ownerId,version:1,date:c.payload.date,payload:c.payload,computed:c.computed}],debtEvents:[],legacy:{records:[],deletedRecords:[],transfers:[],deletedTransfers:[],activities:[activity],activityLinks:[],claims:[],repayments:[],monthRows:[{month:"2026-11",category_budgets:{"饮食":"1000"}}],settingsRow:{opening_balances:{BANK:1000},custom_options:{expenseMethods:[],incomeMethods:[]}}}};
+}
+function confirmation(s,{paymentId=id(7),actualDebitMinor=3500,feeMinor=100,feeIncluded=true,rule={mode:"equal"},confirmationId=id(20),operationId=id(21)}={}){
+ const p=buildV3FxConfirmation({ownerId,operationId,confirmationId,splitId:s.splits[0].id,paymentId,date:"2026-12-03",actualDebitMinor,feeMinor,feeIncluded,rule},s);
+ return {...p,receipt:{status:"committed",ownerId,operationId,confirmationId,version:1,payload:p.payload,computed:p.computed}};
+}
+test("FX original bill and per-payment reference/actual MYR matrix are independently verified",async()=>{
+ const d=structuredClone(base);d.fx.costs[id(7)]={status:"actual",actualDebit:"37",fee:"1",feeIncluded:false,rule:{mode:"equal"}};
+ const c=build(d),fx=c.fxPreview;
+ assert.equal(c.payload.fx.totalMinor,10000);assert.equal(c.payload.totalMinor,6200);
+ assert.equal(c.computed.personalExpenseMinor,3100);assert.equal(c.computed.selfMerchantPaidMinor,3800);assert.equal(c.computed.receivableMinor,1900);assert.equal(c.computed.payableMinor,1200);
+ assert.equal(fx.estimatedOwnerMinor,0);assert.equal(fx.details[0].feeMinor,100);
+ const hash=await fingerprintV3Command(c,webcrypto);
+ const row={id:c.payload.splitId,user_id:ownerId,operation_id:c.operationId,version:1,expense_date:date,payload:c.payload,computed:c.computed,fingerprint:hash,created_at:stamp};
+ assert.equal((await validateV3SavedSplit(row,ownerId,webcrypto)).payload.fx.currency,"CNY");
+ const forged=structuredClone(c.payload);forged.fx.rate="0.7";assert.throws(()=>verifyV3FxSplitPayload(forged),/disagrees/);
+ assert.throws(()=>build({...d,fx:{...d.fx,rateDate:"2026-12-01"}}),/date mismatch/);
+});
+test("JPY zero-decimal bill and CNY three-way rounding conserve original and MYR minor units",()=>{
+ const d={...base,currency:"JPY",amount:"100",participantIds:["self",friend,other],payments:[{id:id(7),payerId:"self",methodId:"BANK",amount:"100"}],fx:{rate:"0.03",rateDate:date,source:"manual",costs:{[id(7)]:{status:"estimated"}}}};
+ d.funding=suggestV3DraftFunding(d);const c=build(d);
+ assert.equal(c.payload.fx.totalMinor,100);assert.equal(c.payload.totalMinor,300);
+ assert.equal(c.fxPreview.original.allocations.reduce((n,a)=>n+a.minor,0),100);
+ assert.equal(c.computed.allocations.reduce((n,a)=>n+a.minor,0),300);
+ assert.throws(()=>build({...d,amount:"100.1"}),/decimal places/);
+ const cn={...d,currency:"CNY",fx:{...d.fx,rate:"0.6"}};cn.funding=suggestV3DraftFunding(cn);
+ const q=build(cn);assert.deepEqual(q.fxPreview.original.allocations.map(a=>a.minor),[3334,3333,3333]);assert.equal(q.payload.totalMinor,6000);assert.equal(q.computed.allocations.reduce((n,a)=>n+a.minor,0),6000);
+ assert.equal(v3ReferencePaymentMinor(101,"JPY","0.035"),354);
+});
+for(const [mode,rule,expected] of [["proportional",{mode:"proportional"},1850],["self",{mode:"self"},1900],["contact",{mode:"contact",contactId:friend},1800],["equal",{mode:"equal"},1850],["manual",{mode:"manual",allocations:[{participantId:friend,minor:1700},{participantId:"self",minor:2000}]},2000]]){
+ test("FX difference rule "+mode+" applies fee exactly once",()=>{
+  const s=snapshot(),q=confirmation(s,{actualDebitMinor:3700,feeMinor:100,feeIncluded:true,rule});
+  assert.equal(q.computed.actualMinor,3700);assert.equal(q.computed.merchantCostMinor,100);
+  assert.equal(q.computed.personalExpenseMinor,expected-1800);assert.equal(q.computed.cashMinor,-100);
+ });
+}
+test("Actual debit correction after prior settlement preserves historical repayment and original month budget",()=>{
+ const s=snapshot(),initial=hydrateV3WorkspaceSnapshot(s),old=deriveV3ReportContext(initial);
+ assert.equal(old.model.totalBalanceMinor,96400);assert.equal(old.model.personal.expenseMinor,3000);assert.equal(old.model.estimatedOwnerMinor,3600);
+ const original=structuredClone(s.splits[0]);
+ const originalPay=initial.debt.obligations.find(d=>d.direction==="payable");
+ const settled=buildV3SettlementDraft({id:id(30),operationId:id(31),ownerId,contactId:friend,date:"2026-12-02",kind:"settlement",direction:"payable",method:"BANK",allocations:[{debtKey:originalPay.key,amount:"12"}]},{snapshot:initial,methods:["BANK"]});
+ const prior={...s,debtEvents:[settled]};
+ const a=confirmation(prior),b=confirmation(prior,{paymentId:id(8),actualDebitMinor:2100,feeMinor:0,confirmationId:id(22),operationId:id(23)});
+ assert.deepEqual(a.computed.obligations,[{contactId:friend,direction:"payable",minor:50}]);assert.equal(a.computed.cashMinor,100);assert.equal(a.computed.personalExpenseMinor,-50);
+ assert.deepEqual(b.computed.obligations,[{contactId:friend,direction:"receivable",minor:150}]);assert.equal(b.computed.cashMinor,0);
+ const next={...prior,fxConfirmations:[a.receipt,b.receipt]},ctx=deriveV3ReportContext(next),m=ctx.model;
+ assert.deepEqual(next.splits[0],original);assert.deepEqual(next.debtEvents[0],settled);
+ assert.equal(m.totalBalanceMinor,95300);assert.equal(m.personal.expenseMinor,2800);assert.equal(m.estimatedOwnerMinor,0);assert.equal(m.hasEstimatedFx,false);
+ assert.equal(m.debt.obligations.find(d=>d.key===originalPay.key).outstandingMinor,0);
+ assert.equal(v3BudgetForMonth(ctx,"2026-11").expenseMinor,2800);assert.equal(v3BudgetForMonth(ctx,"2026-12").expenseMinor,0);
+ assert.equal(v3CalendarMonth(ctx,"2026-11").daily.at(-1).expenseSen,2800);
+ assert.equal(v3CalendarMonth(ctx,"2026-12").daily.find(d=>d.date==="2026-12-03").cashSen,100);
+ assert.equal(v3CashForecast(ctx).currentMinor,95300);
+ assert.equal(v3MerchantMethodRatio(ctx,{first:date,last:date}).totalMinor,3500);
+ assert.equal(buildV3ActivityReport(ctx,activityId).personal.expenseMinor,2800);
+ assert.ok(JSON.stringify(v3ActivityReportTable(ctx,{activityId,first:date,last:date})).includes("CNY"));
+ assert.equal(v3SearchTransactions(ctx,{from:date,to:date}).reduce((n,r)=>n+r.personalMinor,0),2800);
+ const report=buildV3ContactSettlementReport(ctx,{contactId:friend,first:date,last:asOfDate});assert.ok(report.rows.some(r=>r.sourceType==="fx-confirmation"));assert.ok(report.rows.some(r=>r.fxOriginalBill===100));
+ assert.throws(()=>confirmation(next),/already confirmed/);
+ assert.throws(()=>deriveV3ReportContext({...next,fxConfirmations:[a.receipt,{...a.receipt}]}),/Duplicate/);
+ assert.throws(()=>verifyV3FxConfirmationReceipt(a.payload,{...a.receipt,computed:{...a.computed,cashMinor:101}},{ownerId,splits:s.splits,asOfDate}),/Unverified/);
+});
+test("FX confirmation journal persists exact command and rejects history regression",async()=>{
+ const s=snapshot(),a=confirmation(s);let j=createV3OfflineJournal({ownerId,confirmedSnapshot:s});
+ j=await enqueueV3OfflineOperation(j,{kind:"fx.confirm",id:a.payload.operationId,intent:a.payload,cryptoProvider:webcrypto});
+ assert.equal(inspectV3OfflineQueue(j).hasUnconfirmed,true);
+ const claim=claimV3OfflineOperation(j,{leaseId:id(50),now:Date.parse(stamp)});assert.deepEqual(claim.operation.intent,a.payload);
+ j=await confirmV3OfflineOperation(claim.journal,{id:a.payload.operationId,leaseId:id(50),receipt:a.receipt,cryptoProvider:webcrypto});
+ const next={...s,fxConfirmations:[a.receipt]};
+ j=reconcileV3OfflineSnapshot(j,next);assert.equal(inspectV3OfflineQueue(j).hasUnconfirmed,false);
+ assert.throws(()=>reconcileV3OfflineSnapshot(j,s),/regressed/);
+});
