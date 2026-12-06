@@ -12,6 +12,7 @@ import {useFinanceLanguage} from "./FinanceLanguageLayer.jsx";
 /** Animated in-app alerts only, no push permissions/paid provider/browser notifications. */
 export default function FinanceStage2Hub({
   bills=[],reviewState={threshold:500,decisions:[]},checks=[],claims=[],onOpenClaim=()=>{},
+  debtNotifications=[],onOpenDebt=()=>{},
   records=[],transfers=[],claimMovements=[],balances=[],categories=[],methods=[],
   onSaveBills,onConfirmBillPayment,onSaveReview,onUpdateRecord,onDeleteRecord,onEditFx,onOpenAccountCheck,
   onSaveChecks,onExecuteTransfers,onPrefillRecord,
@@ -56,16 +57,23 @@ export default function FinanceStage2Hub({
     ...candidates.map(x=>({type:"review",id:x.id,ref:x.id,title:x.record.category,extra:x.record.date})),
     ...claims.filter(x=>x.outstanding>0).map(x=>({type:"claim",id:x.id,ref:x.id,
       title:x.title,extra:"RM "+Number(x.outstanding).toFixed(2)})),
+    ...debtNotifications.map(x=>({type:"debt",id:x.id,ref:x.key,title:x.contactName,extra:x.extra,unread:x.unread,direction:x.direction})),
   ];
   // Only overdue bills and unconfirmed anomalous transactions trigger notifications.
   // Method discrepancies are handled on demand via the left-side Balance Check drawer.
-  const firstOfType=["claim","bill","review"]
+  const firstOfType=["debt","claim","bill","review"]
     .map(type=>alerts.find(item=>item.type===type)).filter(Boolean);
   const prioritized=[...firstOfType,
     ...alerts.filter(item=>!firstOfType.includes(item))];
-  const alertCount=alerts.length;
+  const alertCount=alerts.filter(x=>x.type!=="debt"||x.unread).length;
+  const debtCount=debtNotifications.length;
+  const alertIcon=item=>item.type==="debt"?"↔":item.type==="bill"?"🗓️":item.type==="claim"?"🧾":"🔎";
+  const alertTitle=item=>item.type==="debt"?(item.direction==="receivable"?t("朋友欠我","Receivable"):t("我欠朋友","Payable")):item.type==="bill"?t("账单到期提醒","Bill due"):item.type==="claim"?t("等待报销","Claim outstanding"):t("交易待确认","Review transaction");
   const open=(type,ref=null,source=null)=>{
     if(disabled)return;
+    if(type==="debt"){
+      setMenu(false);cancelHoverClose();onOpenDebt(ref,source);return;
+    }
     if(type==="claim"){
       setMenu(false);cancelHoverClose();
       onOpenClaim(ref,source);
@@ -118,7 +126,7 @@ export default function FinanceStage2Hub({
             setMenu(value=>!value);
           else setMenu(true);
         }} className="mh-stage2-notifications__bell">
-        <FinanceNotificationEmblem active={alertCount>0} />
+        <FinanceNotificationEmblem active={alertCount>0||debtCount>0} />
         {alertCount>0&&<span className="mh-stage2-notifications__count">{alertCount>99?"99+":alertCount}</span>}
       </button>
       {menu&&<div className="mh-stage2-notifications__menu"
@@ -126,15 +134,14 @@ export default function FinanceStage2Hub({
         onPointerLeave={hoverLeave}
         aria-label={t("逐条待处理通知","Individual pending notifications")}>
         <p className="px-2 py-1 text-xs font-semibold text-slate-500">
-          {t("待处理提醒","Pending reminders")} · {alertCount}
+          {t("待处理提醒","Pending reminders")} · {alerts.length}{debtCount>0&&<span> · {t("未结债务","Open debts")} {debtCount}</span>}
         </p>
         <div className="mh-stage2-notifications__alert-list">
           {prioritized.map(item=><button key={item.type+":"+item.id}
             type="button" aria-haspopup="dialog" onClick={e=>open(item.type,item.ref,e.currentTarget)}>
-            <span aria-hidden="true">{item.type==="bill"?"🗓️":item.type==="claim"?"🧾":"🔎"}</span>
+            <span aria-hidden="true">{alertIcon(item)}</span>
             <span className="min-w-0 flex-1">
-              <b className="block">{item.type==="bill"?t("账单到期提醒","Bill due"):item.type==="claim"?t("等待报销","Claim outstanding"):
-                t("交易待确认","Review transaction")}</b>
+              <b className="block">{alertTitle(item)}</b>
               <span className="block break-words text-xs text-slate-500" data-i18n-ignore>
                 {item.title} · {item.extra}
               </span>
@@ -149,10 +156,9 @@ export default function FinanceStage2Hub({
       {!menu&&prioritized.slice(0,3).map(item=><button type="button" key={item.type+":"+item.id} aria-haspopup="dialog"
         onClick={e=>open(item.type,item.ref,e.currentTarget)}
         className="mh-stage2-notifications__toast" title={t("点开查看并处理","Open to review and act")}>
-        <span aria-hidden="true">{item.type==="bill"?"🗓️":item.type==="claim"?"🧾":"🔎"}</span>
+        <span aria-hidden="true">{alertIcon(item)}</span>
         <span className="min-w-0">
-          <b>{item.type==="bill"?t("账单到期提醒","Bill due"):item.type==="claim"?t("等待报销","Claim outstanding"):
-              t("交易待确认","Review transaction")}</b>
+          <b>{alertTitle(item)}</b>
           <span className="block truncate text-xs" data-i18n-ignore>{item.title} · {item.extra}</span>
         </span>
         <span aria-hidden="true">›</span>
