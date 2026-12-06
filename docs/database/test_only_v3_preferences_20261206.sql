@@ -46,56 +46,13 @@ begin
  elsif k='goals.savings' then
   if jsonb_typeof(v) is distinct from 'array' or jsonb_array_length(v)>50 then raise exception 'Invalid savings goals';end if;
   for plan in select x from jsonb_array_elements(v) x loop
-   if not coalesce(public.finance_v3_exact_keys(plan,array['id','title','target','saved','deadline']) or public.finance_v3_exact_keys(plan,array['id','title','target','saved','deadline','savedMode','budgetMultiplier']),false) or jsonb_typeof(plan->'id') is distinct from 'string' or coalesce(plan->>'id','')!~'^[A-Za-z0-9-]{8,80}
- if k='budget.month' then
-  if expected=0 then
-   insert into public.monthly_budgets(user_id,month,category_budgets) values(own,mon,v) returning version,category_budgets into actual,saved_value;
-  else
-   update public.monthly_budgets set category_budgets=v where user_id=own and month=mon and version=expected returning version,category_budgets into actual,saved_value;
-  end if;
- elsif k='budget.template' then
-  if expected=0 then insert into public.user_settings(user_id,category_budgets) values(own,v) returning version,category_budgets into actual,saved_value;
-  else update public.user_settings set category_budgets=v where user_id=own and version=expected returning version,category_budgets into actual,saved_value;end if;
- elsif k='forecast.plans' then
-  if expected=0 then insert into public.user_settings(user_id,forecast_plans) values(own,v) returning version,forecast_plans into actual,saved_value;
-  else update public.user_settings set forecast_plans=v where user_id=own and version=expected returning version,forecast_plans into actual,saved_value;end if;
- else
-  col:=case k when 'options.custom' then 'custom_options' when 'goals.savings' then 'savings_goals' when 'filters.saved' then 'saved_filters' end;
-  -- Only a fixed server-side whitelist can supply a column name.
-  if expected=0 then execute format('insert into public.user_settings(user_id,%I) values($1,$2) returning version,%I',col,col) into actual,saved_value using own,v;
-  else execute format('update public.user_settings set %I=$1 where user_id=$2 and version=$3 returning version,%I',col,col) into actual,saved_value using v,own,expected;end if;
- end if;
- if actual is distinct from expected+1 or saved_value is distinct from v then raise exception 'Settings version conflict; nothing applied' using errcode='40001';end if;
- new.id:=(p->>'operationId')::uuid;new.version:=actual;
- new.result:=jsonb_build_object('version',actual,'kind',k,'month',p->'month','value',saved_value);
- new.created_at:=statement_timestamp();return new;
-end $$;
- or (plan->>'id')=any(ids) or jsonb_typeof(plan->'title') is distinct from 'string' or char_length(plan->>'title') not between 1 and 100 or plan->>'title'<>btrim(plan->>'title') or jsonb_typeof(plan->'deadline') is distinct from 'string' then raise exception 'Invalid savings goal';end if;
+   if not coalesce(public.finance_v3_exact_keys(plan,array['id','title','target','saved','deadline']) or public.finance_v3_exact_keys(plan,array['id','title','target','saved','deadline','savedMode','budgetMultiplier']),false) or jsonb_typeof(plan->'id') is distinct from 'string' or coalesce(plan->>'id','')!~'^[A-Za-z0-9-]{8,80}$' or (plan->>'id')=any(ids) or jsonb_typeof(plan->'title') is distinct from 'string' or char_length(plan->>'title') not between 1 and 100 or plan->>'title'<>btrim(plan->>'title') or jsonb_typeof(plan->'deadline') is distinct from 'string' then raise exception 'Invalid savings goal';end if;
    foreach field in array array['target','saved'] loop
     if jsonb_typeof(plan->field) is distinct from 'number' then raise exception 'Invalid goal amount';end if;
     amount:=(plan->>field)::numeric;
     if amount<0 or (field='target' and amount=0) or amount*100<>trunc(amount*100) or amount*100>99999999999999 then raise exception 'Invalid goal amount';end if;
    end loop;
-   if plan->>'deadline'<>'' and (plan->>'deadline'!~'^[0-9]{4}-[0-9]{2}-[0-9]{2}
- if k='budget.month' then
-  if expected=0 then
-   insert into public.monthly_budgets(user_id,month,category_budgets) values(own,mon,v) returning version,category_budgets into actual,saved_value;
-  else
-   update public.monthly_budgets set category_budgets=v where user_id=own and month=mon and version=expected returning version,category_budgets into actual,saved_value;
-  end if;
- elsif k='budget.template' then
-  if expected=0 then insert into public.user_settings(user_id,category_budgets) values(own,v) returning version,category_budgets into actual,saved_value;
-  else update public.user_settings set category_budgets=v where user_id=own and version=expected returning version,category_budgets into actual,saved_value;end if;
- else
-  if expected=0 then insert into public.user_settings(user_id,forecast_plans) values(own,v) returning version,forecast_plans into actual,saved_value;
-  else update public.user_settings set forecast_plans=v where user_id=own and version=expected returning version,forecast_plans into actual,saved_value;end if;
- end if;
- if actual is distinct from expected+1 or saved_value is distinct from v then raise exception 'Settings version conflict; nothing applied' using errcode='40001';end if;
- new.id:=(p->>'operationId')::uuid;new.version:=actual;
- new.result:=jsonb_build_object('version',actual,'kind',k,'month',p->'month','value',saved_value);
- new.created_at:=statement_timestamp();return new;
-end $$;
- or to_char((plan->>'deadline')::date,'YYYY-MM-DD')<>plan->>'deadline') then raise exception 'Invalid goal deadline';end if;
+   if plan->>'deadline'<>'' and (plan->>'deadline'!~'^[0-9]{4}-[0-9]{2}-[0-9]{2}$' or to_char((plan->>'deadline')::date,'YYYY-MM-DD')<>plan->>'deadline') then raise exception 'Invalid goal deadline';end if;
    if plan?'savedMode' then
     if coalesce(plan->>'savedMode','') not in ('manual','auto') or jsonb_typeof(plan->'budgetMultiplier') is distinct from 'number' then raise exception 'Invalid goal mode';end if;
     amount:=(plan->>'budgetMultiplier')::numeric;
@@ -107,73 +64,16 @@ end $$;
   if jsonb_typeof(v) is distinct from 'array' or jsonb_array_length(v)>20 then raise exception 'Invalid saved filters';end if;
   for plan in select x from jsonb_array_elements(v) x loop
    flt:=plan->'filters';
-   if not coalesce(public.finance_v3_exact_keys(plan,array['id','name','filters']) and public.finance_v3_exact_keys(flt,array['from','to','type','categories','methods','min','max','keyword','sort']),false) or jsonb_typeof(plan->'id') is distinct from 'string' or coalesce(plan->>'id','')!~'^[A-Za-z0-9-]{8,80}
- if k='budget.month' then
-  if expected=0 then
-   insert into public.monthly_budgets(user_id,month,category_budgets) values(own,mon,v) returning version,category_budgets into actual,saved_value;
-  else
-   update public.monthly_budgets set category_budgets=v where user_id=own and month=mon and version=expected returning version,category_budgets into actual,saved_value;
-  end if;
- elsif k='budget.template' then
-  if expected=0 then insert into public.user_settings(user_id,category_budgets) values(own,v) returning version,category_budgets into actual,saved_value;
-  else update public.user_settings set category_budgets=v where user_id=own and version=expected returning version,category_budgets into actual,saved_value;end if;
- else
-  if expected=0 then insert into public.user_settings(user_id,forecast_plans) values(own,v) returning version,forecast_plans into actual,saved_value;
-  else update public.user_settings set forecast_plans=v where user_id=own and version=expected returning version,forecast_plans into actual,saved_value;end if;
- end if;
- if actual is distinct from expected+1 or saved_value is distinct from v then raise exception 'Settings version conflict; nothing applied' using errcode='40001';end if;
- new.id:=(p->>'operationId')::uuid;new.version:=actual;
- new.result:=jsonb_build_object('version',actual,'kind',k,'month',p->'month','value',saved_value);
- new.created_at:=statement_timestamp();return new;
-end $$;
- or (plan->>'id')=any(ids) or jsonb_typeof(plan->'name') is distinct from 'string' or char_length(plan->>'name') not between 1 and 60 or plan->>'name'<>btrim(plan->>'name') then raise exception 'Invalid saved filter';end if;
+   if not coalesce(public.finance_v3_exact_keys(plan,array['id','name','filters']) and public.finance_v3_exact_keys(flt,array['from','to','type','categories','methods','min','max','keyword','sort']),false) or jsonb_typeof(plan->'id') is distinct from 'string' or coalesce(plan->>'id','')!~'^[A-Za-z0-9-]{8,80}$' or (plan->>'id')=any(ids) or jsonb_typeof(plan->'name') is distinct from 'string' or char_length(plan->>'name') not between 1 and 60 or plan->>'name'<>btrim(plan->>'name') then raise exception 'Invalid saved filter';end if;
    foreach field in array array['from','to','type','min','max','keyword','sort'] loop
     if jsonb_typeof(flt->field) is distinct from 'string' then raise exception 'Invalid filter field';end if;
    end loop;
    if flt->>'type' not in ('all','income','expense') or flt->>'sort' not in ('newest','oldest','amountHigh','amountLow') or char_length(flt->>'keyword')>160 or flt->>'keyword'<>btrim(flt->>'keyword') then raise exception 'Invalid filter choices';end if;
    foreach field in array array['from','to'] loop
-    val:=flt->>field;if val<>'' and (val!~'^[0-9]{4}-[0-9]{2}-[0-9]{2}
- if k='budget.month' then
-  if expected=0 then
-   insert into public.monthly_budgets(user_id,month,category_budgets) values(own,mon,v) returning version,category_budgets into actual,saved_value;
-  else
-   update public.monthly_budgets set category_budgets=v where user_id=own and month=mon and version=expected returning version,category_budgets into actual,saved_value;
-  end if;
- elsif k='budget.template' then
-  if expected=0 then insert into public.user_settings(user_id,category_budgets) values(own,v) returning version,category_budgets into actual,saved_value;
-  else update public.user_settings set category_budgets=v where user_id=own and version=expected returning version,category_budgets into actual,saved_value;end if;
- else
-  if expected=0 then insert into public.user_settings(user_id,forecast_plans) values(own,v) returning version,forecast_plans into actual,saved_value;
-  else update public.user_settings set forecast_plans=v where user_id=own and version=expected returning version,forecast_plans into actual,saved_value;end if;
- end if;
- if actual is distinct from expected+1 or saved_value is distinct from v then raise exception 'Settings version conflict; nothing applied' using errcode='40001';end if;
- new.id:=(p->>'operationId')::uuid;new.version:=actual;
- new.result:=jsonb_build_object('version',actual,'kind',k,'month',p->'month','value',saved_value);
- new.created_at:=statement_timestamp();return new;
-end $$;
- or to_char(val::date,'YYYY-MM-DD')<>val) then raise exception 'Invalid filter date';end if;
+    val:=flt->>field;if val<>'' and (val!~'^[0-9]{4}-[0-9]{2}-[0-9]{2}$' or to_char(val::date,'YYYY-MM-DD')<>val) then raise exception 'Invalid filter date';end if;
    end loop;
    foreach field in array array['min','max'] loop
-    val:=flt->>field;if val<>'' and (val!~'^(0|[1-9][0-9]*)[.][0-9]{2}
- if k='budget.month' then
-  if expected=0 then
-   insert into public.monthly_budgets(user_id,month,category_budgets) values(own,mon,v) returning version,category_budgets into actual,saved_value;
-  else
-   update public.monthly_budgets set category_budgets=v where user_id=own and month=mon and version=expected returning version,category_budgets into actual,saved_value;
-  end if;
- elsif k='budget.template' then
-  if expected=0 then insert into public.user_settings(user_id,category_budgets) values(own,v) returning version,category_budgets into actual,saved_value;
-  else update public.user_settings set category_budgets=v where user_id=own and version=expected returning version,category_budgets into actual,saved_value;end if;
- else
-  if expected=0 then insert into public.user_settings(user_id,forecast_plans) values(own,v) returning version,forecast_plans into actual,saved_value;
-  else update public.user_settings set forecast_plans=v where user_id=own and version=expected returning version,forecast_plans into actual,saved_value;end if;
- end if;
- if actual is distinct from expected+1 or saved_value is distinct from v then raise exception 'Settings version conflict; nothing applied' using errcode='40001';end if;
- new.id:=(p->>'operationId')::uuid;new.version:=actual;
- new.result:=jsonb_build_object('version',actual,'kind',k,'month',p->'month','value',saved_value);
- new.created_at:=statement_timestamp();return new;
-end $$;
- or length(val)>15 or val::numeric*100>99999999999999) then raise exception 'Invalid filter amount';end if;
+    val:=flt->>field;if val<>'' and (val!~'^(0|[1-9][0-9]*)[.][0-9]{2}$' or length(val)>15 or val::numeric*100>99999999999999) then raise exception 'Invalid filter amount';end if;
    end loop;
    if (flt->>'from'<>'' and flt->>'to'<>'' and flt->>'from'>flt->>'to') or (flt->>'min'<>'' and flt->>'max'<>'' and (flt->>'min')::numeric>(flt->>'max')::numeric) then raise exception 'Invalid filter range';end if;
    foreach field in array array['categories','methods'] loop
@@ -195,9 +95,13 @@ end $$;
  elsif k='budget.template' then
   if expected=0 then insert into public.user_settings(user_id,category_budgets) values(own,v) returning version,category_budgets into actual,saved_value;
   else update public.user_settings set category_budgets=v where user_id=own and version=expected returning version,category_budgets into actual,saved_value;end if;
- else
+ elsif k='forecast.plans' then
   if expected=0 then insert into public.user_settings(user_id,forecast_plans) values(own,v) returning version,forecast_plans into actual,saved_value;
   else update public.user_settings set forecast_plans=v where user_id=own and version=expected returning version,forecast_plans into actual,saved_value;end if;
+ else
+  col:=case k when 'options.custom' then 'custom_options' when 'goals.savings' then 'savings_goals' when 'filters.saved' then 'saved_filters' end;
+  if expected=0 then execute format('insert into public.user_settings(user_id,%I) values($1,$2) returning version,%I',col,col) into actual,saved_value using own,v;
+  else execute format('update public.user_settings set %I=$1 where user_id=$2 and version=$3 returning version,%I',col,col) into actual,saved_value using v,own,expected;end if;
  end if;
  if actual is distinct from expected+1 or saved_value is distinct from v then raise exception 'Settings version conflict; nothing applied' using errcode='40001';end if;
  new.id:=(p->>'operationId')::uuid;new.version:=actual;
