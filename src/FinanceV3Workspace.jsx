@@ -1,4 +1,4 @@
-import React,{useEffect,useRef,useState} from "react";
+import React,{useEffect,useMemo,useRef,useState} from "react";
 import {useFinanceLanguage,localizedFinanceConfirm} from "./FinanceLanguageLayer.jsx";
 import {createBrowserV3Workspace} from "./financeV3Workspace.js";
 import FinanceOverlay from "./FinanceOverlay.jsx";
@@ -31,6 +31,7 @@ export default function FinanceV3Workspace({client,ownerId,cloudSnapshot,ownerIs
  const controller=useRef(null),alive=useRef(true),ownerRef=useRef(ownerIsCurrent);
  const offline=!cloudSnapshot||!online;
  const snapshot=offline?cachedSnapshot:cloudSnapshot;
+ const budgetContext=useMemo(()=>{if(!snapshot||mode!=="budget")return null;try{return deriveV3Dashboard(snapshot).ctx;}catch{return null;}},[snapshot,mode]);
  // Draft dates may use the current Malaysia calendar day; historical confirmed
  // reporting keeps the original as-of date and never projects pending entries.
  const today=localDateMY();
@@ -145,11 +146,12 @@ export default function FinanceV3Workspace({client,ownerId,cloudSnapshot,ownerIs
   else setOpening(null);
   setMode(kind);setSplitRevision(n=>n+1);
  }}/>}
- {snapshot&&<FinanceOverlay open={mode!=="dashboard"&&!disabled} title={({review:t("财务详情","Finance details"),ordinary:t("交易记录","Transaction records"),expense:t("新增支出","Add expense"),income:t("新增收入","Add income"),transfer:t("账户转账","Account transfer"),split:t("新增分账","New split"),activity:t("活动管理","Manage Activities"),"split-change":t("分账编辑／回收站","Edit splits / recycle bin"),"split-move":t("分账活动关联","Split Activity link"),wallet:t("外币钱包","Foreign wallet"),fx:t("确认实际扣款","Confirm FX debit"),refund:t("商家退款","Merchant refund"),debt:t("债务结算","Settle debts"),budget:t("月度预算","Monthly budget"),forecast:t("预计收入","Expected income")})[mode]??""} widthClass={["review","ordinary","split"].includes(mode)?"max-w-6xl":"max-w-3xl"} triggerRef={toolTrigger} onClose={()=>{if(!busy){setMode("dashboard");setOpening(null);}}}>
+ {snapshot&&<FinanceOverlay open={mode!=="dashboard"} title={({review:t("财务详情","Finance details"),ordinary:t("交易记录","Transaction records"),expense:t("新增支出","Add expense"),income:t("新增收入","Add income"),transfer:t("账户转账","Account transfer"),split:t("新增分账","New split"),activity:t("活动管理","Manage Activities"),"split-change":t("分账编辑／回收站","Edit splits / recycle bin"),"split-move":t("分账活动关联","Split Activity link"),wallet:t("外币钱包","Foreign wallet"),fx:t("确认实际扣款","Confirm FX debit"),refund:t("商家退款","Merchant refund"),debt:t("债务结算","Settle debts"),budget:t("月度预算","Monthly budget"),forecast:t("预计收入","Expected income")})[mode]??""} widthClass={["review","ordinary","split"].includes(mode)?"max-w-6xl":"max-w-3xl"} triggerRef={toolTrigger} onClose={()=>{if(!busy){setMode("dashboard");setOpening(null);}}}>
  <React.Suspense fallback={<p role="status">Loading...</p>}>
  {mode==="review"&&<FinanceV3ReviewPanel key={splitRevision+":"+reviewTab} initialTab={reviewTab} onSettingsSubmit={cmd=>submit(cmd.kind,cmd.operationId,cmd)} settingsDisabled={blocked} balanceLimit={balanceLimit} snapshot={snapshot} disabled={blocked||offline} ownerIsCurrent={safe} selectedDebtKey={selectedDebtKey} debtOpenRequest={debtOpenRequest} onCreateContact={onCreateContact} onChangeContact={onChangeContact} onChangeDebtState={(debtKey,patch)=>import("./financeV3DebtState.js").then(({buildV3DebtStateCommand})=>{const command=buildV3DebtStateCommand({snapshot,debtKey,operationId:crypto.randomUUID(),...patch});return submit("debt.state",command.operationId,command);})} receiptActions={receiptActions}/>}
  {["expense","income","transfer"].includes(mode)&&opening&&<OriginalEditor key={splitRevision} opening={opening} disabled={createBlocked} onSubmit={cmd=>submit(cmd.kind,cmd.operationId,cmd)} onClose={msg=>{setMessage(msg);setOpening(null);setMode("dashboard");}}/>}
- {mode==="budget"&&opening&&<AnalyticsPanel ctx={opening.ctx} onSettingsSubmit={cmd=>submit(cmd.kind,cmd.operationId,cmd)} settingsDisabled={blocked}/>}
+ {mode==="budget"&&budgetContext&&<AnalyticsPanel ctx={budgetContext} onSettingsSubmit={cmd=>submit(cmd.kind,cmd.operationId,cmd)} settingsDisabled={blocked}/>}
+ {mode==="budget"&&!budgetContext&&<p role="alert">{t("预算账本暂不可核对。","Budget ledger cannot be verified.")}</p>}
  {mode==="forecast"&&opening&&<SettingsEditor snapshot={opening.snapshot} mode="forecast" month={opening.month} disabled={blocked} onSubmit={cmd=>submit(cmd.kind,cmd.operationId,cmd)} onClose={()=>{setMode("dashboard");setOpening(null);}}/>}
  {mode==="ordinary"&&<OriginalTransactions key={splitRevision} snapshot={draftSnapshot} disabled={blocked} createDisabled={createBlocked} onSubmit={cmd=>submit(cmd.kind,cmd.operationId,cmd)}/>}
  {mode==="split"&&<SplitEditor key={splitRevision} snapshot={draftSnapshot} form={{date:draftSnapshot.asOfDate,category:usableCategories[0],note:"",amount:""}} categories={usableCategories} methods={usableMethods} disabled={createBlocked} writeEnabled={true} onConfirm={cmd=>submit("split.create",cmd.operationId,cmd.payload)} onClose={()=>{setMode("dashboard");setSplitRevision(n=>n+1);}}/>}
