@@ -31,7 +31,7 @@ const discovery=(kind,category,titleZh,titleEn,summaryZh,summaryEn,score,samples
 
 export const SPENDING_RADAR_KINDS=Object.freeze(["category","weekday","frequency","large","trend","outlier"]);
 
-export function discoverSpendingPatterns(records,{asOfDate,baselineMonths=3}={}) {
+export function discoverSpendingPatterns(records,{asOfDate,baselineMonths=3,typedPersonalEntries=false}={}) {
   requireCalendarDate(asOfDate);
   if(!Array.isArray(records))throw Error("Complete Expense snapshot is unavailable.");
   if(![3,6].includes(baselineMonths))throw Error("Unsupported spending comparison range.");
@@ -39,11 +39,15 @@ export function discoverSpendingPatterns(records,{asOfDate,baselineMonths=3}={})
   const historyStart=startMonth(monthShift(currentMonth,-Math.max(6,baselineMonths)));
   const expenses=[];
   for(const r of records) {
-    if(!r||r.type!=="expense"||r.deleted_at||r.date>asOfDate)continue;
+    if(!r||(typedPersonalEntries?r.kind:r.type)!=="expense"||r.deleted_at||r.date>asOfDate)continue;
+    // Radar detects purchase frequency/outliers, not net refund adjustments.
+    // Typed inputs retain the authoritative source key and personal minor units.
+    if(typedPersonalEntries&&(!["record","split","wallet"].includes(r.sourceType)||r.minor<=0))continue;
     requireCalendarDate(r.date);
-    const sen=cents(r.amount);
+    const sen=typedPersonalEntries?r.minor:cents(r.amount);
+    if(!Number.isSafeInteger(sen))throw Error("Invalid expense precision");
     if(sen<=0)throw Error("Non-positive Expense in spending analysis.");
-    expenses.push({id:r.id,date:r.date,category:String(r.category||"").trim()||"Unknown",
+    expenses.push({id:typedPersonalEntries?r.key:r.id,date:r.date,category:String(r.category||"").trim()||"Unknown",
       method:String(r.method||""),note:String(r.note||""),sen});
   }
   const eligible=expenses.filter(r=>r.date>=historyStart),recent=eligible.filter(r=>r.date>=shiftCalendarDay(asOfDate,-119));
