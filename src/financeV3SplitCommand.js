@@ -4,6 +4,7 @@
 import {v3Uuid,validateV3Participants} from "./financeV3Contacts.js";
 import {previewV3Split} from "./financeV3SplitCore.js";
 import {requireCalendarDate} from "./financeCalendar.js";
+import {freezeV3SplitActivity} from "./financeV3Activity.js";
 
 const MAX=99999999999999;
 function text(v,label,max=160){
@@ -44,12 +45,14 @@ function ruleData(rule,depth=0){
  }),r=>r.id)};
  throw Error("Unsupported split rule");
 }
-export function buildV3SplitCreateCommand(draft,{ownerId,contactRows,methodIds,categoryIds,asOfDate}){
+export function buildV3SplitCreateCommand(draft,{ownerId,contactRows,methodIds,categoryIds,asOfDate,activities}){
  v3Uuid(ownerId,"owner ID");
  if(draft?.ownerId!==ownerId)throw Error("Split owner mismatch");
  // MYR-only creation protocol until FX confirmation and activity linkage are integrated.
  if(draft.currency!=="MYR")throw Error("Foreign-currency persistence not implemented");
- if(draft.activityId!=null)throw Error("Activity linkage not implemented");
+ if(draft.activityId!=null)throw Error("Activity linkage not implemented through raw ID; select association explicitly");
+ const association=Array.isArray(activities)?freezeV3SplitActivity({ownerId,activities,selection:draft.activitySelection??{mode:"auto"}}):null;
+ if(draft.activitySelection&&!association)throw Error("Complete Activity snapshot required");
  const date=requireCalendarDate(draft.date);
  if(date>requireCalendarDate(asOfDate))throw Error("Future split date not supported");
  const participantIds=validateV3Participants({ownerId,contactRows,participantIds:draft.participantIds}).sort();
@@ -64,7 +67,7 @@ export function buildV3SplitCreateCommand(draft,{ownerId,contactRows,methodIds,c
   return {id:v3Uuid(p.id,"payment ID"),payerId,minor:minor(p.minor,"payment"),methodId};
  }),r=>r.id);
  const funding=sorted(list(draft.funding,"funding allocations",20000).map(f=>({paymentId:v3Uuid(f.paymentId,"payment ID"),participantId:text(f.participantId,"participant"),minor:minor(f.minor,"funding")})),r=>canonical([r.paymentId,r.participantId]));
- const payload={schemaVersion:1,kind:"split.create",ownerId,splitId:v3Uuid(draft.splitId,"split ID"),expectedVersion:0,date,currency:"MYR",category,note:draft.note===""?"":text(draft.note??"","note",1000),totalMinor:minor(draft.totalMinor,"bill"),participantIds,selfId:"self",rule:ruleData(draft.rule),payments,funding};
+ const payload={schemaVersion:1,kind:"split.create",ownerId,splitId:v3Uuid(draft.splitId,"split ID"),expectedVersion:0,date,currency:"MYR",category,note:draft.note===""?"":text(draft.note??"","note",1000),totalMinor:minor(draft.totalMinor,"bill"),participantIds,selfId:"self",rule:ruleData(draft.rule),payments,funding,...(association??{})};
  const computed=previewV3Split(payload);
  return {operationId:v3Uuid(draft.operationId,"operation ID"),payload,computed};
 }
