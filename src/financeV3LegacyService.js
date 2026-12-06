@@ -96,7 +96,7 @@ export function verifyV3LegacyReceipt(p,r,ownerId){
   const before=validateState(source,result.before);
   if(before.entityId!==cmd.entityId||after.entityId!==cmd.entityId||before.version!==cmd.expectedVersion||before.deleted!==(act==="restore")||before.fxCurrency!==after.fxCurrency)throw Error("Unverified original entity revision");
   if(act==="edit"){if(before.fxCurrency!==null||!same(after.value,cmd.value)||(source==="record"&&before.value.type!==after.value.type))throw Error("Unverified original edit");}
-  else if(!same(before.value,after.value))throw Error("Nonfinancial operation changed financial data");
+  else if(!same(before.value,after.value))throw Error(act==="relink"?"Activity reassociation changed financial data":"Soft deletion changed financial data");
   if(act==="relink"){
    const old=validateLinkProof(result.linkBefore),next=validateLinkProof(result.linkAfter);
    if(before.value.type!=="expense"||!same(old,cmd.value)||!next||next.version!==(old?.version??0)+1||old&&next.id!==old.id||next.removed!==(cmd.activityId===null)||next.activityId!==(cmd.activityId??old?.activityId)||cmd.activityId!==null&&result.linkId!==next.id)throw Error("Unverified Activity reassociation");
