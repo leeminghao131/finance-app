@@ -64,7 +64,7 @@ export function buildV3PeriodReport(ctx,{first,last}){
  let running=before;
  const daily=[...days.values()].sort((a,b)=>compare(a.date,b.date)).map(r=>({...r,balanceMinor:running=add(running,r.cashMinor)}));
  const end=add(before,sum(movements,r=>r.minor));
- return {first,last,personal,entries,movements,daily,openingMinor:before,closingMinor:end,cashDeltaMinor:end-before};
+ return {first,last,personal,entries,movements,daily,openingMinor:before,closingMinor:end,cashDeltaMinor:end-before,settlementFxGainMinor:sum((ctx.model.debt.fxAdjustments??[]).filter(inRange),r=>r.gainMinor)};
 }
 export function buildV3ActivityReport(ctx,activityId){
  v3Uuid(activityId,"Activity ID");
@@ -146,7 +146,8 @@ export function buildV3ContactSettlementReport(ctx,{contactId,first,last,activit
   excesses.push({date:e.date,kind:e.kind,direction:origin.direction,disposition:origin.excess.disposition,amountMinor:e.kind==="reverse"?-origin.excess.minor:origin.excess.minor,activity:ctx.snapshot.legacy.activities.find(x=>x.id===origin.excess.activityId)?.title??""});
  }
  const receivableMinor=sum(rows.filter(r=>r.direction==="receivable"),r=>r.outstandingMinor),payableMinor=sum(rows.filter(r=>r.direction==="payable"),r=>r.outstandingMinor);
- return {kind:"contact",contactName:name,first,last,asOfDate:ctx.model.asOfDate,rows:rows.sort((a,b)=>compare(a.date,b.date)||compare(a.key,b.key)),settlements,excesses,receivableMinor,payableMinor,netMinor:receivableMinor-payableMinor};
+ const fxSettlements=(ctx.model.debt.fxAdjustments??[]).filter(e=>e.contactId===contactId&&e.allocations.every(a=>rows.some(r=>r.key===a.debtKey))).map(({date,kind,currency,foreignMinor,rate,principalMinor,actualMyrMinor,gainMinor,direction})=>({date,kind,currency,foreignMinor,rate,principalMinor,actualMyrMinor,gainMinor,direction}));
+ return {kind:"contact",contactName:name,first,last,asOfDate:ctx.model.asOfDate,rows:rows.sort((a,b)=>compare(a.date,b.date)||compare(a.key,b.key)),settlements,excesses,fxSettlements,receivableMinor,payableMinor,netMinor:receivableMinor-payableMinor};
 }
 export function v3CsvText(rows){
  if(!Array.isArray(rows)||rows.some(r=>!Array.isArray(r)))throw Error("Invalid report table");
@@ -171,7 +172,9 @@ export function v3ContactReportTable(report,{zh=false}={}){
   [t("结算日期","Settlement date"),t("操作","Operation"),t("方向","Direction"),t("金额 MYR","Amount MYR"),t("原始消费日期","Original date"),t("活动","Activity")],
   ...report.settlements.map(r=>[r.date,r.kind,r.direction,r.amountMinor/100,r.originalDate,r.activity]),[],
   [t("超额结算日期","Excess settlement date"),t("操作","Operation"),t("方向","Direction"),t("处理方式","Disposition"),t("超额 MYR","Excess MYR"),t("活动","Activity")],
-  ...(report.excesses??[]).map(r=>[r.date,r.kind,r.direction,r.disposition,r.amountMinor/100,r.activity])
+  ...(report.excesses??[]).map(r=>[r.date,r.kind,r.direction,r.disposition,r.amountMinor/100,r.activity]),[],
+  [t("跨币种结算日期","FX settlement date"),t("操作","Operation"),t("方向","Direction"),t("原币","Currency"),t("原币金额","Foreign amount"),t("约定汇率","Agreed rate"),t("抵偿本金 MYR","Principal MYR"),t("实际收付款 MYR","Actual MYR"),t("汇兑损益 MYR","FX gain/loss MYR")],
+  ...(report.fxSettlements??[]).map(r=>[r.date,r.kind,r.direction,r.currency,r.foreignMinor/10**V3_FX_DIGITS[r.currency],r.rate,r.principalMinor/100,r.actualMyrMinor/100,r.gainMinor/100])
  ];
 }
 
