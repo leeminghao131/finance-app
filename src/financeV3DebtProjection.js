@@ -3,6 +3,7 @@
 import {requireCalendarDate} from "./financeCalendar.js";
 import {v3Uuid} from "./financeV3Contacts.js";
 import {validateV3SettlementExcess,isV3ExcessDebt,v3ExcessDirection,v3ExcessDebtKey,v3ExcessPersonalEntry} from "./financeV3SettlementExcess.js";
+import {validateV3SettlementFx,v3SettlementFxAdjustment} from "./financeV3SettlementFx.js";
 const safe=(n,label)=>{if(!Number.isSafeInteger(n))throw Error(label+" exceeds safe integer precision");return n;};
 const positive=(n,label)=>{if(!Number.isSafeInteger(n)||n<=0)throw Error("Invalid "+label);return n;};
 const direction=d=>{if(d!=="receivable"&&d!=="payable")throw Error("Invalid debt direction");return d;};
@@ -32,7 +33,7 @@ function initialState(rows,ownerId,asOfDate){
 export function replayV3DebtEvents(obligations,events,{ownerId,asOfDate}){
  v3Uuid(ownerId,"owner ID");requireCalendarDate(asOfDate);
  if(!Array.isArray(events))throw Error("Complete settlement history required");
- const debts=initialState(obligations,ownerId,asOfDate),history=new Map(),operations=new Set(),reversed=new Set(),cashMovements=[],personalEntries=[];
+ const debts=initialState(obligations,ownerId,asOfDate),history=new Map(),operations=new Set(),reversed=new Set(),cashMovements=[],personalEntries=[],fxAdjustments=[];
  for(let i=0;i<events.length;i++){
   const e=events[i];
   if(e?.ownerId!==ownerId||e.currency!=="MYR"||e.sequence!==i+1)throw Error("Unverified settlement authority or incomplete sequence");
@@ -40,7 +41,7 @@ export function replayV3DebtEvents(obligations,events,{ownerId,asOfDate}){
   requireCalendarDate(e.date);
   if(e.date>asOfDate||history.has(e.id)||operations.has(e.operationId))throw Error("Future or duplicate settlement event");
   if(!Array.isArray(e.allocations)||!e.allocations.length||new Set(e.allocations.map(a=>a?.debtKey)).size!==e.allocations.length)throw Error("Explicit unique debt allocations required");
-  const excess=validateV3SettlementExcess(e);
+  const excess=validateV3SettlementExcess(e),fx=validateV3SettlementFx(e);
   const changes=e.allocations.map(a=>{
    const d=debts.get(textKey(a.debtKey));
    if(!d||d.cancelled||d.contactId!==e.contactId||d.currency!==e.currency||d.date>e.date)throw Error("Debt outside settlement owner/contact/date scope");
@@ -57,7 +58,8 @@ export function replayV3DebtEvents(obligations,events,{ownerId,asOfDate}){
    }else throw Error("Mixed or incorrect settlement direction");
    if(typeof e.method!=="string"||!e.method.trim()||e.method!==e.method.trim()||e.method.length>120)throw Error("Actual cash method required");
    method=e.method;
-   if(e.cashMinor!==safe(sign*(recv+pay+(excess?.minor??0)),"Settlement cash"))throw Error("Actual cash does not match explicit allocations; overpayment requires a separate approved adjustment");
+   if(fx){if(recv+pay!==fx.principalMinor)throw Error("FX settlement principal does not match explicit allocations");fxAdjustments.push(v3SettlementFxAdjustment(e));}
+   else if(e.cashMinor!==safe(sign*(recv+pay+(excess?.minor??0)),"Settlement cash"))throw Error("Actual cash does not match explicit allocations; overpayment requires a separate approved adjustment");
    if(excess){
     if(changes.some(x=>x.minor!==x.d.outstandingMinor)||!changes.some(x=>x.d.activityId===excess.activityId))throw Error("Overpayment must settle selected debts and use their explicit Activity scope");
     if(isV3ExcessDebt(excess)){const key=v3ExcessDebtKey(e);if(debts.has(key))throw Error("Duplicate excess debt origin");debts.set(key,{sourceType:"overpayment",sourceId:e.id,key,ownerId,date:e.date,currency:"MYR",activityId:excess.activityId,contactId:e.contactId,direction:v3ExcessDirection(e),originalMinor:excess.minor,outstandingMinor:excess.minor,version:1,dueDate:null,disposition:excess.disposition});}
@@ -71,6 +73,7 @@ export function replayV3DebtEvents(obligations,events,{ownerId,asOfDate}){
    if(e.direction!==target.event.direction||e.method!==target.method||e.cashMinor!==-target.cashMinor)throw Error("Reversal must exactly reverse original cash");
    const previous=new Map(target.event.allocations.map(a=>[a.debtKey,a.minor]));
    if(changes.length!==previous.size||changes.some(x=>previous.get(x.d.key)!==x.minor))throw Error("Reversal must restore every original allocation exactly");
+   const originalFx=v3SettlementFxAdjustment(e,target.event);if(originalFx)fxAdjustments.push(originalFx);
    const x=validateV3SettlementExcess(target.event);
    if(x){
     if(isV3ExcessDebt(x)){const key=v3ExcessDebtKey(target.event),d=debts.get(key);if(!d||d.cancelled||d.outstandingMinor!==d.originalMinor)throw Error("Reverse applications of excess balance before reversing original settlement");debts.set(key,{...d,outstandingMinor:0,version:safe(d.version+1,"Debt version"),cancelled:true});}
@@ -86,7 +89,7 @@ export function replayV3DebtEvents(obligations,events,{ownerId,asOfDate}){
   if(e.cashMinor!==0)cashMovements.push({sourceType:"debt-event",sourceId:e.id,key:"debt-event:"+e.id,ownerId,date:e.date,currency:"MYR",method,minor:e.cashMinor,kind:e.kind==="reverse"?"settlement-reversal":"settlement"});
   history.set(e.id,{event:structuredClone(e),method,cashMinor:e.cashMinor});operations.add(e.operationId);
  }
- return {obligations:[...debts.values()],cashMovements,personalEntries,history:[...history.values()].map(x=>x.event)};
+ return {obligations:[...debts.values()],cashMovements,personalEntries,fxAdjustments,fxGainMinor:total(fxAdjustments,a=>a.gainMinor),history:[...history.values()].map(x=>x.event)};
 }
 export function summarizeV3Debts(obligations,{ownerId,asOfDate}){
  v3Uuid(ownerId,"owner ID");requireCalendarDate(asOfDate);
