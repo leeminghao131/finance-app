@@ -79,8 +79,8 @@ test("P1 recent filters and heatmap refresh after Kuala Lumpur midnight",()=>{
   const app=src("App.jsx");
   assert.match(app,/filterRecords\(personalRecords, filterMode, selectedMonth, selectedYear, "", localToday\)/);
   assert.match(app,/filterRecords\(personalRecords, filterMode, selectedMonth, selectedYear, keyword, localToday\)/);
-  assert.match(app,/\[personalRecords, filterMode, selectedMonth, selectedYear, localToday\]/);
-  assert.match(app,/\[expenseRecords, periodRecords, filterMode, selectedMonth, localToday\]/);
+  assert.match(app,/\[personalRecords, filterMode, selectedMonth, selectedYear, localToday,activityScope,activityView\]/);
+  assert.match(app,/\[expenseRecords, periodRecords, filterMode, selectedMonth, localToday,activityView,activityScope\]/);
   assert.match(app,/record\.date === localToday/);
 });
 
