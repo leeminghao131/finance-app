@@ -1923,15 +1923,16 @@ const methodBalances = useMemo(() => withActivitySplitMethodBalances(withClaimMe
     }
     const dates = Object.keys(out).sort();
     const firstDate = dates[0];
-    const earlier = firstDate && !activityView ? personalRecords.filter(row => row.date < firstDate) : [];
+    const earlier = firstDate ? personalRecords.filter(row => row.date < firstDate) : [];
+    const priorRows=activityView?[]:earlier;
     const priorClaimCents = firstDate ? analysisCashAdjustments.filter(event=>event.date<firstDate)
       .reduce((sum,event)=>sum+event.sen,0) : 0;
-    let balance = (activityView?0:openingBalanceTotal) + sumType(earlier,"income") - sumType(earlier,"expense") + priorClaimCents/100;
+    let balance = (activityView?0:openingBalanceTotal) + sumType(priorRows,"income") - sumType(priorRows,"expense") + priorClaimCents/100;
     return dates.map(date => {
       const row = out[date];
       if(date>localToday)return {...row,balanceGreen:null,balanceRed:null};
       balance = Math.round((balance + row.dailyBalance)*100)/100;
-      const limit = Number(balanceLimit||1500);
+      const limit = activityView?0:Number(balanceLimit||1500);
       return {...row,balanceGreen:balance>limit?balance:null,balanceRed:balance<=limit?balance:null};
     });
   },[periodRecords,expenseRecords,personalRecords,openingBalanceTotal,localToday,trendCategory,
@@ -2841,7 +2842,7 @@ return (
 >
   💰 Income
 </button></div>
-{isTestEnvironment&&splitActivity&&form.type==="expense"&&<button type="button" disabled={splitBusy||dataLoading||!initialDataReady} onClick={()=>{setSplitDraft(newActivitySplitDraft());setSplitForActivity(splitMode?null:splitActivity.id);}} aria-pressed={splitMode} style={{gridColumn:"1 / -1"}} className="min-h-10 rounded-xl border px-3 py-2 text-sm font-semibold">{splitMode?(isChinese?"返回普通支出":"Ordinary Expense"):(isChinese?"👥 分账":"👥 Split Expense")}</button>}
+{isTestEnvironment&&splitActivity&&form.type==="expense"&&<button type="button" disabled={splitBusy||dataLoading||!initialDataReady} onClick={()=>{setSplitDraft(newActivitySplitDraft());setSplitForActivity(splitMode?null:splitActivity.id);}} aria-pressed={splitMode} style={{gridColumn:"1 / -1"}} className="mh-entry-split-toggle min-h-10 rounded-xl border px-3 py-2 text-sm font-semibold">{splitMode?(isChinese?"返回普通支出":"Ordinary Expense"):(isChinese?"👥 分账":"👥 Split Expense")}</button>}
 <label className={"mh-entry-amount " + (fxCurrency==="MYR"?"block":"hidden")}>
   <span className="flex flex-wrap items-center justify-between gap-2 text-sm font-medium text-slate-600">
     <span>Amount (RM)</span>
@@ -3120,7 +3121,7 @@ return (
                     📊
                 </button>}
               />
-              <BalanceCard title={activityView?(isChinese?"活动资金净变化":"Activity cash change"):"Filtered Balance"} value={activityView?periodIncome-periodExpense+claimCashSenUntil(analysisCashAdjustments,localToday)/100:periodIncome - periodExpense} desc={activityView?(isChinese?"实际活动付款及还款":"Actual Activity payments and repayments"):"Period net change (Opening Balance excluded): " + filterLabel} limit={null} />
+              {activityView?<BalanceCard title={isChinese?"活动资金净变化":"Activity cash change"} value={periodIncome-periodExpense+claimCashSenUntil(analysisCashAdjustments,localToday)/100} desc={isChinese?"实际活动付款及还款":"Actual Activity payments and repayments"} limit={null}/>:<BalanceCard title="Filtered Balance" value={periodIncome - periodExpense} desc={"Period net change (Opening Balance excluded): " + filterLabel} limit={null} />}
             </section>
             <FinanceOverlay open={budgetOpen} title="Monthly Budget / 分类预算"
               onClose={() => {
@@ -3148,7 +3149,7 @@ return (
                  claimRepayments={activityView?[]:claimRepayments} recurringBills={activityView?[]:recurringBills}
                  forecastPlans={activityView?[]:forecastPlans} filterMode={activityView?"all":filterMode}
                  selectedMonth={selectedMonth} selectedYear={selectedYear}
-                 asOfDate={localToday} ownerKey={activityView?user?.id+":"+activityFilterId:user?.id}/>
+                 asOfDate={localToday} key={activityView?activityFilterId:"ordinary"} ownerKey={user?.id}/>
               {!activityView&&<FinanceForecastPanel
                 records={personalRecords}
                 selectedMonth={forecastMonth}
