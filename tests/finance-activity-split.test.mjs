@@ -131,3 +131,46 @@ test("Unknown split result cannot create a second request or change its payload"
  confirmActivitySplitRequest(owner,id,storage);
  assert.notEqual(await prepareActivitySplitRequest(owner,"expense",p,storage,webcrypto),id);
 });
+
+import {effectiveActivitySplitEntries,activeActivitySplitEntries,buildActivitySplitCorrection,canCorrectActivitySplit} from "../src/financeActivitySplitService.js";
+test("Split edits, removal and restore recalculate original charts, activity, balances and export exactly once",()=>{
+ const first=wire(entry1,"expense",split({})),second=wire(entry2,"expense",split({payerId:friend,method:null,amount:"300"}));
+ const source=structuredClone([first,second]),entries=validateActivitySplitEntries([first,second],owner,activities);
+ const original=effectiveActivitySplitEntries(entries)[0],replacement=split({amount:"240"});
+ const edit=buildActivitySplitCorrection(original,"edit",replacement,date,entries);
+ const editRow=wire(entry3,"correction",edit);
+ let raw=[first,second,editRow],confirmed=validateActivitySplitEntries(raw,owner,activities);
+ let effective=effectiveActivitySplitEntries(confirmed),target=effective.find(e=>e.id===entry1);
+ assert.equal(target.version,2);assert.equal(target.personalMinor,12000);
+ assert.equal(projectActivitySplitReadOnly(confirmed,date).personalMinor,27000);
+ assert.equal(projectActivitySplitReadOnly(confirmed,date).cashDeltaMinor,-24000);
+ assert.throws(()=>buildActivitySplitCorrection(original,"void",null,date,confirmed),/changed/);
+ const voidId="00000000-0000-4000-8000-000000000014",restoreId="00000000-0000-4000-8000-000000000015";
+ raw.push(wire(voidId,"correction",buildActivitySplitCorrection(target,"void",null,date,confirmed)));
+ confirmed=validateActivitySplitEntries(raw,owner,activities);
+ target=effectiveActivitySplitEntries(confirmed).find(e=>e.id===entry1);
+ assert.equal(target.voided,true);assert.equal(activeActivitySplitEntries(confirmed).length,1);
+ assert.equal(projectActivitySplitReadOnly(confirmed,date).personalMinor,15000);assert.equal(projectActivitySplitReadOnly(confirmed,date).cashDeltaMinor,0);
+ const x=buildFinanceWorkbook({records:[],splitEntries:confirmed,includeRecycleBin:true,exportedOn:date});
+ assert.ok(x.workbook.SheetNames.includes("Activity Split Trash"));assert.equal(x.stats.splitBills,1);verifyFinanceWorkbook(x.workbook,x.stats);
+ raw.push(wire(restoreId,"correction",buildActivitySplitCorrection(target,"restore",null,date,confirmed)));
+ confirmed=validateActivitySplitEntries(raw,owner,activities);
+ assert.equal(projectActivitySplitReadOnly(confirmed,date).personalMinor,27000);
+ assert.equal(projectActivitySplitReadOnly(confirmed,date).cashDeltaMinor,-24000);
+ assert.equal(activeActivitySplitEntries(confirmed).length,2);
+ assert.deepEqual([first,second],source);
+ assert.throws(()=>validateActivitySplitEntries([first,second,raw.at(-1)],owner,activities),/correction chain/);
+ const settlement={...wire("00000000-0000-4000-8000-000000000016","settlement",{activityId,date,from:"self",to:friend,minor:3000,method:"BANK"})};
+ const settled=validateActivitySplitEntries([...raw,settlement],owner,activities);
+ assert.equal(canCorrectActivitySplit(effectiveActivitySplitEntries(settled)[0],settled),false);
+ assert.throws(()=>buildActivitySplitCorrection(effectiveActivitySplitEntries(settled)[0],"void",null,date,settled),/recorded settlement/);
+});
+test("Foreign correction retains original dated rate and preserves integer original-currency shares",()=>{
+ const foreign=split({currency:"CNY",amount:"201.01",quote:{currency:"CNY",requestedDate:date,date,rate:"0.62",source:"frankfurter-v2"}});
+ const original=wire(entry1,"expense",foreign),entries=validateActivitySplitEntries([original],owner,activities);
+ const replacement=split({currency:"CNY",amount:"300",quote:{currency:"CNY",requestedDate:date,date,rate:"0.62",source:"frankfurter-v2"}});
+ assert.throws(()=>buildActivitySplitCorrection(entries[0],"edit",{...replacement,rate:"0.63"},date,entries),/FX quote/);
+ const corrected=validateActivitySplitEntries([original,wire(entry2,"correction",buildActivitySplitCorrection(entries[0],"edit",replacement,date,entries))],owner,activities);
+ assert.equal(activeActivitySplitEntries(corrected)[0].foreignMinor,30000);
+ assert.equal(projectActivitySplitReadOnly(corrected,date).personalMinor,9300);
+});
