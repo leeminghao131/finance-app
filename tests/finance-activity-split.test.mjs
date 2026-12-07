@@ -162,8 +162,12 @@ test("Split edits, removal and restore recalculate original charts, activity, ba
  assert.throws(()=>validateActivitySplitEntries([first,second,raw.at(-1)],owner,activities),/correction chain/);
  const settlement={...wire("00000000-0000-4000-8000-000000000016","settlement",{activityId,date,from:"self",to:friend,minor:3000,method:"BANK"})};
  const settled=validateActivitySplitEntries([...raw,settlement],owner,activities);
- assert.equal(canCorrectActivitySplit(effectiveActivitySplitEntries(settled)[0],settled),false);
- assert.throws(()=>buildActivitySplitCorrection(effectiveActivitySplitEntries(settled)[0],"void",null,date,settled),/recorded settlement/);
+ assert.equal(canCorrectActivitySplit(effectiveActivitySplitEntries(settled)[0],settled),true);
+ const next=validateActivitySplitEntries([...raw,settlement,wire("00000000-0000-4000-8000-000000000017","correction",buildActivitySplitCorrection(effectiveActivitySplitEntries(settled)[0],"void",null,date,settled))],owner,activities);
+ assert.equal(projectActivitySplitReadOnly(next,date).personalMinor,15000);
+ assert.equal(projectActivitySplitReadOnly(next,date).cashDeltaMinor,-3000);
+ assert.equal(activeActivitySplitEntries(next).filter(e=>e.kind==="settlement").length,1);
+ assert.deepEqual(activitySplitPositions(activeActivitySplitEntries(next).filter(e=>e.kind==="expense"),activeActivitySplitEntries(next).filter(e=>e.kind==="settlement")).payments,[{from:"self",to:friend,minor:12000}]);
 });
 test("Foreign correction retains original dated rate and preserves integer original-currency shares",()=>{
  const foreign=split({currency:"CNY",amount:"201.01",quote:{currency:"CNY",requestedDate:date,date,rate:"0.62",source:"frankfurter-v2"}});
@@ -173,4 +177,36 @@ test("Foreign correction retains original dated rate and preserves integer origi
  const corrected=validateActivitySplitEntries([original,wire(entry2,"correction",buildActivitySplitCorrection(entries[0],"edit",replacement,date,entries))],owner,activities);
  assert.equal(activeActivitySplitEntries(corrected)[0].foreignMinor,30000);
  assert.equal(projectActivitySplitReadOnly(corrected,date).personalMinor,9300);
+});
+
+import {completeSplitAmounts} from "../src/financeActivitySplit.js";
+import {activityAnalysisScope} from "../src/financeActivitySplitService.js";
+test("One missing exact share fills CNY remainder, including ongoing changes and explicit zero",()=>{
+ assert.deepEqual(completeSplitAmounts("65","CNY",["self",friend],{self:"41.5"}),{values:{self:"41.5",[friend]:"23.50"},autoId:friend});
+ assert.equal(completeSplitAmounts("65","CNY",["self",friend],{self:"42",[friend]:"23.50"},friend).values[friend],"23.00");
+ assert.equal(completeSplitAmounts("65","CNY",["self",friend],{self:"65"}).values[friend],"0.00");
+ assert.equal(completeSplitAmounts("65","CNY",["self",friend],{self:"66"}).values[friend],"");
+ const third="00000000-0000-4000-8000-000000000021";
+ assert.equal(completeSplitAmounts("65","CNY",["self",friend,third],{self:"41.5"}).autoId,null);
+ assert.equal(completeSplitAmounts("65","CNY",["self",friend,third],{self:"41.5",[friend]:"10"}).values[third],"13.50");
+});
+test("Activity filter uses explicit links, not all transactions in the same calendar period",()=>{
+ const bill=validateActivitySplitEntries([wire(entry1,"expense",split({}))],owner,activities);
+ const records=[{id:1,type:"expense",amount:10,date},{id:2,type:"expense",amount:90,date},{id:3,type:"income",amount:1000,date}];
+ const scope=activityAnalysisScope(activityId,records,[{recordId:"1",activityId,removedAt:null}],bill,date);
+ assert.deepEqual(scope.ordinary,[records[0]]);
+ assert.equal(scope.records.length,2);
+ assert.equal(scope.records.reduce((n,r)=>n+r.amount,0),110);
+ assert.equal(scope.adjustments.reduce((n,e)=>n+e.sen,0),-10000);
+ assert.equal(activityAnalysisScope("other",records,[],bill,date).records.length,0);
+});
+test("Removing the final settled split retains repayment and produces reverse net obligation",()=>{
+ const raw=[wire(entry1,"expense",split({})),wire(entry2,"settlement",{activityId,date,from:friend,to:"self",minor:10000,method:"BANK"})];
+ const entries=validateActivitySplitEntries(raw,owner,activities);
+ const correction=buildActivitySplitCorrection(entries[0],"void",null,date,entries);
+ const next=validateActivitySplitEntries([...raw,wire(entry3,"correction",correction)],owner,activities);
+ const effective=activeActivitySplitEntries(next);
+ assert.equal(projectActivitySplitReadOnly(next,date).personalMinor,0);
+ assert.equal(projectActivitySplitReadOnly(next,date).cashDeltaMinor,10000);
+ assert.deepEqual(activitySplitPositions(effective.filter(e=>e.kind==="expense"),effective.filter(e=>e.kind==="settlement")).payments,[{from:"self",to:friend,minor:10000}]);
 });
