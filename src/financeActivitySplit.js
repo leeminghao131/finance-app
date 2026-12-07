@@ -25,6 +25,21 @@ export function allocateSplitMinor(total,weights){
  for(const p of parts.slice().sort((a,b)=>a.r===b.r?a.i-b.i:a.r>b.r?-1:1)){if(left===0)break;p.n++;left--;}
  return parts.map(p=>p.n);
 }
+// Exactly one automatically calculated remainder; preserve explicit zero and manual input.
+export function completeSplitAmounts(amount,currency,ids,values,preferredId=null){
+ const result={...values};
+ const missing=ids.filter(id=>String(result[id]??"").trim()==="");
+ const autoId=preferredId&&ids.includes(preferredId)?preferredId:missing.length===1?missing[0]:null;
+ if(!autoId)return {values:result,autoId:null};
+ try{
+  const digits=currencyDigits(currency),total=minor(amount,digits);
+  let rest=BigInt(total);
+  for(const id of ids)if(id!==autoId)rest-=BigInt(minor(result[id],digits,true));
+  if(rest<0n)throw Error("Shares exceed bill");
+  result[autoId]=splitMinorText(Number(rest),digits);
+ }catch{result[autoId]="";}
+ return {values:result,autoId};
+}
 export function calculateActivitySplit({activityId,date,currency="MYR",amount,quote=null,category,note="",payerId,method=null,participants,mode,values={}}){
  if(!validId(activityId))throw Error("Select an active Activity");
  requireCalendarDate(date);
@@ -58,7 +73,7 @@ export function activitySplitPositions(splits,settlements=[]){
   adjust(s.payerId,exact(s.totalMinor));
  }
  for(const s of settlements){
-  if(s.from===s.to||!net.has(s.from)||!net.has(s.to)||!integer(s.minor)||s.minor===0)throw Error("Invalid settlement");
+  if(s.from===s.to||!(s.from===SELF||validId(s.from))||!(s.to===SELF||validId(s.to))||!integer(s.minor)||s.minor===0)throw Error("Invalid settlement");
   adjust(s.from,s.minor);adjust(s.to,-s.minor);
  }
  if([...net.values()].reduce((a,n)=>a+BigInt(n),0n)!==0n)throw Error("Split balances do not reconcile");
