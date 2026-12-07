@@ -46,7 +46,7 @@ export function calculateActivitySplit({activityId,date,currency="MYR",amount,qu
  const myr=allocateSplitMinor(totalMinor,nominal);
  const shares=participants.map((p,i)=>({id:p.id,name:p.name,foreignMinor:nominal[i],myrMinor:myr[i]}));
  const personalMinor=shares.find(p=>p.id===SELF).myrMinor;
- return {activityId,date,currency,foreignMinor,totalMinor,rate:fx?.fx_rate??null,rateDate:fx?.fx_rate_date??null,rateSource:fx?.fx_provider??null,category,note,payerId,method,mode,shares,personalMinor,cashMinor:payerId===SELF?totalMinor:0};
+ return {activityId,date,currency,foreignDigits:digits,foreignMinor,totalMinor,rate:fx?.fx_rate??null,rateDate:fx?.fx_rate_date??null,rateSource:fx?.fx_provider??null,category,note,payerId,method,mode,shares,personalMinor,cashMinor:payerId===SELF?totalMinor:0};
 }
 // The net position is positive for a creditor and negative for a debtor.
 // Settlements reflect actual transfers between people, not new income/expense.
