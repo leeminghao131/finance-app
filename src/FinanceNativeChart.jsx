@@ -118,7 +118,7 @@ export default function FinanceNativeChart({
   if(!data.length)return <div className="mh-native-chart-empty" role="status">
     No data for this period.
   </div>;
-  const alertLabel="RM"+Number(alertLimit||1500).toLocaleString("en-MY",{
+  const alertLabel="RM"+Number(alertLimit??1500).toLocaleString("en-MY",{
     maximumFractionDigits:2
   });
   const legend=kind==="bars"?[
