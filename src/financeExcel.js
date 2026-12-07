@@ -1,4 +1,5 @@
 import * as XLSX from "xlsx";
+import {activitySplitTotals,splitMinorText} from "./financeActivitySplit.js";
 import { requireCalendarDate, localDateMY } from "./financeCalendar.js";
 import { openingTotal, parseOpeningAmount } from "./financeOpeningBalance.js";
 import {claimCashMovements,claimSummary} from "./financeClaims.js";
@@ -53,12 +54,17 @@ export function buildFinanceWorkbook({
   records=[],deletedRecords=[],transfers=[],deletedTransfers=[],
   monthRows=[],budgetTemplate={},forecastPlans=[],openingBalances={},
   savingsGoals=[],recurringBills=[],reviewState={},accountChecks=[],savedFilters=[],customOptions={},
-  activities=[],activityLinks=[],claims=[],claimRepayments=[],
+  activities=[],activityLinks=[],claims=[],claimRepayments=[],splitEntries=[],
   scope="all",month=localDateMY().slice(0,7),includeRecycleBin=false,
   exportedOn=localDateMY(),
 } = {}) {
   if(!["all","month"].includes(scope))throw new Error("Unknown export scope");
   if(scope==="month" && !/^\d{4}-(0[1-9]|1[0-2])$/.test(month))throw new Error("Invalid month");
+  const selectedSplits=splitEntries.filter(r=>inMonth(r,scope,month));
+  const splitBills=selectedSplits.filter(r=>r.kind==="expense"),splitPayments=selectedSplits.filter(r=>r.kind==="settlement");
+  const allSplit=activitySplitTotals(splitEntries.filter(r=>r.kind==="expense"),splitEntries.filter(r=>r.kind==="settlement"),exportedOn);
+  const scopeSplit=activitySplitTotals(splitBills,splitPayments,exportedOn);
+  const selectedPersonal=splitBills.reduce((sum,r)=>sum+r.personalMinor,0);
   const validRecords=records.filter(r=>!r.deleted_at&&inMonth(r,scope,month));
   const validTransfers=transfers.filter(r=>!r.deleted_at&&inMonth(r,scope,month));
   const validBudgets=monthRows.filter(r=>scope==="all"||r.month===month);
@@ -138,10 +144,10 @@ export function buildFinanceWorkbook({
     ["Scope",scope==="all"?"All active records":"Selected month "+month],
     ["Active finance records",validRecords.length],
     ["Total income (RM)",rm(incomeCents)],
-    ["Total expense (RM)",rm(expenseCents)],
+    ["Total expense (RM)",rm(expenseCents+selectedPersonal)],
     ["Opening balance total (RM)", rm(initialCents)],
-    ["Actual ledger-estimated balance through export date (RM)",rm(actualLedgerCents)],
-    ["Selected-scope net cash movement through export date (RM)",rm(scopedNetCents)],
+    ["Actual ledger-estimated balance through export date (RM)",rm(actualLedgerCents+allSplit.cashDeltaMinor)],
+    ["Selected-scope net cash movement through export date (RM)",rm(scopedNetCents+scopeSplit.cashDeltaMinor)],
     ["Future-dated finance records retained in export",validRecords.filter(r=>r.date>exportedOn).length],
     ["Balance calculation cutoff (Asia/Kuala_Lumpur)",exportedOn],
     ["Claim cash advanced in scope (RM)",rm(claimAdvancedCents)],
@@ -160,6 +166,7 @@ export function buildFinanceWorkbook({
     ["Not a full backup","This Excel file does not restore Supabase Auth, RLS or the full schema"],
   ];
 
+  if(splitEntries.length)summaryRows.push(["Personal split expense in scope (RM)",rm(selectedPersonal)],["Split actual cash movement in scope (RM)",rm(scopeSplit.cashDeltaMinor)],["Ordinary expense rows only (RM)",rm(expenseCents)]);
   const wb=XLSX.utils.book_new();
   makeSheet(wb,"Finance Records",HEADERS.records,recordRows,[1],[5]);
   makeSheet(wb,"Transfers",HEADERS.transfers,transferRows,[1],[4]);
@@ -175,6 +182,14 @@ export function buildFinanceWorkbook({
   makeSheet(wb,"Budget Template",HEADERS.template,templateRows,[],[1]);
   makeSheet(wb,"Expected Income",HEADERS.planned,plannedRows,[1],[3]);
   makeSheet(wb,"Export Summary",["Metric","Value"],summaryRows);
+  if(splitEntries.length){
+    makeSheet(wb,"Activity Split Bills",["Split ID","Activity ID","Date","Category","Note","Payer ID","Payer name","Actual my account","Currency","Original amount","Reference rate to RM","Rate date","Rate source","Bill RM","My share RM","My cash paid RM","Split mode"],
+      splitBills.map(b=>[safeExcelText(b.id),safeExcelText(b.activityId),excelDateNumber(b.date),safeExcelText(b.category),safeExcelText(b.note),safeExcelText(b.payerId),safeExcelText(b.shares.find(p=>p.id===b.payerId)?.name),safeExcelText(b.method),b.currency,splitMinorText(b.foreignMinor,b.foreignDigits),safeExcelText(b.rate),safeExcelText(b.rateDate),safeExcelText(b.rateSource),rm(b.totalMinor),rm(b.personalMinor),rm(b.cashMinor),b.mode]),[2],[13,14,15]);
+    makeSheet(wb,"Activity Split Shares",["Split ID","Activity ID","Participant ID","Name","Currency","Original share","Share RM"],
+      splitBills.flatMap(b=>b.shares.map(p=>[safeExcelText(b.id),safeExcelText(b.activityId),safeExcelText(p.id),safeExcelText(p.name),b.currency,splitMinorText(p.foreignMinor,b.foreignDigits),rm(p.myrMinor)])),[],[6]);
+    makeSheet(wb,"Activity Split Payments",["Payment ID","Activity ID","Date","From participant","To participant","My payment account","Amount RM"],
+      splitPayments.map(p=>[safeExcelText(p.id),safeExcelText(p.activityId),excelDateNumber(p.date),safeExcelText(p.from),safeExcelText(p.to),safeExcelText(p.method),rm(p.minor)]),[2],[6]);
+  }
   // Additional cloud-owned finance metadata. These sheets are READ-ONLY snapshots;
   // never include Supabase Auth secrets, service keys, or local device credentials.
   // Store the complete JSON as split, prefix-marked strings, so even >32K Excel
@@ -265,7 +280,7 @@ export function buildFinanceWorkbook({
         ? excelDateNumber(value.toISOString().slice(0,10)) : value)),
   ]));
   return {workbook:wb,stats:{
-    records:validRecords.length,transfers:validTransfers.length,
+    records:validRecords.length,transfers:validTransfers.length,splitBills:splitBills.length,splitPayments:splitPayments.length,
     claims:visibleClaims.length,claimRepayments:visibleRepayments.length,
     claimAdvancedCents,claimReceivedCents,claimCashCents,
     monthlyBudgets:validBudgets.length,plans:validPlans.length,
