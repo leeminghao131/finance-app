@@ -58,3 +58,28 @@ test("No split data has no influence on legacy totals",()=>{
  assert.deepEqual(activitySplitTotals([],[],date),{personalMinor:0,cashDeltaMinor:0,movements:[]});
  assert.deepEqual(activitySplitPositions([]),{positions:[],payments:[]});
 });
+
+import {verifyActivitySplitEntry,validateActivitySplitEntries,projectActivitySplitReadOnly,saveActivitySplitEntryTest} from "../src/financeActivitySplitService.js";
+const owner="00000000-0000-4000-8000-000000000010",entry1="00000000-0000-4000-8000-000000000011",entry2="00000000-0000-4000-8000-000000000012",entry3="00000000-0000-4000-8000-000000000013";
+const activities=[{id:activityId,userId:owner,status:"active"}];
+const wire=(id,kind,payload)=>({id,user_id:owner,activity_id:activityId,kind,payload,version:1,created_at:date+"T00:00:00Z"});
+test("Split read adapter keeps personal expense rows separate from real cash and never changes raw records",()=>{
+ const a=wire(entry1,"expense",split({})),b=wire(entry2,"expense",split({payerId:friend,method:null,amount:"300"})),c=wire(entry3,"settlement",{activityId,date,from:"self",to:friend,minor:2000,method:"BANK"});
+ const original=structuredClone([a,b,c]),rows=validateActivitySplitEntries([a,b,c],owner,activities);
+ const projected=projectActivitySplitReadOnly(rows,date);
+ assert.deepEqual(projected.personalRows.map(r=>[r.id,r.amount,r.method]),[["activity-split:"+entry1,100,"BANK"],["activity-split:"+entry2,150,"Split · Friend paid"]]);
+ assert.equal(projected.personalMinor,25000);
+ assert.equal(projected.cashDeltaMinor,-22000);
+ assert.equal(-projected.personalMinor+projected.adjustments.reduce((s,x)=>s+x.sen,0),projected.cashDeltaMinor);
+ assert.deepEqual(projected.movements.map(m=>[m.method,m.minor]),[["BANK",-20000],["BANK",-2000]]);
+ assert.deepEqual([a,b,c],original);
+ assert.throws(()=>verifyActivitySplitEntry({...a,payload:{...a.payload,personalMinor:20000}},owner,activities),/does not reconcile/);
+ assert.throws(()=>verifyActivitySplitEntry({...a,user_id:friend},owner,activities),/identity/);
+ assert.throws(()=>validateActivitySplitEntries([a,a],owner,activities),/Duplicate/);
+});
+test("Split service rejects production before authentication or any write",async()=>{
+ let calls=0;
+ const client={supabaseUrl:"https://hlkciowyusbhwcwjzfsr.supabase.co",auth:{getSession(){calls++;throw Error("unexpected")}},rpc(){calls++;throw Error("unexpected")}};
+ await assert.rejects(()=>saveActivitySplitEntryTest(client,{ownerId:owner,activities,id:entry1,kind:"expense",payload:split({})}),/TEST only/);
+ assert.equal(calls,0);
+});
