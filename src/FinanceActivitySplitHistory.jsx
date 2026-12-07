@@ -10,7 +10,7 @@ const btn="min-h-10 rounded-xl border px-3 py-2 text-xs font-bold disabled:opaci
 export default function FinanceActivitySplitHistory({activity,entries,methods,categories=[],onSave,disabled,openSplitRequest,onOpenSplitHandled=()=>{}}){
  const {language}=useFinanceLanguage(),t=(cn,en)=>language==="zh"?cn:en;
  const [selection,setSelection]=useState(null),[amount,setAmount]=useState(""),[method,setMethod]=useState(""),[error,setError]=useState(""),[busy,setBusy]=useState(false);
- const pending=useRef(false);
+ const pending=useRef(false),editSection=useRef(null);
  const [editing,setEditing]=useState(null),[editForm,setEditForm]=useState(null),[editDraft,setEditDraft]=useState(null);
  const ledger=effectiveActivitySplitEntries(entries).filter(e=>e.activityId===activity.id);
  const allBills=ledger.filter(e=>e.kind==="expense");
@@ -37,6 +37,7 @@ export default function FinanceActivitySplitHistory({activity,entries,methods,ca
   setEditForm({date:b.date,category:b.category,note:b.note,method:b.method??methods[0]??"",amount:splitMinorText(b.foreignMinor,b.foreignDigits)});
   setEditDraft({payerId:b.payerId,selectedIds:b.shares.map(p=>p.id),mode:"amount",values:Object.fromEntries(b.shares.map(p=>[p.id,splitMinorText(p.foreignMinor,b.foreignDigits)])),added:[]});
  }
+ useEffect(()=>{if(editing)editSection.current?.scrollIntoView({block:"nearest",behavior:"auto"});},[editing?.id]);
  const editQuote=editing&&editing.currency!=="MYR"?{currency:editing.currency,requestedDate:editing.date,date:editing.rateDate,rate:editing.rate,source:editing.rateSource}:null;
  const patchForm=(key,value)=>setEditForm(p=>({...p,[key]:value}));
  useEffect(()=>{if(!openSplitRequest||openSplitRequest.activityId!==activity.id)return;const b=allBills.find(x=>x.id===openSplitRequest.splitId);if(b&&!b.voided){beginEdit(b);}onOpenSplitHandled();},[openSplitRequest]);
@@ -64,7 +65,7 @@ export default function FinanceActivitySplitHistory({activity,entries,methods,ca
  <div className="grid grid-cols-2 gap-2 text-sm"><div>{t("共同消费","Group spending")} <b>{rm(total)}</b></div><div>{t("我的份额","My share")} <b>{rm(personal)}</b></div></div>
  <details open><summary className="cursor-pointer text-sm font-bold">{t("分账记录","Split history")} ({bills.length})</summary><div className="max-h-64 overflow-auto space-y-2">{bills.slice().sort((a,b)=>b.date.localeCompare(a.date)).map(b=><div key={b.id} className="rounded-lg bg-slate-50 p-2 text-xs"><div>{b.date} · <span data-i18n-ignore>{b.category} {b.note}</span></div><b>{name(b.payerId)} {t("付款","paid")} {b.currency!=="MYR"?b.currency+" "+splitMinorText(b.foreignMinor,b.foreignDigits)+" / ":""}{rm(b.totalMinor)}</b><div>{b.shares.map(p=><div key={p.id} className="flex justify-between gap-2"><span data-i18n-ignore>{name(p.id)}</span><span>{b.currency!=="MYR"?b.currency+" "+splitMinorText(p.foreignMinor,b.foreignDigits)+" / ":""}{rm(p.myrMinor)}</span></div>)}</div>
  {canCorrectActivitySplit(b,entries)?<div className="mt-2 flex flex-wrap gap-2"><button type="button" className={btn} disabled={disabled||busy} onClick={()=>beginEdit(b)}>{t("编辑","Edit")}</button><button type="button" className={btn+" text-red-700"} disabled={disabled||busy} onClick={()=>change(b,"void")}>{t("删除","Remove")}</button></div>:<p className="mt-2 text-amber-700">{t("涉及已记录还款，暂锁定","Locked by recorded settlement")}</p>}</div>)}</div></details>
- {editing&&editForm&&editDraft&&<section className="space-y-2 rounded-lg border border-blue-300 p-3">
+ {editing&&editForm&&editDraft&&<section ref={editSection} className="space-y-2 rounded-lg border border-blue-300 p-3">
  <h4 className="text-sm font-bold">{t("编辑分账","Edit split expense")}</h4>
  <p className="text-xs">{t("保留原始账单历史。外币继续使用保存时的币种及汇率。","Original history is retained. Foreign bills keep their saved currency and exchange rate.")}</p>
  <fieldset disabled={disabled||busy} className="space-y-2">
