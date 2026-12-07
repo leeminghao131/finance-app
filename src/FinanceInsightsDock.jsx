@@ -140,7 +140,7 @@ export default function FinanceInsightsDock({
       <FinanceActivityPanel activities={activities} links={activityLinks}
         records={ordinaryRecords} personalRecords={records} personalLinks={personalActivityLinks??activityLinks} splitEntries={splitEntries} splitEnabled={splitEnabled} splitBusy={splitBusy} splitMethods={methodsForClaims} splitCategories={splitCategories} onSaveSplit={onSaveSplit} onCreate={onCreateActivity} onUpdate={onUpdateActivity}
         onLink={onLinkActivity} onUnlink={onUnlinkActivity} disabled={disabled} dockButton
-        activityOpenRequest={activityOpenRequest} openSplitRequest={openSplitRequest} onOpenSplitHandled={onOpenSplitHandled} activityStatusTriggerRef={activityStatusTriggerRef}
+        activityOpenRequest={activityOpenRequest} activityStatusTriggerRef={activityStatusTriggerRef} openSplitRequest={openSplitRequest} onOpenSplitHandled={onOpenSplitHandled}
         onActivityOpenRequestHandled={onActivityOpenRequestHandled}/>},
     {id:"simulator",label:zh?"情境模拟":"Scenario Simulator",icon:"🧮",node:
       <FinanceScenarioSimulator records={records} totalBalance={totalBalance}
