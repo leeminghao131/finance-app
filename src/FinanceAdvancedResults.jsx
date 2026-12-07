@@ -11,7 +11,7 @@ export default function FinanceAdvancedResults({rows=[],EditableCell,onUpdate,on
     return {income:rm(income),expense:rm(expense),net:rm(income-expense)};
   },[rows]);
   const shown=rows.slice(0,visible);
-  const editable=(r,field,value)=> <EditableCell value={value} field={field} recordType={r.type} recordVersion={r.version}
+  const editable=(r,field,value)=> r.source==="activity-split"?<span data-i18n-ignore>{String(value??"")}</span>:<EditableCell value={value} field={field} recordType={r.type} recordVersion={r.version}
     onSave={(next,openedVersion)=>onUpdate(r.id,field,next,openedVersion)} categoryOptionsFor={categoryOptionsFor} methodOptionsFor={methodOptionsFor}/>;
   return <section className="mt-4 min-w-0" aria-label="Advanced search results">
     <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-50 p-3">
@@ -30,17 +30,17 @@ export default function FinanceAdvancedResults({rows=[],EditableCell,onUpdate,on
         </tr></thead>
         <tbody>{shown.map(r=><tr key={r.id} className="border-b border-slate-100 align-top hover:bg-slate-50">
           <td className="p-2">{editable(r,"date",r.date)}</td>
-          <td className="p-2">{r.type}</td>
+          <td className="p-2">{r.source==="activity-split"?"Split Expense":r.type}</td>
           <td className="p-2">{editable(r,"category",r.category)}</td>
           <td className="p-2">{editable(r,"method",r.method)}</td>
           <td className="p-2 font-semibold">{editable(r,"amount",r.amount)}
             {r.fx_currency&&<span className="block text-xs text-slate-500" data-i18n-ignore>{r.fx_currency} {r.fx_amount}</span>}
-            {r.fx_currency&&<button type="button" onClick={ev=>onEditFx(r,ev.currentTarget)} className="mt-1 text-xs text-blue-700 underline">FX Edit</button>}
+            {r.source!=="activity-split"&&r.fx_currency&&<button type="button" onClick={ev=>onEditFx(r,ev.currentTarget)} className="mt-1 text-xs text-blue-700 underline">FX Edit</button>}
           </td>
           <td className="p-2">{editable(r,"note",r.note||"")}
             {r.type==="expense"&&getActivityLabel(r.id)&&<span className="ml-1 rounded-full bg-amber-100 px-2 py-0.5 text-xs text-amber-900" data-i18n-ignore>🎒 {getActivityLabel(r.id)}</span>}
           </td>
-          <td className="p-2">{confirmId===r.id?
+          <td className="p-2">{r.source==="activity-split"?<span>Activity Mode</span>:confirmId===r.id?
             <span className="flex gap-1">
               <button type="button" onClick={()=>{setConfirmId(null);onDelete(r.id);}} className="rounded-lg bg-red-700 px-2 py-2 text-xs text-white">Confirm</button>
               <button type="button" onClick={()=>setConfirmId(null)} className="rounded-lg border px-2 py-2 text-xs">Cancel</button>
