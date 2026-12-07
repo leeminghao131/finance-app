@@ -38,7 +38,7 @@ export default function FinanceInsightsDock({
   activities=[],activityLinks=[],onCreateActivity,onUpdateActivity,onLinkActivity,onUnlinkActivity,
   claims=[],claimRepayments=[],methodsForClaims=[],onCreateClaim,onSubmitClaim,onCancelClaim,
   onRepayClaim,onVoidClaimRepayment,claimOpenRequest=null,onClaimOpenRequestHandled=()=>{},
-  activityOpenRequest=0,activityStatusTriggerRef=null,onActivityOpenRequestHandled=()=>{},
+  activityOpenRequest=0,openSplitRequest=null,onOpenSplitHandled=()=>{},activityStatusTriggerRef=null,onActivityOpenRequestHandled=()=>{},
 }){
   const {language}=useFinanceLanguage(),zh=language==="zh";
   const [expanded,setExpanded]=useState(false);
@@ -140,7 +140,7 @@ export default function FinanceInsightsDock({
       <FinanceActivityPanel activities={activities} links={activityLinks}
         records={ordinaryRecords} personalRecords={records} personalLinks={personalActivityLinks??activityLinks} splitEntries={splitEntries} splitEnabled={splitEnabled} splitBusy={splitBusy} splitMethods={methodsForClaims} splitCategories={splitCategories} onSaveSplit={onSaveSplit} onCreate={onCreateActivity} onUpdate={onUpdateActivity}
         onLink={onLinkActivity} onUnlink={onUnlinkActivity} disabled={disabled} dockButton
-        activityOpenRequest={activityOpenRequest} activityStatusTriggerRef={activityStatusTriggerRef}
+        activityOpenRequest={activityOpenRequest} openSplitRequest={openSplitRequest} onOpenSplitHandled={onOpenSplitHandled} activityStatusTriggerRef={activityStatusTriggerRef}
         onActivityOpenRequestHandled={onActivityOpenRequestHandled}/>},
     {id:"simulator",label:zh?"情境模拟":"Scenario Simulator",icon:"🧮",node:
       <FinanceScenarioSimulator records={records} totalBalance={totalBalance}
