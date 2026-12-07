@@ -35,6 +35,8 @@ export function validateActivitySplitEntries(rows,ownerId,activities){
  const effective=activeActivitySplitEntries(entries);
  for(const a of activities){
   const bills=effective.filter(e=>e.activityId===a.id&&e.kind==="expense"),payments=effective.filter(e=>e.activityId===a.id&&e.kind==="settlement");
+  const known=new Set(entries.filter(e=>e.activityId===a.id).flatMap(e=>e.kind==="expense"?e.shares.map(p=>p.id):e.kind==="correction"&&e.replacement?e.replacement.shares.map(p=>p.id):[]));
+  if(payments.some(p=>!known.has(p.from)||!known.has(p.to)))throw Error("Unknown settlement participant");
   activitySplitPositions(bills,payments);
  }
  return entries;
@@ -56,12 +58,12 @@ export function activeActivitySplitEntries(entries){
 }
 export function canCorrectActivitySplit(entry,entries){
  if(entry.kind!=="expense")return false;
- return !entries.some(e=>e.kind==="settlement"&&e.activityId===entry.activityId&&e.date>=entry.date);
+ return true;
 }
 export function buildActivitySplitCorrection(entry,action,replacement,date,entries){
  requireCalendarDate(date);
  const current=effectiveActivitySplitEntries(entries).find(e=>e.id===entry.id);
- if(!current||current.version!==entry.version||!canCorrectActivitySplit(current,entries))throw Error("Split changed or may affect a recorded settlement");
+ if(!current||current.version!==entry.version||!canCorrectActivitySplit(current,entries))throw Error("Split changed; reopen and review");
  if(!["edit","void","restore"].includes(action)||Boolean(current.voided)!==(action==="restore"))throw Error("Invalid split correction state");
  if(action==="edit"){
   if(!replacement||replacement.activityId!==current.activityId||replacement.currency!==current.currency||!canCorrectActivitySplit({...current,date:replacement.date},entries))throw Error("Replacement affects an earlier settlement or currency");
