@@ -1,0 +1,78 @@
+// Activity-only split arithmetic. No database, global state or legacy record writes.
+import {currencyDigits,makeFxSnapshot,normalizeFxInput} from "./financeFx.js";
+import {requireCalendarDate} from "./financeCalendar.js";
+const MAX=99999999999999;
+const SELF="self";
+const integer=(n)=>Number.isSafeInteger(n)&&n>=0&&n<=MAX;
+const exact=(n)=>{if(!integer(n))throw Error("Split exceeds safe money range");return n;};
+function minor(text,digits,zero=false){
+ const s=String(text??"").trim(),m=s.match(/^(\d+)(?:\.(\d+))?$/);
+ if(!m||(m[2]??"").length>digits)throw Error("Invalid amount or decimal places");
+ const n=Number(BigInt(m[1])*10n**BigInt(digits)+BigInt((m[2]??"").padEnd(digits,"0")||"0"));
+ if(!integer(n)||(!zero&&n===0))throw Error("Amount outside safe range");
+ return n;
+}
+const nonempty=(v,max)=>typeof v==="string"&&v.trim()===v&&v.length>0&&v.length<=max&&!/[\u0000-\u001f\u007f]/.test(v);
+const validId=v=>typeof v==="string"&&/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(v);
+export function splitMinorText(n,digits=2){exact(n);const scale=10**digits;return digits?Math.floor(n/scale)+"."+String(n%scale).padStart(digits,"0"):String(n);}
+// Largest remainder, stable input order for equal remainders. Conserves every minor unit.
+export function allocateSplitMinor(total,weights){
+ exact(total);if(!Array.isArray(weights)||!weights.length||weights.some(w=>!integer(w)))throw Error("Invalid split weights");
+ const sum=weights.reduce((a,w)=>a+BigInt(w),0n);
+ if(sum===0n)throw Error("Choose at least one positive share");
+ const parts=weights.map((w,i)=>{const n=BigInt(total)*BigInt(w);return {i,n:Number(n/sum),r:n%sum};});
+ let left=total-parts.reduce((a,p)=>a+p.n,0);
+ for(const p of parts.slice().sort((a,b)=>a.r===b.r?a.i-b.i:a.r>b.r?-1:1)){if(left===0)break;p.n++;left--;}
+ return parts.map(p=>p.n);
+}
+export function calculateActivitySplit({activityId,date,currency="MYR",amount,quote=null,category,note="",payerId,method=null,participants,mode,values={}}){
+ if(!validId(activityId))throw Error("Select an active Activity");
+ requireCalendarDate(date);
+ if(!nonempty(category,100)||typeof note!=="string"||note.length>1000)throw Error("Invalid category or note");
+ if(!Array.isArray(participants)||participants.length<2||participants.length>30||participants.some(p=>!(p.id===SELF||validId(p.id))||!nonempty(p.name,80)))throw Error("Choose two or more named participants");
+ const ids=participants.map(p=>p.id);
+ if(new Set(ids).size!==ids.length||new Set(participants.map(p=>p.name.toLowerCase())).size!==ids.length||!ids.includes(SELF)||!ids.includes(payerId))throw Error("Duplicate or missing participant");
+ if(payerId===SELF?!nonempty(method,120):method!==null)throw Error("Select your actual payment account only when you pay");
+ const digits=currencyDigits(currency),foreignMinor=minor(amount,digits);
+ const fx=currency==="MYR"?null:makeFxSnapshot({currency,foreignAmount:normalizeFxInput(amount,currency),quote,recordDate:date});
+ const totalMinor=currency==="MYR"?foreignMinor:minor(fx.amount,2);
+ let weights;
+ if(mode==="equal")weights=ids.map(()=>1);
+ else if(mode==="amount"){weights=ids.map(id=>minor(values[id]??"",digits,true));if(weights.reduce((a,v)=>a+BigInt(v),0n)!==BigInt(foreignMinor))throw Error("Shares must exactly equal the bill");}
+ else if(mode==="percent"){weights=ids.map(id=>minor(values[id]??"",2,true));if(weights.reduce((a,v)=>a+v,0)!==10000)throw Error("Percentages must total 100%");}
+ else if(mode==="ratio")weights=ids.map(id=>minor(values[id]??"",2,true));
+ else throw Error("Select a split method");
+ const nominal=mode==="amount"?weights:allocateSplitMinor(foreignMinor,weights);
+ const myr=allocateSplitMinor(totalMinor,nominal);
+ const shares=participants.map((p,i)=>({id:p.id,name:p.name,foreignMinor:nominal[i],myrMinor:myr[i]}));
+ const personalMinor=shares.find(p=>p.id===SELF).myrMinor;
+ return {activityId,date,currency,foreignMinor,totalMinor,rate:fx?.fx_rate??null,rateDate:fx?.fx_rate_date??null,rateSource:fx?.fx_provider??null,category,note,payerId,method,mode,shares,personalMinor,cashMinor:payerId===SELF?totalMinor:0};
+}
+// The net position is positive for a creditor and negative for a debtor.
+// Settlements reflect actual transfers between people, not new income/expense.
+export function activitySplitPositions(splits,settlements=[]){
+ const net=new Map(),names=new Map();
+ const adjust=(id,delta)=>{const n=(net.get(id)??0)+delta;if(!Number.isSafeInteger(n)||Math.abs(n)>MAX)throw Error("Settlement exceeds safe range");net.set(id,n);};
+ for(const s of splits){
+  for(const p of s.shares){names.set(p.id,p.name);adjust(p.id,-exact(p.myrMinor));}
+  adjust(s.payerId,exact(s.totalMinor));
+ }
+ for(const s of settlements){
+  if(s.from===s.to||!net.has(s.from)||!net.has(s.to)||!integer(s.minor)||s.minor===0)throw Error("Invalid settlement");
+  adjust(s.from,s.minor);adjust(s.to,-s.minor);
+ }
+ if([...net.values()].reduce((a,n)=>a+BigInt(n),0n)!==0n)throw Error("Split balances do not reconcile");
+ const creditors=[...net].filter(([,n])=>n>0).map(([id,n])=>({id,n})).sort((a,b)=>b.n-a.n||a.id.localeCompare(b.id));
+ const debtors=[...net].filter(([,n])=>n<0).map(([id,n])=>({id,n:-n})).sort((a,b)=>b.n-a.n||a.id.localeCompare(b.id));
+ const payments=[];let i=0,j=0;
+ while(i<debtors.length&&j<creditors.length){const d=debtors[i],c=creditors[j],minor=Math.min(d.n,c.n);payments.push({from:d.id,to:c.id,minor});d.n-=minor;c.n-=minor;if(!d.n)i++;if(!c.n)j++;}
+ return {positions:[...net].map(([id,minor])=>({id,name:names.get(id),minor})),payments};
+}
+export function activitySplitTotals(splits,settlements=[],asOfDate){
+ requireCalendarDate(asOfDate);
+ let personalMinor=0,cashDeltaMinor=0;const movements=[];
+ for(const s of splits){if(s.date>asOfDate)continue;personalMinor=exact(personalMinor+s.personalMinor);if(s.cashMinor){cashDeltaMinor-=s.cashMinor;movements.push({date:s.date,method:s.method,minor:-s.cashMinor});}}
+ for(const s of settlements){if(s.date>asOfDate)continue;const delta=s.from===SELF?-s.minor:s.to===SELF?s.minor:0;if(delta){if(!nonempty(s.method,120))throw Error("Actual settlement account required");cashDeltaMinor+=delta;movements.push({date:s.date,method:s.method,minor:delta});}}
+ if(!Number.isSafeInteger(cashDeltaMinor)||Math.abs(cashDeltaMinor)>MAX)throw Error("Split cash exceeds safe range");
+ return {personalMinor,cashDeltaMinor,movements};
+}
