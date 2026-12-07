@@ -783,6 +783,9 @@ function FinanceVisualizerAppContent() {
   const [recordsOpenSource, setRecordsOpenSource] = useState("card");
   // The Activity status banner opens the existing Activity Mode floating panel.
   const [activityOpenRequest, setActivityOpenRequest] = useState(0);
+  const [openSplitRequest,setOpenSplitRequest]=useState(null);
+  const [activityFilterId,setActivityFilterId]=useState("");
+  function openSplitRecord(row){setRecordsOpen(false);setOpenSplitRequest({activityId:row.activityId,splitId:row.splitId});setActivityOpenRequest(n=>n+1);}
   const activityStatusTriggerRef = useRef(null);
   const [calculatorOpen, setCalculatorOpen] = useState(false);
   const calculatorTriggerRef = useRef(null);
@@ -995,7 +998,7 @@ function FinanceVisualizerAppContent() {
       setOpeningBalances({});
       setSavingsGoals([]);
       setSavedFilters([]);
-      setActivities([]);setActivityLinks([]);setSplitEntries([]);setSplitForActivity(null);setSplitDraft(newActivitySplitDraft());
+      setActivities([]);setActivityLinks([]);setSplitEntries([]);setActivityFilterId("");setOpenSplitRequest(null);setSplitForActivity(null);setSplitDraft(newActivitySplitDraft());
       setClaims([]);setClaimRepayments([]);setClaimOpenRequest(null);
       setRecurringBills([]);
       setStage2ToolRequest(null);
@@ -3236,7 +3239,7 @@ return (
   {advancedFilter && (advancedResults.error
     ? <p role="alert" className="mt-3 rounded-xl bg-red-50 p-3 text-sm text-red-700">{advancedResults.error}</p>
     : <FinanceAdvancedResults rows={advancedResults.rows} EditableCell={EditableCell}
-        onUpdate={updateRecord} onDelete={deleteRecord} onEditFx={openFxEdit}
+        onUpdate={updateRecord} onDelete={deleteRecord} onEditFx={openFxEdit} onEditSplit={openSplitRecord}
         categoryOptionsFor={categoryOptionsFor} methodOptionsFor={methodOptionsFor}
         getActivityLabel={id=>activityOfRecord(id,personalActivityLinks,activities)?.title||""}/>)}
   {!advancedFilter && <div className="mt-5 space-y-3">
@@ -3298,7 +3301,7 @@ return (
                 </thead>
 
                 <tbody className="divide-y divide-slate-100">
-                  {group.records.map((record) => record.source==="activity-split"?<tr key={record.id}><td className="py-3 pr-4">{record.date}</td><td>Split Expense</td><td>{formatCategoryLabel(record.category)}</td><td>{record.method}</td><td className="font-bold text-red-700">−{money(record.amount)}{record.fx_currency&&<div className="text-xs">{record.fx_currency} {record.fx_amount}</div>}</td><td data-i18n-ignore>{record.note}</td><td><button type="button" className="underline text-xs" onClick={()=>{setRecordsOpen(false);setActivityOpenRequest(count=>count+1);}}>Activity Mode</button></td></tr>:(
+                  {group.records.map((record) => record.source==="activity-split"?<tr key={record.id}><td className="py-3 pr-4">{record.date}</td><td>Split Expense</td><td>{formatCategoryLabel(record.category)}</td><td>{record.method}</td><td className="font-bold text-red-700">−{money(record.amount)}{record.fx_currency&&<div className="text-xs">{record.fx_currency} {record.fx_amount}</div>}</td><td data-i18n-ignore>{record.note}</td><td><button type="button" className="underline text-xs" onClick={()=>openSplitRecord(record)}>{isChinese?"编辑／删除分账":"Edit / remove split"}</button></td></tr>:(
                     <tr key={record.id} className="group hover:bg-slate-50">
                       <td className="py-3 pr-4 font-mono text-xs text-slate-600">
                         <EditableCell value={record.date} field="date" recordType={record.type} recordVersion={record.version} onSave={(v,opened) => updateRecord(record.id, "date", v,opened)}
@@ -3376,7 +3379,7 @@ categoryOptionsFor={categoryOptionsFor}
                 methodOptionsFor={methodOptionsFor}
                 onUpdate={updateRecord}
                 onDelete={deleteRecord}
-                onEditFx={openFxEdit}
+                onEditFx={openFxEdit} onEditSplit={openSplitRecord}
                 getActivityLabel={id=>activityOfRecord(id,personalActivityLinks,activities)?.title||""}
               />
             </div>
@@ -3461,7 +3464,7 @@ categoryOptionsFor={categoryOptionsFor}
           }}
           activities={activities} activityLinks={activityLinks} personalActivityLinks={personalActivityLinks}
           splitEntries={splitEntries} onSaveSplit={saveSplitCommand} splitEnabled={isTestEnvironment} splitBusy={splitBusy} splitCategories={expenseCategoryOptions}
-          activityOpenRequest={activityOpenRequest}
+          activityOpenRequest={activityOpenRequest} openSplitRequest={openSplitRequest} onOpenSplitHandled={()=>setOpenSplitRequest(null)}
           activityStatusTriggerRef={activityStatusTriggerRef}
           onActivityOpenRequestHandled={()=>setActivityOpenRequest(0)}
           onCreateActivity={startActivity} onUpdateActivity={changeActivity}
