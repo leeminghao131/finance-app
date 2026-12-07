@@ -55,7 +55,7 @@ test("Expanded Spending Trend is read-only and its daily total matches the exist
 
 test("Expanded Balance Trend preserves existing threshold series and source balance without recalculation", () => {
   assert.match(overlay, /selected\?\.balanceGreen \?\? selected\?\.balanceRed/);
-  assert.match(overlay, /const limit = Number\(alertLimit \|\| 1500\)/);
+  assert.match(overlay, /const limit = Number\(alertLimit \?\? 1500\)/);
   assert.match(geometry, /"balanceGreen", "balanceRed"/);
   assert.match(native, /name:"Balance > "\+alertLabel/);
   assert.match(native, /name:"Balance ≤ "\+alertLabel/);
