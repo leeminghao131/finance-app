@@ -90,7 +90,7 @@ test("FINAL P2-08: deleted custom categories remain filterable through real hist
   const choices=makeDashboardCategoryChoices(["饮食","History Custom"],["Salary"]);
   const choice=selectedDashboardCategory(choices,"expense:"+encodeURIComponent("History Custom"));
   assert.equal(categoryOnlyRows(records,choice).length,1);
-  assert.match(read("App.jsx"),/uniqueOptions\(expenseCategoryOptions,records\.filter\(r=>r\.type==="expense"\)/);
+  assert.match(read("App.jsx"),/uniqueOptions\(expenseCategoryOptions,personalRecords\.filter\(r=>r\.type==="expense"\)/);
 });
 
 test("FINAL P1-05: period net movement cannot use account low-balance warning",()=>{
