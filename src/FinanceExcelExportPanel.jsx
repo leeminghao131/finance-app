@@ -8,7 +8,7 @@ export default function FinanceExcelExportPanel({
   records,deletedRecords,transfers,deletedTransfers,
   monthRows,budgetTemplate,forecastPlans,openingBalances={},
   savingsGoals=[],recurringBills=[],reviewState={},accountChecks=[],savedFilters=[],customOptions={},
-  activities=[],activityLinks=[],claims=[],claimRepayments=[],
+  activities=[],activityLinks=[],claims=[],claimRepayments=[],splitEntries=[],
   dataReady,dataLoading,onClose,
 }) {
   const [scope,setScope]=useState("all");
@@ -25,7 +25,7 @@ export default function FinanceExcelExportPanel({
         records,deletedRecords,transfers,deletedTransfers,
         monthRows,budgetTemplate,forecastPlans,openingBalances,
         savingsGoals,recurringBills,reviewState,accountChecks,savedFilters,customOptions,
-        activities,activityLinks,claims,claimRepayments,
+        activities,activityLinks,claims,claimRepayments,splitEntries,
         scope,month,includeRecycleBin,
       });
       // Roundtrip-check the file and financial totals before starting a download.
@@ -72,6 +72,7 @@ export default function FinanceExcelExportPanel({
         Expected Income, Claim Advances, Claim Reimbursements, Savings Goals, Recurring Bills, Activities, Activity Links,
         Review Decisions, Account Checks, Saved Filters, Custom Options,
         Cloud Settings JSON, Export Summary
+        {splitEntries.length?", Activity Split Bills, Activity Split Shares and Activity Split Payments":""}
         {includeRecycleBin?", Recycle Bin and Transfer Trash":""}.
       </p>
       <button type="button" disabled={busy||!dataReady||dataLoading}
