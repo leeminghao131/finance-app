@@ -1034,11 +1034,12 @@ function FinanceVisualizerAppContent() {
       }, 350);
     };
     const channel = supabase.channel("finance-updates-" + accountId);
-    for (const table of ["records", "transfers", "user_settings", "monthly_budgets", "finance_activities", "finance_activity_links", "finance_claims", "finance_claim_repayments",...(isTestEnvironment?["finance_activity_split_entries"]:[])]) {
+    for (const table of ["records", "transfers", "user_settings", "monthly_budgets", "finance_activities", "finance_activity_links", "finance_claims", "finance_claim_repayments"]) {
       channel.on("postgres_changes", {
         event: "*", schema: "public", table, filter: "user_id=eq." + accountId,
       }, scheduleRefresh);
     }
+    if(isTestEnvironment)channel.on("postgres_changes",{event:"*",schema:"public",table:"finance_activity_split_entries",filter:"user_id=eq."+accountId},scheduleRefresh);
     channel.subscribe((status) => {
       if (status === "SUBSCRIBED") scheduleRefresh();
       if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
@@ -1153,7 +1154,11 @@ useEffect(() => {
       setActivities(snapshot.activities);setActivityLinks(snapshot.activityLinks);
       setSplitEntries(snapshot.splitEntries??[]);
       const pendingSplit=readPendingActivitySplit(accountId,sessionStorage);
-      if(pendingSplit&&snapshot.splitEntries?.some(x=>x.id===pendingSplit.id))confirmActivitySplitRequest(accountId,pendingSplit.id,sessionStorage);
+      if(!splitPendingRef.current&&pendingSplit&&snapshot.splitEntries?.some(x=>x.id===pendingSplit.id)){
+        confirmActivitySplitRequest(accountId,pendingSplit.id,sessionStorage);
+        setSplitDraft(newActivitySplitDraft());
+        setForm(p=>({...p,amount:"",note:""}));setFxForeignAmount("");
+      }
       setClaims(snapshot.claims);setClaimRepayments(snapshot.repayments);
       setRecurringBills(validateBills(settingsRow?.recurring_bills || []));
       setReviewState(validateReviewState(settingsRow?.review_state || {threshold:500,decisions:[]}));
@@ -1163,6 +1168,7 @@ useEffect(() => {
       setSyncStatus("Cloud synced — all records loaded");
       setVerifiedDataOwnerId(accountId);
       setSyncProgress("");setInitialDataReady(true);setDataLoading(false);
+      return snapshot;
     }catch(error){
       if(!isCurrent())return;
       // A failed background refresh means the cached figures may be stale.
@@ -1801,7 +1807,7 @@ const methodOptionsFor = () => expenseMethodOptions;
     catch (error) { return {rows:[],error:error.message}; }
   },[personalRecords,advancedFilter]);
   const expenseRecords = useMemo(() => chartRecords.filter((r) => r.type === "expense"), [chartRecords]);
-  const income = useMemo(()=>sumType(personalRecords.filter(row => row.date <= localToday), "income"),[personalRecords,localToday]);
+  const income = useMemo(()=>sumType(records.filter(row => row.date <= localToday), "income"),[records,localToday]);
   const expense = useMemo(()=>sumType(personalRecords.filter(row => row.date <= localToday), "expense"),[personalRecords,localToday]);
   const filteredIncome = useMemo(()=>sumType(chartRecords, "income"),[chartRecords]);
   const filteredExpense = useMemo(()=>sumType(chartRecords, "expense"),[chartRecords]);
@@ -1833,7 +1839,7 @@ const methodBalances = useMemo(() => withActivitySplitMethodBalances(withClaimMe
   // One verified cents ledger for assets; Transfers cancel and Claims remain
   // cash movements, not fake personal Income/Expense.
   const totalBalanceSen=Math.round(openingBalanceTotal*100)+
-    Math.round(income*100)-Math.round(expense*100)+claimCashSenUntil(cashAdjustments,localToday);
+    Math.round(income*100)-Math.round(expense*100)+claimCashSenUntil(claimMovements,localToday)+claimCashSenUntil(splitProjection.adjustments,localToday);
   if(!Number.isSafeInteger(totalBalanceSen))throw Error("Balance exceeds exact sen precision; figures withheld.");
   const totalBalance=totalBalanceSen/100;
   // Savings Goals reserve the current natural month's budget, not the Dashboard filter.
@@ -2030,8 +2036,9 @@ async function saveSplitCommand(kind,payload){
     const owner=user?.id;
     if(!isTestEnvironment||!activityReady()||splitPendingRef.current||recordCreationPendingRef.current||reconciliationPendingRef.current)throw Error("Wait for verified TEST data before saving");
     splitPendingRef.current=true;setSplitBusy(true);
+    let id;
     try{
-      const id=await prepareActivitySplitRequest(owner,kind,payload,sessionStorage,crypto);
+      id=await prepareActivitySplitRequest(owner,kind,payload,sessionStorage,crypto);
       const saved=await saveActivitySplitEntryTest(supabase,{ownerId:owner,activities,id,kind,payload});
       if(liveUserIdRef.current!==owner)throw Error("Account changed");
       markLedgerWriteConfirmed();
@@ -2040,7 +2047,12 @@ async function saveSplitCommand(kind,payload){
       setSyncStatus("Activity split saved to cloud");
       return saved;
     }catch(error){
-      if(liveUserIdRef.current===owner)await loadCloudData({background:true});
+      if(liveUserIdRef.current===owner){
+        const refreshed=await loadCloudData({background:true});
+        const recovered=id&&refreshed?.splitEntries?.find(x=>x.id===id);
+        if(recovered){confirmActivitySplitRequest(owner,id,sessionStorage);return recovered;}
+        if(id&&refreshed&&/^(P0001|42501|22[0-9A-Z]{3}|23[0-9A-Z]{3}|40001)$/.test(String(error.code??"")))confirmActivitySplitRequest(owner,id,sessionStorage);
+      }
       throw error;
     }finally{splitPendingRef.current=false;setSplitBusy(false);}
   }
@@ -2049,7 +2061,9 @@ async function saveSplitCommand(kind,payload){
     if(!splitMode||splitBusy)return;
     try{
       const payload=previewActivitySplitForm({activity:splitActivity,form,currency:fxCurrency,foreignAmount:fxForeignAmount,quote:fxQuote,draft:splitDraft,splits:splitEntries.filter(x=>x.kind==="expense")});
+      const owner=user?.id;
       await saveSplitCommand("expense",payload);
+      if(liveUserIdRef.current!==owner)return;
       setForm(p=>({...p,amount:amountEntryMode==="rm"?"":"0.00",note:"",date:today()}));
       setFxForeignAmount("");setSplitDraft(newActivitySplitDraft());
     }catch(e){localizedFinanceAlert(e.message||String(e));}
@@ -2802,7 +2816,7 @@ return (
             <form id="mh-stage2-add-record-form" onSubmit={splitMode?submitActivitySplit:addRecord} className="mh-add-form mt-5 space-y-4 scroll-mt-24">
               <div className="mh-entry-type grid grid-cols-2 gap-3 rounded-2xl bg-slate-100 p-1"><button
   type="button"
-  onClick={() => setForm((p) => ({ ...p, type: "expense" }))}
+  disabled={splitBusy} onClick={() => setForm((p) => ({ ...p, type: "expense" }))}
   className={`rounded-xl px-3 py-2 text-sm font-semibold transition ${form.type === "expense" ? "bg-red-600 text-white shadow-sm" : "text-slate-500 hover:bg-red-50 hover:text-red-700"}`}
 >
   💸 Expense
@@ -2810,12 +2824,12 @@ return (
 
 <button
   type="button"
-  onClick={() => setForm((p) => ({ ...p, type: "income" }))}
+  disabled={splitBusy} onClick={() => setForm((p) => ({ ...p, type: "income" }))}
   className={`rounded-xl px-3 py-2 text-sm font-semibold transition ${form.type === "income" ? "bg-green-600 text-white shadow-sm" : "text-slate-500 hover:bg-green-50 hover:text-green-700"}`}
 >
   💰 Income
 </button></div>
-{isTestEnvironment&&splitActivity&&form.type==="expense"&&<button type="button" disabled={splitBusy||dataLoading||!initialDataReady} onClick={()=>{setSplitDraft(newActivitySplitDraft());setSplitForActivity(splitMode?null:splitActivity.id);}} aria-pressed={splitMode} className="min-h-10 rounded-xl border px-3 py-2 text-sm font-semibold">{splitMode?(isChinese?"返回普通支出":"Ordinary Expense"):(isChinese?"👥 分账":"👥 Split Expense")}</button>}
+{isTestEnvironment&&splitActivity&&form.type==="expense"&&<button type="button" disabled={splitBusy||dataLoading||!initialDataReady} onClick={()=>{setSplitDraft(newActivitySplitDraft());setSplitForActivity(splitMode?null:splitActivity.id);}} aria-pressed={splitMode} style={{gridColumn:"1 / -1"}} className="min-h-10 rounded-xl border px-3 py-2 text-sm font-semibold">{splitMode?(isChinese?"返回普通支出":"Ordinary Expense"):(isChinese?"👥 分账":"👥 Split Expense")}</button>}
 <label className={"mh-entry-amount " + (fxCurrency==="MYR"?"block":"hidden")}>
   <span className="flex flex-wrap items-center justify-between gap-2 text-sm font-medium text-slate-600">
     <span>Amount (RM)</span>
@@ -2952,7 +2966,7 @@ return (
 </section>
 </div>
 {splitMode&&<FinanceActivitySplitFields activity={splitActivity} form={form} currency={fxCurrency} foreignAmount={fxForeignAmount} quote={fxQuote} draft={splitDraft} onChange={setSplitDraft} splits={splitEntries.filter(x=>x.kind==="expense")} disabled={splitBusy||dataLoading}/>}
-<button type="submit" disabled={splitMode&&(splitBusy||dataLoading)} className={`mh-entry-save w-full rounded-2xl px-4 py-3 text-sm font-bold text-white transition ${addRecordTheme.button}`}>
+<button type="submit" disabled={splitBusy||(splitMode&&dataLoading)} className={`mh-entry-save w-full rounded-2xl px-4 py-3 text-sm font-bold text-white transition ${addRecordTheme.button}`}>
   {splitMode?(isChinese?"保存分账":"Add Split Expense"):form.type === "income" ? "Add Income" : "Add Expense"}
 </button>
     </form>
