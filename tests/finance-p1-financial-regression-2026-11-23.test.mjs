@@ -34,7 +34,7 @@ test("P1 assistant and Dashboard month-end forecast share Claim cash movements",
   const wrong=calculateCashForecast(records,{...opts,claimMovements:[]});
   assert.ok(answer.includes("RM"+correct.predictedBalance.toFixed(2)));
   assert.equal(Math.round((wrong.predictedBalance-correct.predictedBalance)*100),15000);
-  assert.match(src("App.jsx"),/claimMovements,asOfDate:localToday,forecastMonth/);
+  assert.match(src("App.jsx"),/claimMovements:cashAdjustments,asOfDate:localToday,forecastMonth/);
 });
 
 test("P1 future trend balance is unknown, never a false RM0 alert",()=>{
@@ -77,9 +77,9 @@ test("P1 recent filters and heatmap refresh after Kuala Lumpur midnight",()=>{
   assert.equal(previousCalendarDays(7,"2026-11-23"),"2026-11-17");
   assert.equal(previousCalendarDays(7,"2026-11-24"),"2026-11-18");
   const app=src("App.jsx");
-  assert.match(app,/filterRecords\(records, filterMode, selectedMonth, selectedYear, "", localToday\)/);
-  assert.match(app,/filterRecords\(records, filterMode, selectedMonth, selectedYear, keyword, localToday\)/);
-  assert.match(app,/\[records, filterMode, selectedMonth, selectedYear, localToday\]/);
+  assert.match(app,/filterRecords\(personalRecords, filterMode, selectedMonth, selectedYear, "", localToday\)/);
+  assert.match(app,/filterRecords\(personalRecords, filterMode, selectedMonth, selectedYear, keyword, localToday\)/);
+  assert.match(app,/\[personalRecords, filterMode, selectedMonth, selectedYear, localToday\]/);
   assert.match(app,/\[expenseRecords, periodRecords, filterMode, selectedMonth, localToday\]/);
   assert.match(app,/record\.date === localToday/);
 });
