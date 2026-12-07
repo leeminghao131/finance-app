@@ -1,17 +1,22 @@
 import React,{useState,useRef} from "react";
 import {useFinanceLanguage} from "./FinanceLanguageLayer.jsx";
+import FinanceActivitySplitFields,{previewActivitySplitForm} from "./FinanceActivitySplitFields.jsx";
+import {effectiveActivitySplitEntries,canCorrectActivitySplit,buildActivitySplitCorrection} from "./financeActivitySplitService.js";
 import {activitySplitPositions,splitMinorText} from "./financeActivitySplit.js";
 import {parseEditedAmount} from "./financeData.js";
 import {localDateMY} from "./financeCalendar.js";
 const rm=n=>"RM "+splitMinorText(Math.abs(n));
 const btn="min-h-10 rounded-xl border px-3 py-2 text-xs font-bold disabled:opacity-40";
-export default function FinanceActivitySplitHistory({activity,entries,methods,onSave,disabled}){
+export default function FinanceActivitySplitHistory({activity,entries,methods,categories=[],onSave,disabled}){
  const {language}=useFinanceLanguage(),t=(cn,en)=>language==="zh"?cn:en;
  const [selection,setSelection]=useState(null),[amount,setAmount]=useState(""),[method,setMethod]=useState(""),[error,setError]=useState(""),[busy,setBusy]=useState(false);
  const pending=useRef(false);
- const bills=entries.filter(e=>e.activityId===activity.id&&e.kind==="expense");
- const settlements=entries.filter(e=>e.activityId===activity.id&&e.kind==="settlement");
- if(!bills.length)return null;
+ const [editing,setEditing]=useState(null),[editForm,setEditForm]=useState(null),[editDraft,setEditDraft]=useState(null);
+ const ledger=effectiveActivitySplitEntries(entries).filter(e=>e.activityId===activity.id);
+ const allBills=ledger.filter(e=>e.kind==="expense");
+ const bills=allBills.filter(e=>!e.voided),removed=allBills.filter(e=>e.voided);
+ const settlements=ledger.filter(e=>e.kind==="settlement");
+ if(!allBills.length)return null;
  const {positions,payments}=activitySplitPositions(bills,settlements);
  const name=id=>id==="self"?t("我","Me"):positions.find(p=>p.id===id)?.name??id;
  const total=bills.reduce((a,b)=>a+b.totalMinor,0),personal=bills.reduce((a,b)=>a+b.personalMinor,0);
@@ -28,10 +33,49 @@ export default function FinanceActivitySplitHistory({activity,entries,methods,on
    setSelection(null);setAmount("");
   }catch(e){setError(e.message);}finally{pending.current=false;setBusy(false);}
  }
+ function beginEdit(b){
+  setError("");setSelection(null);setEditing(b);
+  setEditForm({date:b.date,category:b.category,note:b.note,method:b.method??methods[0]??"",amount:splitMinorText(b.foreignMinor,b.foreignDigits)});
+  setEditDraft({payerId:b.payerId,selectedIds:b.shares.map(p=>p.id),mode:"amount",values:Object.fromEntries(b.shares.map(p=>[p.id,splitMinorText(p.foreignMinor,b.foreignDigits)])),added:[]});
+ }
+ const editQuote=editing&&editing.currency!=="MYR"?{currency:editing.currency,requestedDate:editing.date,date:editing.rateDate,rate:editing.rate,source:editing.rateSource}:null;
+ const patchForm=(key,value)=>setEditForm(p=>({...p,[key]:value}));
+ async function change(b,action,replacement=null){
+  if(disabled||pending.current)return;
+  setError("");
+  try{
+   const payload=buildActivitySplitCorrection(b,action,replacement,localDateMY(),entries);
+   if(action==="void"&&!window.confirm(t("移除此分账？个人支出、实际扣款和欠款会一起重新计算，可在此恢复。","Remove this split? Personal expense, actual cash and debts will be recalculated. You can restore it here.")))return;
+   if(action==="restore"&&!window.confirm(t("恢复此分账及其所有金额？","Restore this split and its amounts?")))return;
+   pending.current=true;setBusy(true);
+   await onSave("correction",payload);setEditing(null);setSelection(null);
+  }catch(e){setError(e.message);}finally{pending.current=false;setBusy(false);}
+ }
+ async function saveEdit(){
+  try{
+   const p=previewActivitySplitForm({activity,form:editForm,currency:editing.currency,foreignAmount:editForm.amount,quote:editQuote,draft:editDraft,splits:allBills});
+   await change(editing,"edit",p);
+  }catch(e){setError(e.message);}
+ }
  return <section className="space-y-3 rounded-xl border p-3">
  <h3 className="font-bold">{t("共同消费与结算","Split expenses and settlement")}</h3>
  <div className="grid grid-cols-2 gap-2 text-sm"><div>{t("共同消费","Group spending")} <b>{rm(total)}</b></div><div>{t("我的份额","My share")} <b>{rm(personal)}</b></div></div>
- <details><summary className="cursor-pointer text-sm font-bold">{t("分账记录","Split history")} ({bills.length})</summary><div className="max-h-64 overflow-auto space-y-2">{bills.slice().sort((a,b)=>b.date.localeCompare(a.date)).map(b=><div key={b.id} className="rounded-lg bg-slate-50 p-2 text-xs"><div>{b.date} · <span data-i18n-ignore>{b.category} {b.note}</span></div><b>{name(b.payerId)} {t("付款","paid")} {b.currency!=="MYR"?b.currency+" "+splitMinorText(b.foreignMinor,b.foreignDigits)+" / ":""}{rm(b.totalMinor)}</b><div>{b.shares.map(p=><div key={p.id} className="flex justify-between gap-2"><span data-i18n-ignore>{name(p.id)}</span><span>{rm(p.myrMinor)}</span></div>)}</div></div>)}</div></details>
+ <details><summary className="cursor-pointer text-sm font-bold">{t("分账记录","Split history")} ({bills.length})</summary><div className="max-h-64 overflow-auto space-y-2">{bills.slice().sort((a,b)=>b.date.localeCompare(a.date)).map(b=><div key={b.id} className="rounded-lg bg-slate-50 p-2 text-xs"><div>{b.date} · <span data-i18n-ignore>{b.category} {b.note}</span></div><b>{name(b.payerId)} {t("付款","paid")} {b.currency!=="MYR"?b.currency+" "+splitMinorText(b.foreignMinor,b.foreignDigits)+" / ":""}{rm(b.totalMinor)}</b><div>{b.shares.map(p=><div key={p.id} className="flex justify-between gap-2"><span data-i18n-ignore>{name(p.id)}</span><span>{b.currency!=="MYR"?b.currency+" "+splitMinorText(p.foreignMinor,b.foreignDigits)+" / ":""}{rm(p.myrMinor)}</span></div>)}</div>
+ {canCorrectActivitySplit(b,entries)?<div className="mt-2 flex flex-wrap gap-2"><button type="button" className={btn} disabled={disabled||busy} onClick={()=>beginEdit(b)}>{t("编辑","Edit")}</button><button type="button" className={btn+" text-red-700"} disabled={disabled||busy} onClick={()=>change(b,"void")}>{t("删除","Remove")}</button></div>:<p className="mt-2 text-amber-700">{t("涉及已记录还款，暂锁定","Locked by recorded settlement")}</p>}</div>)}</div></details>
+ {editing&&editForm&&editDraft&&<section className="space-y-2 rounded-lg border border-blue-300 p-3">
+ <h4 className="text-sm font-bold">{t("编辑分账","Edit split expense")}</h4>
+ <p className="text-xs">{t("保留原始账单历史。外币继续使用保存时的币种及汇率。","Original history is retained. Foreign bills keep their saved currency and exchange rate.")}</p>
+ <fieldset disabled={disabled||busy} className="space-y-2">
+ <label className="block text-sm">{t("日期","Date")}<input type="date" className="w-full rounded-lg border p-2" value={editForm.date} disabled={editing.currency!=="MYR"} onChange={e=>patchForm("date",e.target.value)}/></label>
+ <label className="block text-sm">{t("共同消费总额","Bill total")} ({editing.currency})<input inputMode="decimal" className="w-full rounded-lg border p-2" value={editForm.amount} onChange={e=>patchForm("amount",e.target.value)}/></label>
+ <label className="block text-sm">{t("分类","Category")}<select className="w-full rounded-lg border p-2" value={editForm.category} onChange={e=>patchForm("category",e.target.value)}>{[...new Set([editForm.category,...categories])].map(c=><option key={c}>{c}</option>)}</select></label>
+ {editDraft.payerId==="self"&&<label className="block text-sm">{t("付款账户","Payment account")}<select className="w-full rounded-lg border p-2" value={editForm.method} onChange={e=>patchForm("method",e.target.value)}>{[...new Set([editForm.method,...methods])].map(m=><option key={m}>{m}</option>)}</select></label>}
+ <label className="block text-sm">{t("备注","Note")}<input maxLength={1000} className="w-full rounded-lg border p-2" value={editForm.note} onChange={e=>patchForm("note",e.target.value)}/></label>
+ <FinanceActivitySplitFields activity={activity} form={editForm} currency={editing.currency} foreignAmount={editForm.amount} quote={editQuote} draft={editDraft} onChange={setEditDraft} splits={allBills} disabled={disabled||busy}/>
+ </fieldset>
+ <button type="button" className={btn} disabled={disabled||busy} onClick={saveEdit}>{t("保存更正","Save correction")}</button> <button type="button" className={btn} disabled={busy} onClick={()=>setEditing(null)}>{t("取消","Cancel")}</button>
+ </section>}
+ {!!removed.length&&<details><summary className="cursor-pointer text-sm font-bold">{t("分账回收站","Split recycle bin")} ({removed.length})</summary>{removed.map(b=><div key={b.id} className="flex flex-wrap items-center justify-between gap-2 border-t py-2 text-sm"><span data-i18n-ignore>{b.date} · {b.category} {b.note} · {rm(b.totalMinor)}</span><button type="button" className={btn} disabled={disabled||busy||!canCorrectActivitySplit(b,entries)} onClick={()=>change(b,"restore")}>{t("恢复","Restore")}</button></div>)}</details>}
  <div className="space-y-1">{positions.map(p=><div key={p.id} className="flex justify-between gap-2 text-sm"><span data-i18n-ignore>{name(p.id)}</span><b>{p.minor>0?"+":p.minor<0?"−":""}{rm(p.minor)}</b></div>)}</div>
  <h4 className="text-sm font-bold">{t("建议结算","Suggested payments")}</h4>
  {!payments.length&&<p className="text-sm text-emerald-700">{t("全部结清","All settled")}</p>}
@@ -39,6 +83,6 @@ export default function FinanceActivitySplitHistory({activity,entries,methods,on
  {selection&&<div className="rounded-lg border p-2 space-y-2">{due?<><p>{name(due.from)} → {name(due.to)}</p><label className="block text-sm">{t("实际还款 RM","Actual repayment RM")}<input inputMode="decimal" className="w-full rounded-lg border p-2" disabled={busy} value={amount} onChange={e=>setAmount(e.target.value)}/></label>{(due.from==="self"||due.to==="self")&&<label className="block text-sm">{t("我的账户","My account")}<select className="w-full rounded-lg border p-2" value={method} disabled={busy} onChange={e=>setMethod(e.target.value)}>{methods.map(m=><option key={m}>{m}</option>)}</select></label>}<button type="button" className={btn} disabled={disabled||busy} onClick={save}>{t("保存已发生的还款","Save actual repayment")}</button></>:<p>{t("债务已改变，请重新选择","Debt changed; select again")}</p>}<button type="button" className={btn} disabled={busy} onClick={()=>setSelection(null)}>{t("取消","Cancel")}</button></div>}
  {error&&<p role="alert" className="text-sm text-red-700">{error}</p>}
  {!!settlements.length&&<details><summary className="cursor-pointer text-sm font-bold">{t("还款历史","Payment history")} ({settlements.length})</summary>{settlements.map(p=><p key={p.id} className="text-xs">{p.date} · <span data-i18n-ignore>{name(p.from)} → {name(p.to)}</span> · {rm(p.minor)}</p>)}</details>}
- <p className="text-xs text-slate-500">{t("还款不计为收入或支出；账单更正暂未开放。","Repayments are not income or expense; bill corrections are not enabled yet.")}</p>
+ <p className="text-xs text-slate-500">{t("还款不计为收入或支出。已涉及还款的账单暂不允许更正，以保护结算。","Repayments are not income or expense. Bills that may affect recorded settlements are locked.")}</p>
  </section>;
 }
