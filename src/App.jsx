@@ -21,7 +21,7 @@ import FinanceInsightsDock from "./FinanceInsightsDock.jsx";
 import {claimCashMovements,claimCashSenUntil,claimSummary,withClaimMethodBalances} from "./financeClaims.js";
 import {createFinanceClaim,createFinanceClaimRepayment,submitFinanceClaim,cancelFinanceClaim,voidFinanceClaimRepayment} from "./financeClaimService.js";
 import FinanceActivitySplitFields,{newActivitySplitDraft,previewActivitySplitForm} from "./FinanceActivitySplitFields.jsx";
-import {effectiveActivitySplitEntries,activeActivitySplitEntries,projectActivitySplitReadOnly,withActivitySplitMethodBalances,activitySplitPersonalRecords,activitySplitPersonalLinks,saveActivitySplitEntryTest,prepareActivitySplitRequest,confirmActivitySplitRequest,readPendingActivitySplit} from "./financeActivitySplitService.js";
+import {activityAnalysisScope,effectiveActivitySplitEntries,activeActivitySplitEntries,projectActivitySplitReadOnly,withActivitySplitMethodBalances,activitySplitPersonalRecords,activitySplitPersonalLinks,saveActivitySplitEntryTest,prepareActivitySplitRequest,confirmActivitySplitRequest,readPendingActivitySplit} from "./financeActivitySplitService.js";
 import {activeActivity,activityOfRecord} from "./financeActivity.js";
 import {createFinanceActivity,updateFinanceActivity,linkFinanceExpense,unlinkFinanceExpense,currentActiveActivity} from "./financeActivityService.js";
 import FinanceStage2Hub from "./FinanceStage2Hub.jsx";
@@ -1787,12 +1787,15 @@ const methodOptionsFor = () => expenseMethodOptions;
   const splitProjection=useMemo(()=>projectActivitySplitReadOnly(splitEntries,localToday),[splitEntries,localToday]);
   const personalRecords=useMemo(()=>activitySplitPersonalRecords(records,splitProjection),[records,splitProjection]);
   const personalActivityLinks=useMemo(()=>activitySplitPersonalLinks(activityLinks,splitProjection),[activityLinks,splitProjection]);
+  const scopedActivity=filterMode==="activity"?(activities.find(a=>a.id===activityFilterId)||null):null;
+  const activityView=filterMode==="activity";
+  const activityScope=useMemo(()=>activityView?activityAnalysisScope(scopedActivity?.id??"",records,activityLinks,splitEntries,localToday):null,[activityView,scopedActivity?.id,records,activityLinks,splitEntries,localToday]);
   // The time period is the immutable baseline for real period net movement.
   // Category and text search are read-only analysis filters, not account balances.
-  const periodRecords = useMemo(() => filterRecords(personalRecords, filterMode, selectedMonth, selectedYear, "", localToday),
-    [personalRecords, filterMode, selectedMonth, selectedYear, localToday]);
-  const searchPeriodRecords = useMemo(() => filterRecords(personalRecords, filterMode, selectedMonth, selectedYear, keyword, localToday),
-    [personalRecords, filterMode, selectedMonth, selectedYear, keyword, localToday]);
+  const periodRecords = useMemo(() => activityView?filterRecords(activityScope.records,"all",selectedMonth,selectedYear,"",localToday):filterRecords(personalRecords, filterMode, selectedMonth, selectedYear, "", localToday),
+    [personalRecords, filterMode, selectedMonth, selectedYear, localToday,activityScope,activityView]);
+  const searchPeriodRecords = useMemo(() => activityView?filterRecords(activityScope.records,"all",selectedMonth,selectedYear,keyword,localToday):filterRecords(personalRecords, filterMode, selectedMonth, selectedYear, keyword, localToday),
+    [personalRecords, filterMode, selectedMonth, selectedYear, keyword, localToday,activityScope,activityView]);
   const categoryChoices=useMemo(()=>makeDashboardCategoryChoices(
     uniqueOptions(expenseCategoryOptions,personalRecords.filter(r=>r.type==="expense").map(r=>r.category)),
     uniqueOptions(incomeCategoryOptions,personalRecords.filter(r=>r.type==="income").map(r=>r.category))
@@ -1809,15 +1812,15 @@ const methodOptionsFor = () => expenseMethodOptions;
   const transactionFilteredExpense = useMemo(()=>sumType(filteredRecords, "expense"),[filteredRecords]);
   const advancedResults = useMemo(() => {
     if (!advancedFilter) return {rows:null,error:""};
-    try { return {rows:filterFinanceRecordsAdvanced(personalRecords.map(row=>({...row,method:recordMethod(row)})),advancedFilter),error:""}; }
+    try { return {rows:filterFinanceRecordsAdvanced((activityView?activityScope.records:personalRecords).map(row=>({...row,method:recordMethod(row)})),advancedFilter),error:""}; }
     catch (error) { return {rows:[],error:error.message}; }
-  },[personalRecords,advancedFilter]);
+  },[personalRecords,advancedFilter,activityView,activityScope]);
   const expenseRecords = useMemo(() => chartRecords.filter((r) => r.type === "expense"), [chartRecords]);
   const income = useMemo(()=>sumType(records.filter(row => row.date <= localToday), "income"),[records,localToday]);
   const expense = useMemo(()=>sumType(personalRecords.filter(row => row.date <= localToday), "expense"),[personalRecords,localToday]);
   const filteredIncome = useMemo(()=>sumType(chartRecords, "income"),[chartRecords]);
   const filteredExpense = useMemo(()=>sumType(chartRecords, "expense"),[chartRecords]);
-  const filterLabel = filterMode === "all" ? "全部" : filterMode === "month" ? selectedMonth : filterMode === "year" ? selectedYear : filterMode === "recent30" ? "最近 30 天" : filterMode === "recent7" ? "最近 7 天" : "最近 3 天";
+  const filterLabel = activityView?(scopedActivity?.title||(isChinese?"选择活动":"Choose Activity")):filterMode === "all" ? "全部" : filterMode === "month" ? selectedMonth : filterMode === "year" ? selectedYear : filterMode === "recent30" ? "最近 30 天" : filterMode === "recent7" ? "最近 7 天" : "最近 3 天";
   const chartLabel = (d) => filterMode === "month" ? d.slice(8) : filterMode === "all" ? d : d.slice(5);
   const categoryData = useMemo(() => group(expenseRecords, (r) => r.category), [expenseRecords]);
   const methodData = useMemo(() => group(expenseRecords, (r) => recordMethod(r)), [expenseRecords]);
@@ -1841,6 +1844,7 @@ const methodBalances = useMemo(() => withActivitySplitMethodBalances(withClaimMe
 ),claimMovements,localToday,normalizeMethodForBalance),splitProjection,normalizeMethodForBalance),
 [accountMethodOptions, openingBalances, currentLedgerRecords, currentTransfers,claimMovements,localToday,splitProjection]);
   const cashAdjustments=useMemo(()=>splitProjection.adjustments.length?[...claimMovements,...splitProjection.adjustments]:claimMovements,[claimMovements,splitProjection]);
+  const analysisCashAdjustments=activityView?activityScope.adjustments:cashAdjustments;
   const openingBalanceTotal = useMemo(() => openingTotal(openingBalances), [openingBalances]);
   // One verified cents ledger for assets; Transfers cancel and Claims remain
   // cash movements, not fake personal Income/Expense.
@@ -1887,13 +1891,13 @@ const methodBalances = useMemo(() => withActivitySplitMethodBalances(withClaimMe
       if (!out[r.date]) out[r.date] = { dateKey: r.date, day: chartLabel(r.date), income: 0, expense: 0 };
       out[r.date][r.type] += Number(r.amount || 0);
     });
-    for(const event of cashAdjustments){
+    for(const event of analysisCashAdjustments){
       if(event.date>localToday)continue;
       if(!out[event.date])out[event.date]={dateKey:event.date,day:chartLabel(event.date),income:0,expense:0};
       out[event.date].claimDelta=(out[event.date].claimDelta||0)+event.sen/100;
     }
     return Object.values(out).sort((a, b) => new Date(a.dateKey) - new Date(b.dateKey));
-  }, [periodRecords, filterMode,cashAdjustments,localToday]);
+  }, [periodRecords, filterMode,analysisCashAdjustments,localToday]);
 
   const trendData = useMemo(() => {
     const out = {};
@@ -1910,7 +1914,7 @@ const methodBalances = useMemo(() => withActivitySplitMethodBalances(withClaimMe
       : filterMode === "year" ? date.startsWith(String(selectedYear))
       : ["recent30","recent7","recent3"].includes(filterMode)
         ? date >= recentStart(Number(filterMode.slice(6)),localToday) && date <= localToday : true;
-    for (const event of cashAdjustments) {
+    for (const event of analysisCashAdjustments) {
       if(!withinPeriod(event.date) || event.date>localToday)continue;
       if(!out[event.date])out[event.date]={dateKey:event.date,day:chartLabel(event.date),expense:0,dailyBalance:0};
       // Claim cash movement changes the actual balance line only.
@@ -1919,10 +1923,10 @@ const methodBalances = useMemo(() => withActivitySplitMethodBalances(withClaimMe
     }
     const dates = Object.keys(out).sort();
     const firstDate = dates[0];
-    const earlier = firstDate ? personalRecords.filter(row => row.date < firstDate) : [];
-    const priorClaimCents = firstDate ? cashAdjustments.filter(event=>event.date<firstDate)
+    const earlier = firstDate && !activityView ? personalRecords.filter(row => row.date < firstDate) : [];
+    const priorClaimCents = firstDate ? analysisCashAdjustments.filter(event=>event.date<firstDate)
       .reduce((sum,event)=>sum+event.sen,0) : 0;
-    let balance = openingBalanceTotal + sumType(earlier,"income") - sumType(earlier,"expense") + priorClaimCents/100;
+    let balance = (activityView?0:openingBalanceTotal) + sumType(earlier,"income") - sumType(earlier,"expense") + priorClaimCents/100;
     return dates.map(date => {
       const row = out[date];
       if(date>localToday)return {...row,balanceGreen:null,balanceRed:null};
@@ -1931,7 +1935,7 @@ const methodBalances = useMemo(() => withActivitySplitMethodBalances(withClaimMe
       return {...row,balanceGreen:balance>limit?balance:null,balanceRed:balance<=limit?balance:null};
     });
   },[periodRecords,expenseRecords,personalRecords,openingBalanceTotal,localToday,trendCategory,
-     selectedCategoryFilter,filterMode,selectedMonth,selectedYear,balanceLimit,cashAdjustments]);
+     selectedCategoryFilter,filterMode,selectedMonth,selectedYear,balanceLimit,analysisCashAdjustments,activityView]);
 
   const forecastMonth = filterMode === "month" ? selectedMonth : monthNow();
   const heatmapDays = useMemo(() => {
@@ -1942,9 +1946,9 @@ const methodBalances = useMemo(() => withActivitySplitMethodBalances(withClaimMe
     else if (filterMode === "recent30") dates = dateRange(recentStart(30,localToday), 30);
     else if (filterMode === "recent7") dates = dateRange(recentStart(7,localToday), 7);
     else if (filterMode === "recent3") dates = dateRange(recentStart(3,localToday), 3);
-    else dates = Array.from(new Set(periodRecords.map((r) => r.date))).sort((a, b) => a.localeCompare(b));
+    else dates = Array.from(new Set([...periodRecords.map((r) => r.date),...(activityView?activityScope.events.map(e=>e.date):[])])).sort((a, b) => a.localeCompare(b));
     return dates.map((date) => ({ date, amount: Number(amounts[date] || 0) }));
-  }, [expenseRecords, periodRecords, filterMode, selectedMonth, localToday]);
+  }, [expenseRecords, periodRecords, filterMode, selectedMonth, localToday,activityView,activityScope]);
 
   const topExpenses = useMemo(() => {
   const source = selectedCategoryFilter?.type === "expense" || topExpenseCategory === "all"
@@ -3015,7 +3019,7 @@ return (
               <div className="mh-analysis-filter flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
                 <h2 className="text-xl font-bold">{isChinese ? "筛选" : "Filters"}</h2>
                 <div className="mh-analysis-filter__controls flex flex-wrap items-center gap-2">
-                  <select value={filterMode} onChange={event => setFilterMode(event.target.value)}
+                  <select value={filterMode} onChange={event => {setFilterMode(event.target.value);if(event.target.value==="activity"&&!activities.some(a=>a.id===activityFilterId))setActivityFilterId(activeActivity(activities)?.id??activities[0]?.id??"");}}
                     aria-label={isChinese ? "筛选时间范围" : "Date range"}
                     className="rounded-2xl border border-slate-200 px-3 py-3 outline-none">
                     <option value="all">{isChinese ? "全部" : "All Time"}</option>
@@ -3024,7 +3028,9 @@ return (
                     <option value="recent30">{isChinese ? "最近 30 天" : "Last 30 Days"}</option>
                     <option value="recent7">{isChinese ? "最近 7 天" : "Last 7 Days"}</option>
                     <option value="recent3">{isChinese ? "最近 3 天" : "Last 3 Days"}</option>
+                    {activities.length>0&&<option value="activity">{isChinese?"按活动":"By Activity"}</option>}
                   </select>
+                  {activityView&&<select value={activityFilterId} aria-label={isChinese?"选择活动":"Choose Activity"} onChange={e=>setActivityFilterId(e.target.value)} className="rounded-2xl border px-3 py-3 outline-none"><option value="">{isChinese?"选择活动":"Choose Activity"}</option>{activities.map(a=><option key={a.id} value={a.id} data-i18n-ignore>{a.title}</option>)}</select>}
                   {filterMode === "month" && <input type="month" value={selectedMonth}
                     onChange={event => setSelectedMonth(event.target.value)}
                     aria-label={isChinese ? "选择月份" : "Choose month"}
@@ -3055,6 +3061,7 @@ return (
                   </button>
                 </div>
               </div>
+              {activityView&&<p className="mt-2 text-xs text-slate-500">{isChinese?"仅统计关联此活动的支出及分账还款。全局账户余额及月度预算不变。":"Only linked Activity expenses and split repayments are included. Global account balances and monthly budgets are unchanged."}</p>}
               {(textSearchOpen || keyword) && (
                 <div className="mh-analysis-filter__keyword mt-3 flex items-center gap-2">
                   <input value={keyword} onChange={event => setKeyword(event.target.value)}
@@ -3113,7 +3120,7 @@ return (
                     📊
                 </button>}
               />
-              <BalanceCard title="Filtered Balance" value={periodIncome - periodExpense} desc={"Period net change (Opening Balance excluded): " + filterLabel} limit={null} />
+              <BalanceCard title={activityView?(isChinese?"活动资金净变化":"Activity cash change"):"Filtered Balance"} value={activityView?periodIncome-periodExpense+claimCashSenUntil(analysisCashAdjustments,localToday)/100:periodIncome - periodExpense} desc={activityView?(isChinese?"实际活动付款及还款":"Actual Activity payments and repayments"):"Period net change (Opening Balance excluded): " + filterLabel} limit={null} />
             </section>
             <FinanceOverlay open={budgetOpen} title="Monthly Budget / 分类预算"
               onClose={() => {
@@ -3137,12 +3144,12 @@ return (
             </FinanceOverlay>
             <section className="grid items-start gap-4">
               <HeatmapCard days={heatmapDays} label={filterLabel} records={periodRecords}
-                 allRecords={records} detailRecords={personalRecords} splitEntries={activeSplits} transfers={transfers} claims={claims}
-                 claimRepayments={claimRepayments} recurringBills={recurringBills}
-                 forecastPlans={forecastPlans} filterMode={filterMode}
+                 allRecords={activityView?activityScope.ordinary:records} detailRecords={activityView?activityScope.records:personalRecords} splitEntries={activityView?activityScope.events:activeSplits} transfers={activityView?[]:transfers} claims={activityView?[]:claims}
+                 claimRepayments={activityView?[]:claimRepayments} recurringBills={activityView?[]:recurringBills}
+                 forecastPlans={activityView?[]:forecastPlans} filterMode={activityView?"all":filterMode}
                  selectedMonth={selectedMonth} selectedYear={selectedYear}
-                 asOfDate={localToday} ownerKey={user?.id}/>
-              <FinanceForecastPanel
+                 asOfDate={localToday} ownerKey={activityView?user?.id+":"+activityFilterId:user?.id}/>
+              {!activityView&&<FinanceForecastPanel
                 records={personalRecords}
                 selectedMonth={forecastMonth}
                 asOfDate={localToday}
@@ -3150,7 +3157,7 @@ return (
                 openingBalanceTotal={openingBalanceTotal}
                 claimMovements={cashAdjustments}
                  onSavePlans={saveExpectedIncomePlans}
-              />
+              />}
               <div className="min-w-0">
                 <TopExpensesCard
                   records={topExpenses} label={filterLabel}
@@ -3177,11 +3184,11 @@ return (
   ref={spendingTrendTriggerRef} role="button" tabIndex={0} aria-label="Expand Spending Trend" title="Click to expand Spending Trend"
   onClick={() => setExpandedTrend("expense")}
   onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); setExpandedTrend("expense"); } }}>
-  {trendData.length ? <FinanceNativeChart rows={trendData} kind="expense" compact label="Spending Trend" hidePointsOnMobile maxTicksMobile={4} /> : <div className="flex h-full items-center justify-center text-slate-500">No expense trend data.</div>}</div><div className="mt-4 border-t border-slate-200 pt-3"><p className="mb-2 text-sm font-bold text-slate-700" title="Actual cumulative balance includes opening amounts and prior records; category and keyword filters do not change it.">Filtered Balance Trend</p><div className="mh-modal-trigger h-[188px] min-w-0 cursor-zoom-in rounded-xl sm:h-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-500"
+  {trendData.length ? <FinanceNativeChart rows={trendData} kind="expense" compact label="Spending Trend" hidePointsOnMobile maxTicksMobile={4} /> : <div className="flex h-full items-center justify-center text-slate-500">No expense trend data.</div>}</div><div className="mt-4 border-t border-slate-200 pt-3"><p className="mb-2 text-sm font-bold text-slate-700" title="Actual cumulative balance includes opening amounts and prior records; category and keyword filters do not change it.">{activityView?(isChinese?"活动资金变化趋势":"Activity cash trend"):"Filtered Balance Trend"}</p><div className="mh-modal-trigger h-[188px] min-w-0 cursor-zoom-in rounded-xl sm:h-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-500"
   ref={balanceTrendTriggerRef} role="button" tabIndex={0} aria-label="Expand Filtered Balance Trend" title="Click to expand Balance Trend"
   onClick={() => setExpandedTrend("balance")}
   onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); setExpandedTrend("balance"); } }}>
-  {trendData.length ? <FinanceNativeChart rows={trendData} kind="balance" alertLimit={balanceLimit} compact label="Filtered Balance Trend" hidePointsOnMobile maxTicksMobile={4} /> : <div className="flex h-full items-center justify-center text-slate-500">No balance trend data.</div>}</div></div></div></Card>
+  {trendData.length ? <FinanceNativeChart rows={trendData} kind="balance" alertLimit={activityView?0:balanceLimit} compact label={activityView?"Activity cash trend":"Filtered Balance Trend"} hidePointsOnMobile maxTicksMobile={4} /> : <div className="flex h-full items-center justify-center text-slate-500">No balance trend data.</div>}</div></div></div></Card>
               <Card>
                 <h2 className="text-xl font-bold">Expense by Category</h2>
                 <div className="mt-4 min-w-0">
@@ -3208,7 +3215,7 @@ return (
               dailyData={expandedTrend === "balance" ? periodDailyData : dailyData}
               records={expandedTrend === "balance" ? periodRecords : chartRecords}
               category={activeExpenseCategory || trendCategory}
-              alertLimit={balanceLimit}
+              alertLimit={activityView?0:balanceLimit}
               filterLabel={filterLabel}
             />
           </div>
