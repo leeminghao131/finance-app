@@ -5,7 +5,7 @@ import { normalizeRecord,normalizeTransfer } from "./financeRecords.js";
 import { validateFinanceSnapshotRows } from "./financeIntegrity.js";
 import {validateActivities,validateActivityLinks} from "./financeActivity.js";
 import {validateClaimSnapshot} from "./financeClaims.js";
-import {verifyFinanceSnapshotRevisions} from "./financeSnapshotConsistency.js";
+import {financeRevisionSignature,verifyFinanceSnapshotRevisions} from "./financeSnapshotConsistency.js";
 
 // Fetch one coherent, count-checked cloud snapshot without mutating the source DB.
 // All visible totals are replaced only after the caller receives this full result.
@@ -69,6 +69,8 @@ async function readFinanceSnapshotOnce(client,userId,onProgress) {
   let splitEntries=[];
   if(client.supabaseUrl===FINANCE_TEST_PROJECT_URL){
     splitEntries=await fetchActivitySplitEntriesTest(client,userId,activities,onProgress);
+    const splitRevisionRows=await loadEveryOwnedRow(client,"finance_activity_split_entries","id,version",userId);
+    if(financeRevisionSignature(splitEntries)!==financeRevisionSignature(splitRevisionRows)){const error=Error("Activity split data changed during synchronization");error.financeSnapshotDrift=true;throw error;}
     if(!await verifyFinanceSnapshotRevisions(client,userId,{records:recordRows,transfers:transferRows,finance_activities:activityRows,finance_activity_links:linkRows,finance_claims:claimRows,finance_claim_repayments:repaymentRows},settingsRow,savedMonths)){
       const error=Error("Finance data changed while reading Activity splits");error.financeSnapshotDrift=true;throw error;
     }
