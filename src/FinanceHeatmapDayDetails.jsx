@@ -19,7 +19,7 @@ export default function FinanceHeatmapDayDetails({
   const zh=language==="zh";
   const rows=date&&date<=asOfDate?rowsForDate(records,date):[];
   const calendar=date?financeCalendarDaySummary(events,date):null;
-  const cashMovements=(calendar?.events||[]).filter(e=>!e.planned&&["claim-out","claim-in","transfer"].includes(e.kind));
+  const cashMovements=(calendar?.events||[]).filter(e=>!e.planned&&["claim-out","claim-in","transfer","split-payment"].includes(e.kind));
   const scheduled=(calendar?.events||[]).filter(e=>e.planned);
   const t=(cn,en)=>zh?cn:en;
   const incomes=rows.filter(row=>row.type==="income");
@@ -74,8 +74,8 @@ export default function FinanceHeatmapDayDetails({
           {cashMovements.length?<div className="mh-heat-detail__records">
             {cashMovements.map(item=><article key={item.id} className="mh-heat-detail__record">
               <div className="mh-heat-detail__record-head">
-                <strong>{item.kind==="transfer"?t("账户间转账","Account transfer"):item.kind==="claim-out"?t("垫付款","Claim advance"):t("报销到账","Claim reimbursement")}</strong>
-                <b className={item.kind==="claim-out"?"is-cash-out":"is-cash-in"}>
+                <strong>{item.kind==="split-payment"?t("分账资金移动","Split cash movement"):item.kind==="transfer"?t("账户间转账","Account transfer"):item.kind==="claim-out"?t("垫付款","Claim advance"):t("报销到账","Claim reimbursement")}</strong>
+                <b className={item.cashSen<0?"is-cash-out":"is-cash-in"}>
                   {item.kind==="transfer"?"⇄ ":item.cashSen<0?"− ":"+ "}{rm(item.amountSen/100)}</b>
               </div>
               <p className="mh-heat-detail__meta">
