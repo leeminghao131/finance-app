@@ -158,3 +158,11 @@ export async function prepareActivitySplitRequest(owner,kind,payload,storage,cry
 export function confirmActivitySplitRequest(owner,id,storage){
  if(readPendingActivitySplit(owner,storage)?.id===id)storage.removeItem(pendingKey(owner));
 }
+
+export function activityAnalysisScope(activityId,records,links,entries,asOfDate){
+ const ids=new Set(links.filter(l=>l.activityId===activityId&&!l.removedAt).map(l=>String(l.recordId)));
+ const ordinary=records.filter(r=>r.type==="expense"&&!r.deleted_at&&ids.has(String(r.id)));
+ const events=activeActivitySplitEntries(entries).filter(e=>e.activityId===activityId);
+ const projection=projectActivitySplitReadOnly(events,asOfDate);
+ return {ordinary,events,records:activitySplitPersonalRecords(ordinary,projection),adjustments:projection.adjustments};
+}
