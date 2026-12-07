@@ -164,5 +164,6 @@ export function activityAnalysisScope(activityId,records,links,entries,asOfDate)
  const ordinary=records.filter(r=>r.type==="expense"&&!r.deleted_at&&ids.has(String(r.id)));
  const events=activeActivitySplitEntries(entries).filter(e=>e.activityId===activityId);
  const projection=projectActivitySplitReadOnly(events,asOfDate);
- return {ordinary,events,records:activitySplitPersonalRecords(ordinary,projection),adjustments:projection.adjustments};
+ const actualCashMinor=projection.cashDeltaMinor-ordinary.filter(r=>r.date<=asOfDate).reduce((n,r)=>n+Math.round(Number(r.amount)*100),0);
+ return {ordinary,events,records:activitySplitPersonalRecords(ordinary,projection),adjustments:projection.adjustments,actualCashMinor};
 }
