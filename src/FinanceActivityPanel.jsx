@@ -1,4 +1,5 @@
 import React,{useEffect,useMemo,useRef,useState} from "react";
+import FinanceActivitySplitHistory from "./FinanceActivitySplitHistory.jsx";
 import FinanceOverlay from "./FinanceOverlay.jsx";
 import {activitySummary,activityRecords,activeActivity} from "./financeActivity.js";
 import {useFinanceLanguage} from "./FinanceLanguageLayer.jsx";
@@ -7,7 +8,7 @@ const money=n=>new Intl.NumberFormat("en-MY",{style:"currency",currency:"MYR"}).
 const input="w-full min-w-0 rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm";
 const button="min-h-12 min-w-16 touch-manipulation rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-bold active:scale-[.98] disabled:opacity-40";
 export default function FinanceActivityPanel({
-  activities=[],links=[],records=[],onCreate,onUpdate,onLink,onUnlink,
+  activities=[],links=[],records=[],personalRecords=records,personalLinks=links,splitEntries=[],splitEnabled=false,splitBusy=false,splitMethods=[],onSaveSplit,onCreate,onUpdate,onLink,onUnlink,
   disabled=false,dockButton=false,
   activityOpenRequest=0,activityStatusTriggerRef=null,onActivityOpenRequestHandled=()=>{},
 }){
@@ -34,9 +35,9 @@ export default function FinanceActivityPanel({
   const selected=activities.find(a=>a.id===selectedId)||active||activities[0]||null;
   const summary=useMemo(()=>{
     if(!selected)return null;
-    try{return activitySummary(selected,records,links);}
+    try{return activitySummary(selected,personalRecords,personalLinks);}
     catch(e){return {error:e.message};}
-  },[selected,records,links]);
+  },[selected,personalRecords,personalLinks]);
   const eligible=useMemo(()=>{
     const term=search.trim().toLocaleLowerCase();
     return records.filter(r=>r.type==="expense"&&!r.deleted_at &&
@@ -177,6 +178,7 @@ export default function FinanceActivityPanel({
                 </div>
               </div>
             </div>
+            {splitEnabled&&<FinanceActivitySplitHistory key={selected.id} activity={selected} entries={splitEntries} methods={splitMethods} onSave={onSaveSplit} disabled={busy||disabled||splitBusy}/>}
             <details className="rounded-xl border p-3">
               <summary className="cursor-pointer text-sm font-bold">{t("活动支出记录","Activity Expenses")} ({linked.length})</summary>
               <div className="mt-3 max-h-52 space-y-1 overflow-y-auto">
