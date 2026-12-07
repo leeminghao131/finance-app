@@ -2,7 +2,7 @@ import React,{useEffect,useMemo,useState} from "react";
 import FinanceMobileRecords from "./FinanceMobileRecords.jsx";
 import {money,cents,rm} from "./financeStage1Analytics.js";
 
-export default function FinanceAdvancedResults({rows=[],EditableCell,onUpdate,onDelete,onEditFx=()=>{},categoryOptionsFor,methodOptionsFor,getActivityLabel=()=>""}){
+export default function FinanceAdvancedResults({rows=[],EditableCell,onUpdate,onDelete,onEditFx=()=>{},onEditSplit=()=>{},categoryOptionsFor,methodOptionsFor,getActivityLabel=()=>""}){
   const [visible,setVisible]=useState(100),[confirmId,setConfirmId]=useState(null);
   useEffect(()=>{setVisible(100);setConfirmId(null);},[rows]);
   const summary=useMemo(()=>{
@@ -40,7 +40,7 @@ export default function FinanceAdvancedResults({rows=[],EditableCell,onUpdate,on
           <td className="p-2">{editable(r,"note",r.note||"")}
             {r.type==="expense"&&getActivityLabel(r.id)&&<span className="ml-1 rounded-full bg-amber-100 px-2 py-0.5 text-xs text-amber-900" data-i18n-ignore>🎒 {getActivityLabel(r.id)}</span>}
           </td>
-          <td className="p-2">{r.source==="activity-split"?<span>Activity Mode</span>:confirmId===r.id?
+          <td className="p-2">{r.source==="activity-split"?<button type="button" onClick={()=>onEditSplit(r)} className="min-h-10 rounded-lg border px-2 text-xs font-bold">Edit Split</button>:confirmId===r.id?
             <span className="flex gap-1">
               <button type="button" onClick={()=>{setConfirmId(null);onDelete(r.id);}} className="rounded-lg bg-red-700 px-2 py-2 text-xs text-white">Confirm</button>
               <button type="button" onClick={()=>setConfirmId(null)} className="rounded-lg border px-2 py-2 text-xs">Cancel</button>
@@ -50,7 +50,7 @@ export default function FinanceAdvancedResults({rows=[],EditableCell,onUpdate,on
       </table>}
     </div>
     <div className="md:hidden"><FinanceMobileRecords records={shown}
-      onUpdate={onUpdate} onDelete={onDelete} onEditFx={onEditFx}
+      onUpdate={onUpdate} onDelete={onDelete} onEditFx={onEditFx} onEditSplit={onEditSplit}
       categoryOptionsFor={categoryOptionsFor} methodOptionsFor={methodOptionsFor} getActivityLabel={getActivityLabel}/></div>
     {visible<rows.length&&<button type="button" onClick={()=>setVisible(n=>n+100)}
       className="mt-3 rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm font-bold">Show more ({shown.length}/{rows.length})</button>}
