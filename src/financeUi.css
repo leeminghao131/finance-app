@@ -1487,7 +1487,7 @@
 }
 .mh-ui .mh-add-form > .mh-entry-split-toggle {grid-area:split-toggle;}
 .mh-ui .mh-add-form > .mh-entry-split {grid-area:split-fields;}
-@media(max-width: 420px){
- .mh-ui .mh-add-form:has(> .mh-entry-split-toggle) {grid-template-areas: "type type" "split-toggle split-toggle" "amount amount" "category method" "date note" "quicknotes quicknotes" "tools tools" "save save";}
- .mh-ui .mh-add-form:has(> .mh-entry-split) {grid-template-areas: "type type" "split-toggle split-toggle" "amount amount" "category method" "date note" "quicknotes quicknotes" "tools tools" "split-fields split-fields" "save save";}
+@media(max-width: 350px){
+ .mh-ui .mh-add-form:has(> .mh-entry-split-toggle) {grid-template-areas: "type type" "split-toggle split-toggle" "amount amount" "category method" "date date" "note note" "quicknotes quicknotes" "tools tools" "save save";}
+ .mh-ui .mh-add-form:has(> .mh-entry-split) {grid-template-areas: "type type" "split-toggle split-toggle" "amount amount" "category method" "date date" "note note" "quicknotes quicknotes" "tools tools" "split-fields split-fields" "save save";}
 }
