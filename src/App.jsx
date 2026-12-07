@@ -365,7 +365,7 @@ function DateInput({ value, onChange }) {
 function HeatmapCard({
   days,label,records=[],allRecords=[],transfers=[],claims=[],claimRepayments=[],
   recurringBills=[],forecastPlans=[],filterMode="month",selectedMonth="",selectedYear="",
-  asOfDate="",ownerKey=null,
+  asOfDate="",ownerKey=null,splitEntries=[],
 }) {
   const [selectedDate,setSelectedDate]=useState(null);
   const [selectedOwner,setSelectedOwner]=useState(null);
@@ -376,10 +376,10 @@ function HeatmapCard({
     try{
       return {scope:!paged?null:filterMode==="all"?financeCalendarAllScope({
         records:allRecords,transfers,claims,repayments:claimRepayments,bills:recurringBills,
-        plannedIncomes:forecastPlans,asOfDate
+        plannedIncomes:forecastPlans,splitEntries,asOfDate
       }):heatmapScopeMonths(filterMode,records,selectedYear),error:null};
     }catch(error){return {scope:null,error:String(error?.message||error)};}
-  },[paged,filterMode,records,allRecords,transfers,claims,claimRepayments,forecastPlans,recurringBills,asOfDate,selectedYear]);
+  },[paged,filterMode,records,allRecords,transfers,claims,claimRepayments,forecastPlans,recurringBills,asOfDate,selectedYear,splitEntries]);
   const scope=scopeResult.scope;
   const page=paged?heatmapPageMonth(scope,requestedPage,asOfDate):null;
   const visibleDays=useMemo(()=>paged
@@ -391,7 +391,7 @@ function HeatmapCard({
       if(scopeResult.error)throw Error(scopeResult.error);
       return {cells:financeCalendarDayGrid(visibleDays),events:visibleDays.length?financeCalendarEventsForRange({
         records:allRecords,transfers,claims,repayments:claimRepayments,
-        bills:recurringBills,plannedIncomes:forecastPlans,
+        bills:recurringBills,plannedIncomes:forecastPlans,splitEntries,
         first:visibleDays[0].date,last:visibleDays[visibleDays.length-1].date,asOfDate
       }):[],error:null};
     }catch(error){
@@ -400,7 +400,7 @@ function HeatmapCard({
       let cells=[];try{cells=financeCalendarDayGrid(visibleDays);}catch{/* malformed dates */}
       return {cells,events:[],error:String(error?.message||error)};
     }
-  },[allRecords,transfers,claims,claimRepayments,recurringBills,forecastPlans,visibleDays,asOfDate,scopeResult.error]);
+  },[allRecords,transfers,claims,claimRepayments,recurringBills,forecastPlans,visibleDays,asOfDate,scopeResult.error,splitEntries]);
   const calendarCells=calendarResult.cells;
   const calendarEvents=calendarResult.events;
   const eventByDay=useMemo(()=>{
@@ -3129,7 +3129,7 @@ return (
             </FinanceOverlay>
             <section className="grid items-start gap-4">
               <HeatmapCard days={heatmapDays} label={filterLabel} records={periodRecords}
-                 allRecords={personalRecords} transfers={transfers} claims={claims}
+                 allRecords={records} splitEntries={splitEntries} transfers={transfers} claims={claims}
                  claimRepayments={claimRepayments} recurringBills={recurringBills}
                  forecastPlans={forecastPlans} filterMode={filterMode}
                  selectedMonth={selectedMonth} selectedYear={selectedYear}
