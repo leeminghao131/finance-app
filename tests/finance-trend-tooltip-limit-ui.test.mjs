@@ -19,7 +19,7 @@ test("Dashboard spending hover only shows date and aggregate expense, not record
 });
 
 test("Dashboard balance hover shows one daily balance without threshold comparison", () => {
-  assert.match(app, /<FinanceNativeChart rows=\{trendData\} kind="balance" alertLimit=\{balanceLimit\} compact/);
+  assert.match(app, /<FinanceNativeChart rows=\{trendData\} kind="balance" alertLimit=\{activityView\?0:balanceLimit\} compact/);
   assert.match(native, /const value=chartNumber\(row\?\.balanceGreen\)\?\?chartNumber\(row\?\.balanceRed\)/);
   assert.match(native, /" · Balance "\+money\(value\)/);
   assert.match(summary, /row\.balanceGreen \?\? row\.balanceRed/);
@@ -30,13 +30,13 @@ test("Dashboard balance hover shows one daily balance without threshold comparis
 test("Balance legend uses the current Balance Alert Limit, chart colors remain linked to it", () => {
   assert.match(app, /balanceAlertLimitLabel = "RM" \+ Number\(balanceLimit \|\| 1500\)/);
   assert.match(native, /alertLimit=1500/);
-  assert.match(native, /Number\(alertLimit\|\|1500\)\.toLocaleString/);
+  assert.match(native, /Number\(alertLimit\?\?1500\)\.toLocaleString/);
   assert.match(plot, /"balanceGreen", "balanceRed"/);
   assert.match(native, /name:"Balance > "\+alertLabel/);
   assert.match(native, /name:"Balance ≤ "\+alertLabel/);
   assert.doesNotMatch(app, /name="Balance > RM1500"/);
   assert.doesNotMatch(app, /name="Balance ≤ RM1500"/);
-  assert.match(app, /const limit = Number\(balanceLimit\|\|1500\)/);
+  assert.match(app, /const limit = activityView\?0:Number\(balanceLimit\|\|1500\)/);
   assert.match(app, /balanceGreen:balance>limit\?balance:null,balanceRed:balance<=limit\?balance:null/);
   assert.match(native, /GREEN="#34d399"/);
   assert.match(native, /RED="#fb8285"/);
