@@ -2842,7 +2842,7 @@ return (
 >
   💰 Income
 </button></div>
-{isTestEnvironment&&splitActivity&&form.type==="expense"&&<button type="button" disabled={splitBusy||dataLoading||!initialDataReady} onClick={()=>{setSplitDraft(newActivitySplitDraft());setSplitForActivity(splitMode?null:splitActivity.id);}} aria-pressed={splitMode} style={{gridColumn:"1 / -1"}} className="mh-entry-split-toggle min-h-10 rounded-xl border px-3 py-2 text-sm font-semibold">{splitMode?(isChinese?"返回普通支出":"Ordinary Expense"):(isChinese?"👥 分账":"👥 Split Expense")}</button>}
+{isTestEnvironment&&splitActivity&&form.type==="expense"&&<button type="button" disabled={splitBusy||dataLoading||!initialDataReady} onClick={()=>{if(splitMode){setForm(p=>({...p,amount:"",note:""}));setFxForeignAmount("");}setSplitDraft(newActivitySplitDraft());setSplitForActivity(splitMode?null:splitActivity.id);}} aria-pressed={splitMode} style={{gridColumn:"1 / -1"}} className="mh-entry-split-toggle min-h-10 rounded-xl border px-3 py-2 text-sm font-semibold">{splitMode?(isChinese?"返回普通支出":"Ordinary Expense"):(isChinese?"👥 分账":"👥 Split Expense")}</button>}
 <label className={"mh-entry-amount " + (fxCurrency==="MYR"?"block":"hidden")}>
   <span className="flex flex-wrap items-center justify-between gap-2 text-sm font-medium text-slate-600">
     <span>Amount (RM)</span>
@@ -3121,7 +3121,7 @@ return (
                     📊
                 </button>}
               />
-              {activityView?<BalanceCard title={isChinese?"活动资金净变化":"Activity cash change"} value={periodIncome-periodExpense+claimCashSenUntil(analysisCashAdjustments,localToday)/100} desc={isChinese?"实际活动付款及还款":"Actual Activity payments and repayments"} limit={null}/>:<BalanceCard title="Filtered Balance" value={periodIncome - periodExpense} desc={"Period net change (Opening Balance excluded): " + filterLabel} limit={null} />}
+              {activityView?<BalanceCard title={isChinese?"活动资金净变化":"Activity cash change"} value={activityScope.actualCashMinor/100} desc={isChinese?"实际活动付款及还款":"Actual Activity payments and repayments"} limit={null}/>:<BalanceCard title="Filtered Balance" value={periodIncome - periodExpense} desc={"Period net change (Opening Balance excluded): " + filterLabel} limit={null} />}
             </section>
             <FinanceOverlay open={budgetOpen} title="Monthly Budget / 分类预算"
               onClose={() => {
