@@ -1,3 +1,5 @@
+import {FINANCE_TEST_PROJECT_URL} from "./financeSupabaseTarget.js";
+import {fetchActivitySplitEntriesTest} from "./financeActivitySplitService.js";
 import { loadEveryOwnedRow,splitRecordStatus } from "./financeData.js";
 import { normalizeRecord,normalizeTransfer } from "./financeRecords.js";
 import { validateFinanceSnapshotRows } from "./financeIntegrity.js";
@@ -62,8 +64,17 @@ async function readFinanceSnapshotOnce(client,userId,onProgress) {
   const {claims,repayments}=validateClaimSnapshot(claimRows,repaymentRows,userId);
   const activities=validateActivities(activityRows);
   const activityLinks=validateActivityLinks(linkRows,activities,[...records,...deletedRecords]);
+  // Only the independent TEST target loads the new table. Original production
+  // reads remain exactly as before. Recheck old revisions after the new read.
+  let splitEntries=[];
+  if(client.supabaseUrl===FINANCE_TEST_PROJECT_URL){
+    splitEntries=await fetchActivitySplitEntriesTest(client,userId,activities,onProgress);
+    if(!await verifyFinanceSnapshotRevisions(client,userId,{records:recordRows,transfers:transferRows,finance_activities:activityRows,finance_activity_links:linkRows,finance_claims:claimRows,finance_claim_repayments:repaymentRows},settingsRow,savedMonths)){
+      const error=Error("Finance data changed while reading Activity splits");error.financeSnapshotDrift=true;throw error;
+    }
+  }
   return {records,deletedRecords,transfers,deletedTransfers,
-    settingsRow:settingsRow||null,monthRows:savedMonths||[],activities,activityLinks,claims,repayments};
+    settingsRow:settingsRow||null,monthRows:savedMonths||[],activities,activityLinks,claims,repayments,splitEntries};
 }
 
 
