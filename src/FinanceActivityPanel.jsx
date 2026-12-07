@@ -10,7 +10,7 @@ const button="min-h-12 min-w-16 touch-manipulation rounded-xl border border-slat
 export default function FinanceActivityPanel({
   activities=[],links=[],records=[],personalRecords=records,personalLinks=links,splitEntries=[],splitEnabled=false,splitBusy=false,splitMethods=[],splitCategories=[],onSaveSplit,onCreate,onUpdate,onLink,onUnlink,
   disabled=false,dockButton=false,
-  activityOpenRequest=0,activityStatusTriggerRef=null,onActivityOpenRequestHandled=()=>{},
+  activityOpenRequest=0,openSplitRequest=null,onOpenSplitHandled=()=>{},activityStatusTriggerRef=null,onActivityOpenRequestHandled=()=>{},
 }){
   const {language}=useFinanceLanguage(),zh=language==="zh",t=(a,b)=>zh?a:b;
   const [open,setOpen]=useState(false),[selectedId,setSelectedId]=useState("");
@@ -27,6 +27,7 @@ export default function FinanceActivityPanel({
     if(!activityOpenRequest)return;
     if(!disabled){
       returnFocusRef.current=activityStatusTriggerRef?.current||triggerRef.current;
+      if(openSplitRequest?.activityId)setSelectedId(openSplitRequest.activityId);
       setOpen(true);
     }
     onActivityOpenRequestHandled();
@@ -82,7 +83,7 @@ export default function FinanceActivityPanel({
       "Remove only the Activity tag? The original Expense will remain.")))return;
     if(!await onUnlink(link))throw Error(t("解除关联未确认，请刷新后重试。","Unlink not confirmed; refresh."));
   });
-  const linked=selected?activityRecords(records,links,selected.id):[];
+  const linked=selected?activityRecords(personalRecords,personalLinks,selected.id):[];
   return <>
     <button type="button" disabled={disabled} ref={triggerRef} aria-haspopup="dialog"
       aria-expanded={open} onClick={()=>{returnFocusRef.current=triggerRef.current;setOpen(true);}}
@@ -178,7 +179,7 @@ export default function FinanceActivityPanel({
                 </div>
               </div>
             </div>
-            {splitEnabled&&<FinanceActivitySplitHistory key={selected.id} activity={selected} entries={splitEntries} methods={splitMethods} categories={splitCategories} onSave={onSaveSplit} disabled={busy||disabled||splitBusy}/>}
+            {splitEnabled&&<FinanceActivitySplitHistory key={selected.id} activity={selected} entries={splitEntries} methods={splitMethods} categories={splitCategories} openSplitRequest={openSplitRequest} onOpenSplitHandled={onOpenSplitHandled} onSave={onSaveSplit} disabled={busy||disabled||splitBusy}/>}
             <details className="rounded-xl border p-3">
               <summary className="cursor-pointer text-sm font-bold">{t("活动支出记录","Activity Expenses")} ({linked.length})</summary>
               <div className="mt-3 max-h-52 space-y-1 overflow-y-auto">
@@ -186,7 +187,8 @@ export default function FinanceActivityPanel({
                   const l=links.find(x=>x.recordId===String(r.id)&&!x.removedAt);
                   return <div key={r.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-50 p-2 text-xs">
                     <span className="min-w-0 break-words">{r.date} · <span data-i18n-ignore>{r.category} / {r.note}</span> · <b>{money(r.amount)}</b></span>
-                    {l&&<button disabled={busy} type="button" onClick={()=>detach(l)} className={button}>{t("取消关联","Unlink")}</button>}
+                    {r.source==="activity-split"&&<span className="font-semibold">{t("分账 · 我的份额","Split · My share")}</span>}
+                    {r.source!=="activity-split"&&l&&<button disabled={busy} type="button" onClick={()=>detach(l)} className={button}>{t("取消关联","Unlink")}</button>}
                   </div>;
                 })}
               </div>
