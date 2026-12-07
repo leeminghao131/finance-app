@@ -1,0 +1,53 @@
+// Split fields for the EXISTING Expense form. No second page or separate ledger UI.
+import React,{useState} from "react";
+import {useFinanceLanguage} from "./FinanceLanguageLayer.jsx";
+import {calculateActivitySplit,splitMinorText} from "./financeActivitySplit.js";
+import {currencyDigits} from "./financeFx.js";
+const input="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm";
+const button="min-h-10 rounded-xl border px-3 py-2 text-xs font-bold disabled:opacity-50";
+export const newActivitySplitDraft=()=>({payerId:"self",selectedIds:["self"],mode:"",values:{},added:[]});
+export function activitySplitRoster(splits=[],activityId,draft){
+ const roster=new Map([["self",{id:"self",name:"Me"}]]);
+ for(const s of splits.filter(s=>s.activityId===activityId))for(const p of s.shares)if(!roster.has(p.id))roster.set(p.id,{id:p.id,name:p.name});
+ for(const p of draft.added??[])roster.set(p.id,p);
+ return [...roster.values()];
+}
+export function previewActivitySplitForm({activity,form,currency,foreignAmount,quote,draft,splits}){
+ const participants=activitySplitRoster(splits,activity.id,draft).filter(p=>draft.selectedIds.includes(p.id));
+ return calculateActivitySplit({activityId:activity.id,date:form.date,category:form.category,note:form.note.trim(),currency,amount:currency==="MYR"?form.amount:foreignAmount,quote,payerId:draft.payerId,method:draft.payerId==="self"?form.method:null,participants,mode:draft.mode,values:draft.values});
+}
+export default function FinanceActivitySplitFields({activity,form,currency,foreignAmount,quote,draft,onChange,splits=[],disabled=false}){
+ const {language}=useFinanceLanguage(),t=(cn,en)=>language==="zh"?cn:en;
+ const [name,setName]=useState(""),[error,setError]=useState("");
+ const roster=activitySplitRoster(splits,activity.id,draft),selected=roster.filter(p=>draft.selectedIds.includes(p.id));
+ const display=p=>p.id==="self"?t("我","Me"):p.name;
+ const edit=patch=>onChange({...draft,...patch});
+ let preview=null,previewError="";
+ try{preview=previewActivitySplitForm({activity,form,currency,foreignAmount,quote,draft,splits});}catch(e){previewError=e.message;}
+ function add(){
+  const clean=name.trim();setError("");
+  if(!clean||clean.length>80||/[\u0000-\u001f\u007f]/.test(clean)){setError(t("请输入有效名字","Enter a valid name"));return;}
+  if(["我","me","self"].includes(clean.toLowerCase())||roster.some(p=>p.name.toLowerCase()===clean.toLowerCase())){setError(t("此参与者已经存在","Participant already exists"));return;}
+  if(roster.length>=30){setError(t("最多30位参与者","Maximum 30 participants"));return;}
+  const p={id:crypto.randomUUID(),name:clean};
+  edit({added:[...draft.added,p],selectedIds:[...draft.selectedIds,p.id]});setName("");
+ }
+ function toggle(id,checked){
+  const ids=checked?[...draft.selectedIds,id]:draft.selectedIds.filter(x=>x!==id);
+  edit({selectedIds:ids,payerId:ids.includes(draft.payerId)?draft.payerId:"self"});
+ }
+ return <fieldset disabled={disabled} className="mh-entry-split space-y-3 rounded-xl border border-slate-200 p-3">
+  <legend className="px-2 text-sm font-bold">{t("分账","Split Expense")} · <span data-i18n-ignore>{activity.title}</span></legend>
+  <div className="text-xs text-slate-600">{t("上方金额为整笔共同消费。系统只将你的份额计入个人支出。","The amount above is the whole bill. Only your share is counted as your personal expense.")}</div>
+  <div><b className="text-sm">{t("参与者","Participants")}</b><div className="mt-1 flex flex-wrap gap-2">{roster.map(p=><label key={p.id} className="flex min-h-10 items-center gap-2 rounded-lg border px-2 text-sm"><input type="checkbox" checked={draft.selectedIds.includes(p.id)} disabled={p.id==="self"||disabled} onChange={e=>toggle(p.id,e.target.checked)}/><span data-i18n-ignore>{display(p)}</span></label>)}</div></div>
+  <div className="flex gap-2"><input aria-label={t("新增朋友名字","New participant name")} className={input} value={name} maxLength={80} onChange={e=>setName(e.target.value)} placeholder={t("朋友名字","Friend's name")}/><button type="button" className={button} onClick={add}>{t("添加","Add")}</button></div>
+  {error&&<p role="alert" className="text-xs text-red-700">{error}</p>}
+  <label className="block text-sm">{t("付款人","Paid by")}<select className={input} value={draft.payerId} onChange={e=>edit({payerId:e.target.value})}>{selected.map(p=><option key={p.id} value={p.id}>{display(p)}</option>)}</select></label>
+  <label className="block text-sm">{t("分摊方式","Split method")}<select className={input} value={draft.mode} onChange={e=>edit({mode:e.target.value,values:{}})}><option value="">{t("请选择","Choose")}</option><option value="equal">{t("平均分摊","Equal")}</option><option value="amount">{t("指定金额","Exact amounts")}</option><option value="percent">{t("百分比","Percentages")}</option><option value="ratio">{t("比例份数","Ratio weights")}</option></select></label>
+  {draft.mode&&draft.mode!=="equal"&&<div className="grid gap-2 sm:grid-cols-2">{selected.map(p=><label className="text-sm" key={p.id}><span data-i18n-ignore>{display(p)}</span> · {draft.mode==="amount"?currency:draft.mode==="percent"?"%":t("份","parts")}<input className={input} inputMode="decimal" value={draft.values[p.id]??""} onChange={e=>edit({values:{...draft.values,[p.id]:e.target.value}})}/></label>)}</div>}
+  {preview?<div className="space-y-1 rounded-lg bg-slate-50 p-2 text-sm">
+   {preview.shares.map(p=><div key={p.id} className="flex justify-between gap-2"><span data-i18n-ignore>{display(p)}</span><span>{currency!=="MYR"?currency+" "+splitMinorText(p.foreignMinor,currencyDigits(currency))+" / ":""}RM {splitMinorText(p.myrMinor)}</span></div>)}
+   <hr/><div className="flex justify-between gap-2 font-bold"><span>{t("我的个人支出","My personal expense")}</span><span>RM {splitMinorText(preview.personalMinor)}</span></div><div className="flex justify-between gap-2"><span>{t("我的实际账户扣款","Actual debit from my account")}</span><span>RM {splitMinorText(preview.cashMinor)}</span></div>
+  </div>:<p className="text-xs text-slate-600">{previewError}</p>}
+ </fieldset>;
+}
