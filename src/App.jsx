@@ -2707,7 +2707,7 @@ return (
           widthClass="max-w-4xl" showTitle={false} triggerRef={dataToolTriggerRef}
           onClose={() => setExportOpen(false)}>
           <React.Suspense fallback={<div role="status" className="p-4 text-sm text-slate-600">Loading...</div>}>
-            {exportOpen && <FinanceExcelExportPanel
+            {exportOpen && <FinanceExcelExportPanel splitEntries={splitEntries}
               records={records} deletedRecords={deletedRecords}
               transfers={transfers} deletedTransfers={deletedTransfers}
               monthRows={monthRows} budgetTemplate={budgets}
