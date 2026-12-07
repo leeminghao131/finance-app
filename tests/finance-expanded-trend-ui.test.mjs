@@ -20,7 +20,7 @@ test("Expanded trends are opened from both existing small graphs and can be clos
   assert.match(app, /data=\{trendData\}/);
   assert.match(app, /dailyData=\{expandedTrend === "balance" \? periodDailyData : dailyData\}/);
   assert.match(app, /records=\{expandedTrend === "balance" \? periodRecords : chartRecords\}/);
-  assert.match(app, /alertLimit=\{balanceLimit\}/);
+  assert.match(app, /alertLimit=\{activityView\?0:balanceLimit\}/);
   assert.match(app, /category=\{activeExpenseCategory \|\| trendCategory\}/);
 });
 
