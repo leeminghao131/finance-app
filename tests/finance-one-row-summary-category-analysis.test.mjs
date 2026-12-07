@@ -85,7 +85,7 @@ test("Category button and keyword magnifier preserve all previous filter modes a
 });
 
 test("Category charts and transaction views remain distinct from protected period balances and forecast",()=>{
-  assert.match(app,/const periodRecords = useMemo\(\(\) => filterRecords\(personalRecords, filterMode, selectedMonth, selectedYear, "", localToday\)/);
+  assert.match(app,/const periodRecords = useMemo\(\(\) => activityView\?filterRecords\(activityScope\.records,"all",selectedMonth,selectedYear,"",localToday\):filterRecords\(personalRecords, filterMode, selectedMonth, selectedYear, "", localToday\)/);
   assert.match(app,/const filteredRecords = useMemo\(\(\) => categoryOnlyRows\(searchPeriodRecords, selectedCategoryFilter\)/);
   assert.match(app,/const chartRecords = useMemo\(\(\) => categoryComparisonRows\(searchPeriodRecords, selectedCategoryFilter, periodRecords\)/);
   // PR #74 memoizes this same expense-only chart projection; both syntaxes are valid.
