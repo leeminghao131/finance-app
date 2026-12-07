@@ -51,5 +51,5 @@ test("Currency is selected with ONE accessible dropdown, without a second reveal
   assert.match(fx, /getReferenceFxRate\(currency,date,fetch,ctrl\.signal\)/);
   assert.match(app, /fxMeta=makeFxSnapshot\(\{currency:fxCurrency,foreignAmount:fxForeignAmount/);
   assert.match(app, /const \[amountEntryMode, setAmountEntryMode\] = useState\("rm"\)/);
-  assert.match(app, /onSubmit=\{addRecord\}/);
+  assert.match(app, /onSubmit=\{splitMode\?submitActivitySplit:addRecord\}/);
 });
