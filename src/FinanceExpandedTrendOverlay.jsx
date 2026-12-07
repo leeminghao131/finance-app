@@ -38,7 +38,7 @@ export default function FinanceExpandedTrendOverlay({
   }, [sourceRecords, selected?.dateKey, category, kind]);
 
   // Keep exactly the same threshold semantics as the existing small graph.
-  const limit = Number(alertLimit || 1500);
+  const limit = Number(alertLimit ?? 1500);
   const limitLabel = "RM" + limit.toLocaleString("en-MY", { maximumFractionDigits: 2 });
   const balance = selected?.balanceGreen ?? selected?.balanceRed;
   const categoryLabel = category === "all" ? "All categories" : builtInFinanceCategory(category, language);
