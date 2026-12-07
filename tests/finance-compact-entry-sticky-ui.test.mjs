@@ -70,8 +70,8 @@ test("Category dropdown stays clean and custom options and note suggestions rema
 });
 
 test("Sticky mobile Save remains the original submit button, with untouched amount input modes", () => {
-  assert.match(app, /onSubmit=\{addRecord\}/);
-  assert.match(app, /type="submit" className=\{\x60mh-entry-save/);
+  assert.match(app, /onSubmit=\{splitMode\?submitActivitySplit:addRecord\}/);
+  assert.match(app, /type="submit" disabled=\{splitBusy\|\|\(splitMode&&dataLoading\)\} className=\{\x60mh-entry-save/);
   assert.match(css, /\.mh-ui \.mh-entry-save \{[\s\S]*?position: sticky;[\s\S]*?bottom: calc\(8px \+ env\(safe-area-inset-bottom, 0px\)\)/);
   assert.match(app, /mh-add-card/);
   assert.doesNotMatch(app, /overflow-hidden \$\{addRecordTheme\.card\}/);
