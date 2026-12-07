@@ -83,3 +83,51 @@ test("Split service rejects production before authentication or any write",async
  await assert.rejects(()=>saveActivitySplitEntryTest(client,{ownerId:owner,activities,id:entry1,kind:"expense",payload:split({})}),/TEST only/);
  assert.equal(calls,0);
 });
+
+import {activitySplitPersonalRecords,activitySplitPersonalLinks,withActivitySplitMethodBalances,prepareActivitySplitRequest,confirmActivitySplitRequest} from "../src/financeActivitySplitService.js";
+import {activitySummary} from "../src/financeActivity.js";
+import {calculateMethodBalances} from "../src/financeOpeningBalance.js";
+import {calculateCashForecast} from "../src/financeInsights.js";
+import {financeCalendarEventsForRange,financeCalendarDaySummary} from "../src/financeCalendarEvents.js";
+import {buildFinanceWorkbook,verifyFinanceWorkbook} from "../src/financeExcel.js";
+import {webcrypto} from "node:crypto";
+import * as XLSX from "xlsx";
+test("Existing Activity, forecast, accounts, calendar and Excel agree on personal expense and actual cash",()=>{
+ const a=wire(entry1,"expense",split({})),b=wire(entry2,"expense",split({payerId:friend,method:null,amount:"300"})),c=wire(entry3,"settlement",{activityId,date,from:"self",to:friend,minor:2000,method:"BANK"});
+ const entries=validateActivitySplitEntries([a,b,c],owner,activities),p=projectActivitySplitReadOnly(entries,date);
+ const raw=[{id:1,type:"income",amount:1000,date,category:"Salary",method:"BANK"},{id:2,type:"expense",amount:10,date,category:"饮食",method:"BANK"}];
+ const links=[{id:"old-link",recordId:"2",activityId,removedAt:null}];
+ const old=structuredClone({raw,links}),account=calculateMethodBalances(raw,[],["BANK"]);
+ const projected=activitySplitPersonalRecords(raw,p),projectedLinks=activitySplitPersonalLinks(links,p);
+ assert.equal(activitySummary({id:activityId,startedOn:date,budget:500},projected,projectedLinks,date).total,260);
+ assert.equal(withActivitySplitMethodBalances(account,p)[0].balance,770);
+ const forecast=calculateCashForecast(projected,{asOfDate:date,selectedMonth:date.slice(0,7),claimMovements:p.adjustments});
+ assert.equal(forecast.currentBalance,770);
+ const calendar=financeCalendarDaySummary(financeCalendarEventsForRange({records:raw,splitEntries:entries,first:date,last:date,asOfDate:date}),date);
+ assert.equal(calendar.expenseSen,26000);assert.equal(calendar.cashSen,77000);
+ const {workbook,stats}=buildFinanceWorkbook({records:raw,splitEntries:entries,exportedOn:date});
+ const wb=XLSX.read(verifyFinanceWorkbook(workbook,stats),{type:"array"});
+ const summary=Object.fromEntries(XLSX.utils.sheet_to_json(wb.Sheets["Export Summary"],{header:1}).slice(1));
+ assert.equal(summary["Total expense (RM)"],260);
+ assert.equal(summary["Actual ledger-estimated balance through export date (RM)"],770);
+ assert.equal(stats.records,2);assert.equal(stats.splitBills,2);assert.equal(stats.splitPayments,1);
+ assert.deepEqual({raw,links},old);
+});
+test("No split records returns original input arrays and preserves old workbook and cash results",()=>{
+ const p=projectActivitySplitReadOnly([],date),raw=[],links=[],account=[];
+ assert.equal(activitySplitPersonalRecords(raw,p),raw);
+ assert.equal(activitySplitPersonalLinks(links,p),links);
+ assert.equal(withActivitySplitMethodBalances(account,p),account);
+ const {workbook,stats}=buildFinanceWorkbook({records:raw,splitEntries:[],exportedOn:date});
+ assert.ok(!workbook.SheetNames.includes("Activity Split Bills"));
+ verifyFinanceWorkbook(workbook,stats);
+});
+test("Unknown split result cannot create a second request or change its payload",async()=>{
+ const data=new Map(),storage={getItem:k=>data.get(k)??null,setItem:(k,v)=>data.set(k,v),removeItem:k=>data.delete(k)};
+ const p=split({}),id=await prepareActivitySplitRequest(owner,"expense",p,storage,webcrypto);
+ assert.equal(await prepareActivitySplitRequest(owner,"expense",p,storage,webcrypto),id);
+ await assert.rejects(()=>prepareActivitySplitRequest(owner,"expense",{...p,note:"Other"},storage,webcrypto),/unconfirmed/);
+ assert.ok(![...data.values()].join("").includes("Dinner"));
+ confirmActivitySplitRequest(owner,id,storage);
+ assert.notEqual(await prepareActivitySplitRequest(owner,"expense",p,storage,webcrypto),id);
+});
