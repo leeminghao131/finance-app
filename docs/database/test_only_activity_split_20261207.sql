@@ -36,7 +36,7 @@ begin
  if own is null or new.user_id is distinct from own or p->>'activityId' is distinct from new.activity_id::text then raise exception 'Split owner or Activity mismatch' using errcode='42501';end if;
  if octet_length(p::text)>50000 then raise exception 'Split payload too large';end if;
  perform pg_advisory_xact_lock(hashtextextended('finance-activity-split:'||own::text||':'||new.activity_id::text,0));
- select * into a from public.finance_activities where id=new.activity_id and user_id=own;
+ select * into a from public.finance_activities where id=new.activity_id and user_id=own for share;
  if not found then raise exception 'Activity not found for this owner' using errcode='42501';end if;
  if coalesce(p->>'date','')!~'^[0-9]{4}-[0-9]{2}-[0-9]{2}$' then raise exception 'Invalid split date';end if;
  d:=(p->>'date')::date;
