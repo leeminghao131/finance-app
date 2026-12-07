@@ -34,7 +34,7 @@ export default function FinanceInsightsDock({
   records,monthRows,budgetTemplate,totalBalance,userId,asOfDate=localDateMY(),
   goals=[],onSaveSavingsGoals,savingsAvailability,budgetMonth,calculationError,
   disabled=false,onOpenStage2Tool=()=>{},onOpenDataTool=()=>{},
-  ordinaryRecords=records,personalActivityLinks,splitEntries=[],onSaveSplit,splitEnabled=false,splitBusy=false,
+  ordinaryRecords=records,personalActivityLinks,splitEntries=[],onSaveSplit,splitEnabled=false,splitBusy=false,splitCategories=[],
   activities=[],activityLinks=[],onCreateActivity,onUpdateActivity,onLinkActivity,onUnlinkActivity,
   claims=[],claimRepayments=[],methodsForClaims=[],onCreateClaim,onSubmitClaim,onCancelClaim,
   onRepayClaim,onVoidClaimRepayment,claimOpenRequest=null,onClaimOpenRequestHandled=()=>{},
@@ -138,7 +138,7 @@ export default function FinanceInsightsDock({
         disabled={disabled} dockButton/>},
     {id:"activity",label:zh?"旅行／活动记账":"Activity Mode",icon:"🎒",node:
       <FinanceActivityPanel activities={activities} links={activityLinks}
-        records={ordinaryRecords} personalRecords={records} personalLinks={personalActivityLinks??activityLinks} splitEntries={splitEntries} splitEnabled={splitEnabled} splitBusy={splitBusy} splitMethods={methodsForClaims} onSaveSplit={onSaveSplit} onCreate={onCreateActivity} onUpdate={onUpdateActivity}
+        records={ordinaryRecords} personalRecords={records} personalLinks={personalActivityLinks??activityLinks} splitEntries={splitEntries} splitEnabled={splitEnabled} splitBusy={splitBusy} splitMethods={methodsForClaims} splitCategories={splitCategories} onSaveSplit={onSaveSplit} onCreate={onCreateActivity} onUpdate={onUpdateActivity}
         onLink={onLinkActivity} onUnlink={onUnlinkActivity} disabled={disabled} dockButton
         activityOpenRequest={activityOpenRequest} activityStatusTriggerRef={activityStatusTriggerRef}
         onActivityOpenRequestHandled={onActivityOpenRequestHandled}/>},
