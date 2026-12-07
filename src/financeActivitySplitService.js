@@ -81,3 +81,25 @@ export function projectActivitySplitReadOnly(entries,asOfDate){
  for(const s of settlements)if(s.date<=asOfDate&&(s.from==="self"||s.to==="self"))adjustments.push({id:"activity-split-settlement:"+s.id,date:s.date,sen:s.from==="self"?-s.minor:s.minor,kind:"split-settlement",method:s.method});
  return {personalRows,adjustments,...activitySplitTotals(bills,settlements,asOfDate)};
 }
+
+export function withActivitySplitMethodBalances(base,splitProjection,normalize=x=>String(x||"").trim()){
+ if(!splitProjection.movements.length)return base;
+ const map=new Map(base.map(row=>[normalize(row.method),{...row,splitIn:0,splitOut:0}]));
+ for(const m of splitProjection.movements){
+  const method=normalize(m.method);if(!method)throw Error("Split actual account missing");
+  if(!map.has(method))map.set(method,{method,openingBalance:0,income:0,expense:0,transferIn:0,transferOut:0,claimIn:0,claimOut:0,balance:0,splitIn:0,splitOut:0});
+  const row=map.get(method);
+  if(m.minor>0)row.splitIn=Math.round(row.splitIn*100+m.minor)/100;
+  else row.splitOut=Math.round(row.splitOut*100-m.minor)/100;
+  const next=Math.round(row.balance*100)+m.minor;
+  if(!Number.isSafeInteger(next))throw Error("Split account balance exceeds safe precision");
+  row.balance=next/100;
+ }
+ return [...map.values()];
+}
+export function activitySplitPersonalRecords(records,projection){
+ return projection.personalRows.length?[...records,...projection.personalRows]:records;
+}
+export function activitySplitPersonalLinks(links,projection){
+ return projection.personalRows.length?[...links,...projection.personalRows.map(r=>({id:r.id,recordId:r.id,activityId:r.activityId,removedAt:null,source:"activity-split"}))]:links;
+}
