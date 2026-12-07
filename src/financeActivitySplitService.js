@@ -103,3 +103,20 @@ export function activitySplitPersonalRecords(records,projection){
 export function activitySplitPersonalLinks(links,projection){
  return projection.personalRows.length?[...links,...projection.personalRows.map(r=>({id:r.id,recordId:r.id,activityId:r.activityId,removedAt:null,source:"activity-split"}))]:links;
 }
+
+// A lost response can be retried with exactly the same request. Only a hash
+// and UUID are stored; no financial values or names are persisted locally.
+const pendingKey=owner=>"mh-activity-split-pending:"+owner;
+export function readPendingActivitySplit(owner,storage){
+ try{const v=JSON.parse(storage.getItem(pendingKey(owner))||"null");return uuid.test(v?.id??"")&&/^[a-f0-9]{64}$/.test(v?.hash??"")?v:null;}catch{return null;}
+}
+export async function prepareActivitySplitRequest(owner,kind,payload,storage,cryptoProvider){
+ const bytes=await cryptoProvider.subtle.digest("SHA-256",new TextEncoder().encode(canonical({owner,kind,payload})));
+ const hash=Array.from(new Uint8Array(bytes),x=>x.toString(16).padStart(2,"0")).join("");
+ const old=readPendingActivitySplit(owner,storage);
+ if(old){if(old.hash!==hash)throw Error("A prior split save is unconfirmed. Retry exactly the same data or refresh to verify its receipt first.");return old.id;}
+ const id=cryptoProvider.randomUUID();storage.setItem(pendingKey(owner),JSON.stringify({id,hash}));return id;
+}
+export function confirmActivitySplitRequest(owner,id,storage){
+ if(readPendingActivitySplit(owner,storage)?.id===id)storage.removeItem(pendingKey(owner));
+}
