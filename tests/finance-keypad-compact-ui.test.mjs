@@ -71,5 +71,5 @@ test("both-size form fields share rows; no inline keyboard or currency default-e
   assert.match(app, /className="mh-entry-tools"/);
   assert.doesNotMatch(app, /aria-controls="mh-entry-calculator-panel"/);
   assert.match(app, /<FinanceOverlay open=\{calculatorOpen\}/);
-  assert.match(app, /onSubmit=\{addRecord\}/);
+  assert.match(app, /onSubmit=\{splitMode\?submitActivitySplit:addRecord\}/);
 });
