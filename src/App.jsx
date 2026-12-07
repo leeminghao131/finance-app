@@ -20,6 +20,8 @@ import FinanceAdvancedResults from "./FinanceAdvancedResults.jsx";
 import FinanceInsightsDock from "./FinanceInsightsDock.jsx";
 import {claimCashMovements,claimCashSenUntil,claimSummary,withClaimMethodBalances} from "./financeClaims.js";
 import {createFinanceClaim,createFinanceClaimRepayment,submitFinanceClaim,cancelFinanceClaim,voidFinanceClaimRepayment} from "./financeClaimService.js";
+import FinanceActivitySplitFields,{newActivitySplitDraft,previewActivitySplitForm} from "./FinanceActivitySplitFields.jsx";
+import {projectActivitySplitReadOnly,withActivitySplitMethodBalances,activitySplitPersonalRecords,activitySplitPersonalLinks,saveActivitySplitEntryTest,prepareActivitySplitRequest,confirmActivitySplitRequest,readPendingActivitySplit} from "./financeActivitySplitService.js";
 import {activeActivity,activityOfRecord} from "./financeActivity.js";
 import {createFinanceActivity,updateFinanceActivity,linkFinanceExpense,unlinkFinanceExpense,currentActiveActivity} from "./financeActivityService.js";
 import FinanceStage2Hub from "./FinanceStage2Hub.jsx";
@@ -334,7 +336,7 @@ function BalanceCard({ title, value, desc, limit, methodBalances = [], openingBa
                     </p>
 
                     <p className="mt-1 text-xs text-slate-500">
-                      In {money(item.transferIn)} · Out {money(item.transferOut)} {(item.claimOut>0||item.claimIn>0)?` · Claim −${money(item.claimOut)} / +${money(item.claimIn)}`:""}
+                      In {money(item.transferIn)} · Out {money(item.transferOut)} {(item.claimOut>0||item.claimIn>0)?` · Claim −${money(item.claimOut)} / +${money(item.claimIn)}`:""} {(item.splitOut||item.splitIn)?` · Split −${money(item.splitOut)} / +${money(item.splitIn)}`:""}
                     </p>
                   </div>
 
@@ -796,6 +798,11 @@ function FinanceVisualizerAppContent() {
   const [savedFilters, setSavedFilters] = useState([]);
   const [activities,setActivities]=useState([]);
   const [activityLinks,setActivityLinks]=useState([]);
+  const [splitEntries,setSplitEntries]=useState([]);
+  const [splitForActivity,setSplitForActivity]=useState(null);
+  const [splitDraft,setSplitDraft]=useState(newActivitySplitDraft);
+  const [splitBusy,setSplitBusy]=useState(false);
+  const splitPendingRef=useRef(false);
   const [claims,setClaims]=useState([]);
   const [claimRepayments,setClaimRepayments]=useState([]);
   const [claimOpenRequest,setClaimOpenRequest]=useState(null);
@@ -988,7 +995,7 @@ function FinanceVisualizerAppContent() {
       setOpeningBalances({});
       setSavingsGoals([]);
       setSavedFilters([]);
-      setActivities([]);setActivityLinks([]);
+      setActivities([]);setActivityLinks([]);setSplitEntries([]);setSplitForActivity(null);setSplitDraft(newActivitySplitDraft());
       setClaims([]);setClaimRepayments([]);setClaimOpenRequest(null);
       setRecurringBills([]);
       setStage2ToolRequest(null);
@@ -1027,7 +1034,7 @@ function FinanceVisualizerAppContent() {
       }, 350);
     };
     const channel = supabase.channel("finance-updates-" + accountId);
-    for (const table of ["records", "transfers", "user_settings", "monthly_budgets", "finance_activities", "finance_activity_links", "finance_claims", "finance_claim_repayments"]) {
+    for (const table of ["records", "transfers", "user_settings", "monthly_budgets", "finance_activities", "finance_activity_links", "finance_claims", "finance_claim_repayments",...(isTestEnvironment?["finance_activity_split_entries"]:[])]) {
       channel.on("postgres_changes", {
         event: "*", schema: "public", table, filter: "user_id=eq." + accountId,
       }, scheduleRefresh);
@@ -1144,6 +1151,9 @@ useEffect(() => {
       setSavingsGoals(validateSavingsGoals(settingsRow?.savings_goals || []));
       setSavedFilters(validateSavedFilters(settingsRow?.saved_filters || []));
       setActivities(snapshot.activities);setActivityLinks(snapshot.activityLinks);
+      setSplitEntries(snapshot.splitEntries??[]);
+      const pendingSplit=readPendingActivitySplit(accountId,sessionStorage);
+      if(pendingSplit&&snapshot.splitEntries?.some(x=>x.id===pendingSplit.id))confirmActivitySplitRequest(accountId,pendingSplit.id,sessionStorage);
       setClaims(snapshot.claims);setClaimRepayments(snapshot.repayments);
       setRecurringBills(validateBills(settingsRow?.recurring_bills || []));
       setReviewState(validateReviewState(settingsRow?.review_state || {threshold:500,decisions:[]}));
@@ -1371,11 +1381,11 @@ useEffect(() => {
         const latest=await fetchFinanceSnapshot(supabase,accountId);
         // Compare the SAME as-of-date cash ledger used by Dashboard preview.
         // Future-dated records/transfers exist in cloud history but are not yet cash.
-        const remote=withClaimMethodBalances(calculateMethodBalances(
+        const remote=withActivitySplitMethodBalances(withClaimMethodBalances(calculateMethodBalances(
           latest.records.filter(r=>r.date<=localToday).map(r=>({...r,method:recordMethod(r)})),
           latest.transfers.filter(t=>t.date<=localToday),
           accountMethodOptions,latest.settingsRow?.opening_balances||{},normalizeMethodForBalance
-        ),claimCashMovements(latest.claims,latest.repayments),localToday,normalizeMethodForBalance);
+        ),claimCashMovements(latest.claims,latest.repayments),localToday,normalizeMethodForBalance),projectActivitySplitReadOnly(latest.splitEntries??[],localToday),normalizeMethodForBalance);
         const expected=new Map(validated.rows.map(r=>[r.method,Math.round(r.ledger*100)]));
         for(const prior of validated.transfers.slice(0,i)){
           const sen=Math.round(prior.amount*100);
@@ -1759,16 +1769,22 @@ const incomeMethodOptions = useMemo(
 
 const categoryOptionsFor = (type) => (type === "expense" ? expenseCategoryOptions : incomeCategoryOptions);
 const methodOptionsFor = () => expenseMethodOptions;
+  const splitActivity=activeActivity(activities);
+  const splitMode=Boolean(isTestEnvironment&&splitActivity&&splitForActivity===splitActivity.id&&form.type==="expense");
+  useEffect(()=>{setSplitForActivity(null);setSplitDraft(newActivitySplitDraft());},[splitActivity?.id,form.type,user?.id]);
+  const splitProjection=useMemo(()=>projectActivitySplitReadOnly(splitEntries,localToday),[splitEntries,localToday]);
+  const personalRecords=useMemo(()=>activitySplitPersonalRecords(records,splitProjection),[records,splitProjection]);
+  const personalActivityLinks=useMemo(()=>activitySplitPersonalLinks(activityLinks,splitProjection),[activityLinks,splitProjection]);
   // The time period is the immutable baseline for real period net movement.
   // Category and text search are read-only analysis filters, not account balances.
-  const periodRecords = useMemo(() => filterRecords(records, filterMode, selectedMonth, selectedYear, "", localToday),
-    [records, filterMode, selectedMonth, selectedYear, localToday]);
-  const searchPeriodRecords = useMemo(() => filterRecords(records, filterMode, selectedMonth, selectedYear, keyword, localToday),
-    [records, filterMode, selectedMonth, selectedYear, keyword, localToday]);
+  const periodRecords = useMemo(() => filterRecords(personalRecords, filterMode, selectedMonth, selectedYear, "", localToday),
+    [personalRecords, filterMode, selectedMonth, selectedYear, localToday]);
+  const searchPeriodRecords = useMemo(() => filterRecords(personalRecords, filterMode, selectedMonth, selectedYear, keyword, localToday),
+    [personalRecords, filterMode, selectedMonth, selectedYear, keyword, localToday]);
   const categoryChoices=useMemo(()=>makeDashboardCategoryChoices(
-    uniqueOptions(expenseCategoryOptions,records.filter(r=>r.type==="expense").map(r=>r.category)),
-    uniqueOptions(incomeCategoryOptions,records.filter(r=>r.type==="income").map(r=>r.category))
-  ),[expenseCategoryOptions,incomeCategoryOptions,records]);
+    uniqueOptions(expenseCategoryOptions,personalRecords.filter(r=>r.type==="expense").map(r=>r.category)),
+    uniqueOptions(incomeCategoryOptions,personalRecords.filter(r=>r.type==="income").map(r=>r.category))
+  ),[expenseCategoryOptions,incomeCategoryOptions,personalRecords]);
   const selectedCategoryFilter = useMemo(() => selectedDashboardCategory(categoryChoices, categoryFilterKey),
     [categoryChoices, categoryFilterKey]);
   const filteredRecords = useMemo(() => categoryOnlyRows(searchPeriodRecords, selectedCategoryFilter),
@@ -1781,12 +1797,12 @@ const methodOptionsFor = () => expenseMethodOptions;
   const transactionFilteredExpense = useMemo(()=>sumType(filteredRecords, "expense"),[filteredRecords]);
   const advancedResults = useMemo(() => {
     if (!advancedFilter) return {rows:null,error:""};
-    try { return {rows:filterFinanceRecordsAdvanced(records.map(row=>({...row,method:recordMethod(row)})),advancedFilter),error:""}; }
+    try { return {rows:filterFinanceRecordsAdvanced(personalRecords.map(row=>({...row,method:recordMethod(row)})),advancedFilter),error:""}; }
     catch (error) { return {rows:[],error:error.message}; }
-  },[records,advancedFilter]);
+  },[personalRecords,advancedFilter]);
   const expenseRecords = useMemo(() => chartRecords.filter((r) => r.type === "expense"), [chartRecords]);
-  const income = useMemo(()=>sumType(records.filter(row => row.date <= localToday), "income"),[records,localToday]);
-  const expense = useMemo(()=>sumType(records.filter(row => row.date <= localToday), "expense"),[records,localToday]);
+  const income = useMemo(()=>sumType(personalRecords.filter(row => row.date <= localToday), "income"),[personalRecords,localToday]);
+  const expense = useMemo(()=>sumType(personalRecords.filter(row => row.date <= localToday), "expense"),[personalRecords,localToday]);
   const filteredIncome = useMemo(()=>sumType(chartRecords, "income"),[chartRecords]);
   const filteredExpense = useMemo(()=>sumType(chartRecords, "expense"),[chartRecords]);
   const filterLabel = filterMode === "all" ? "全部" : filterMode === "month" ? selectedMonth : filterMode === "year" ? selectedYear : filterMode === "recent30" ? "最近 30 天" : filterMode === "recent7" ? "最近 7 天" : "最近 3 天";
@@ -1807,24 +1823,25 @@ const claimMovements=useMemo(()=>claimCashMovements(claims,claimRepayments),[cla
 const claimOverview=useMemo(()=>claimSummary(claims,claimRepayments,localToday),[claims,claimRepayments,localToday]);
 const currentLedgerRecords = useMemo(() => records.filter(row => row.date <= localToday), [records, localToday]);
 const currentTransfers = useMemo(() => transfers.filter(row => row.date <= localToday), [transfers, localToday]);
-const methodBalances = useMemo(() => withClaimMethodBalances(calculateMethodBalances(
+const methodBalances = useMemo(() => withActivitySplitMethodBalances(withClaimMethodBalances(calculateMethodBalances(
   currentLedgerRecords.map(row => ({...row, method: recordMethod(row)})),
   currentTransfers, accountMethodOptions, openingBalances, normalizeMethodForBalance
-),claimMovements,localToday,normalizeMethodForBalance),
-[accountMethodOptions, openingBalances, currentLedgerRecords, currentTransfers,claimMovements,localToday]);
+),claimMovements,localToday,normalizeMethodForBalance),splitProjection,normalizeMethodForBalance),
+[accountMethodOptions, openingBalances, currentLedgerRecords, currentTransfers,claimMovements,localToday,splitProjection]);
+  const cashAdjustments=useMemo(()=>splitProjection.adjustments.length?[...claimMovements,...splitProjection.adjustments]:claimMovements,[claimMovements,splitProjection]);
   const openingBalanceTotal = useMemo(() => openingTotal(openingBalances), [openingBalances]);
   // One verified cents ledger for assets; Transfers cancel and Claims remain
   // cash movements, not fake personal Income/Expense.
   const totalBalanceSen=Math.round(openingBalanceTotal*100)+
-    Math.round(income*100)-Math.round(expense*100)+claimCashSenUntil(claimMovements,localToday);
+    Math.round(income*100)-Math.round(expense*100)+claimCashSenUntil(cashAdjustments,localToday);
   if(!Number.isSafeInteger(totalBalanceSen))throw Error("Balance exceeds exact sen precision; figures withheld.");
   const totalBalance=totalBalanceSen/100;
   // Savings Goals reserve the current natural month's budget, not the Dashboard filter.
   // Saved month snapshot wins; only months without one use the default template.
   const savingsBudgetMonth = localMonthMY();
   const savingsBudgetCategories = monthRows.find(row => row.month === savingsBudgetMonth)?.category_budgets ?? budgets;
-  const currentMonthExpenses = useMemo(() => currentLedgerRecords.filter(row =>
-    row.type === "expense" && row.date.startsWith(savingsBudgetMonth)), [currentLedgerRecords, savingsBudgetMonth]);
+  const currentMonthExpenses = useMemo(() => personalRecords.filter(row => row.date<=localToday &&
+    row.type === "expense" && row.date.startsWith(savingsBudgetMonth)), [personalRecords, localToday, savingsBudgetMonth]);
   const savingsCalculation = useMemo(() => {
     try { return { data: calculateSavingsAvailable(totalBalance, savingsBudgetCategories, currentMonthExpenses) }; }
     catch (error) { return { error: error.message || "Savings calculation unavailable." }; }
@@ -1858,13 +1875,13 @@ const methodBalances = useMemo(() => withClaimMethodBalances(calculateMethodBala
       if (!out[r.date]) out[r.date] = { dateKey: r.date, day: chartLabel(r.date), income: 0, expense: 0 };
       out[r.date][r.type] += Number(r.amount || 0);
     });
-    for(const event of claimMovements){
+    for(const event of cashAdjustments){
       if(event.date>localToday)continue;
       if(!out[event.date])out[event.date]={dateKey:event.date,day:chartLabel(event.date),income:0,expense:0};
       out[event.date].claimDelta=(out[event.date].claimDelta||0)+event.sen/100;
     }
     return Object.values(out).sort((a, b) => new Date(a.dateKey) - new Date(b.dateKey));
-  }, [periodRecords, filterMode,claimMovements,localToday]);
+  }, [periodRecords, filterMode,cashAdjustments,localToday]);
 
   const trendData = useMemo(() => {
     const out = {};
@@ -1881,7 +1898,7 @@ const methodBalances = useMemo(() => withClaimMethodBalances(calculateMethodBala
       : filterMode === "year" ? date.startsWith(String(selectedYear))
       : ["recent30","recent7","recent3"].includes(filterMode)
         ? date >= recentStart(Number(filterMode.slice(6)),localToday) && date <= localToday : true;
-    for (const event of claimMovements) {
+    for (const event of cashAdjustments) {
       if(!withinPeriod(event.date) || event.date>localToday)continue;
       if(!out[event.date])out[event.date]={dateKey:event.date,day:chartLabel(event.date),expense:0,dailyBalance:0};
       // Claim cash movement changes the actual balance line only.
@@ -1890,8 +1907,8 @@ const methodBalances = useMemo(() => withClaimMethodBalances(calculateMethodBala
     }
     const dates = Object.keys(out).sort();
     const firstDate = dates[0];
-    const earlier = firstDate ? records.filter(row => row.date < firstDate) : [];
-    const priorClaimCents = firstDate ? claimMovements.filter(event=>event.date<firstDate)
+    const earlier = firstDate ? personalRecords.filter(row => row.date < firstDate) : [];
+    const priorClaimCents = firstDate ? cashAdjustments.filter(event=>event.date<firstDate)
       .reduce((sum,event)=>sum+event.sen,0) : 0;
     let balance = openingBalanceTotal + sumType(earlier,"income") - sumType(earlier,"expense") + priorClaimCents/100;
     return dates.map(date => {
@@ -1901,8 +1918,8 @@ const methodBalances = useMemo(() => withClaimMethodBalances(calculateMethodBala
       const limit = Number(balanceLimit||1500);
       return {...row,balanceGreen:balance>limit?balance:null,balanceRed:balance<=limit?balance:null};
     });
-  },[periodRecords,expenseRecords,records,openingBalanceTotal,localToday,trendCategory,
-     selectedCategoryFilter,filterMode,selectedMonth,selectedYear,balanceLimit,claimMovements]);
+  },[periodRecords,expenseRecords,personalRecords,openingBalanceTotal,localToday,trendCategory,
+     selectedCategoryFilter,filterMode,selectedMonth,selectedYear,balanceLimit,cashAdjustments]);
 
   const forecastMonth = filterMode === "month" ? selectedMonth : monthNow();
   const heatmapDays = useMemo(() => {
@@ -1928,7 +1945,7 @@ const methodBalances = useMemo(() => withClaimMethodBalances(calculateMethodBala
     .slice(0, 5);
 }, [expenseRecords, topExpenseCategory, selectedCategoryFilter]);
   const todaySummaryStats = useMemo(() => {
-  const todayRecords = records.filter((record) => record.date === localToday);
+  const todayRecords = personalRecords.filter((record) => record.date === localToday);
   const todayExpenseRecords = todayRecords.filter((record) => record.type === "expense");
 
   const categoryTotals=new Map();
@@ -1944,7 +1961,7 @@ const methodBalances = useMemo(() => withClaimMethodBalances(calculateMethodBala
     count: todayRecords.length,
     topCategory,
   };
-}, [records, localToday]);
+}, [personalRecords, localToday]);
   const groupedTransactionRecords = useMemo(() => {
   const grouped = {};
 
@@ -2009,6 +2026,34 @@ function playIncomeCoinSound() {
   playAudioEffect("/coin-spin.mp3", 0.85);
 }
 
+async function saveSplitCommand(kind,payload){
+    const owner=user?.id;
+    if(!isTestEnvironment||!activityReady()||splitPendingRef.current||recordCreationPendingRef.current||reconciliationPendingRef.current)throw Error("Wait for verified TEST data before saving");
+    splitPendingRef.current=true;setSplitBusy(true);
+    try{
+      const id=await prepareActivitySplitRequest(owner,kind,payload,sessionStorage,crypto);
+      const saved=await saveActivitySplitEntryTest(supabase,{ownerId:owner,activities,id,kind,payload});
+      if(liveUserIdRef.current!==owner)throw Error("Account changed");
+      markLedgerWriteConfirmed();
+      setSplitEntries(rows=>rows.some(r=>r.id===saved.id)?rows:[...rows,saved]);
+      confirmActivitySplitRequest(owner,id,sessionStorage);
+      setSyncStatus("Activity split saved to cloud");
+      return saved;
+    }catch(error){
+      if(liveUserIdRef.current===owner)await loadCloudData({background:true});
+      throw error;
+    }finally{splitPendingRef.current=false;setSplitBusy(false);}
+  }
+  async function submitActivitySplit(e){
+    e.preventDefault();
+    if(!splitMode||splitBusy)return;
+    try{
+      const payload=previewActivitySplitForm({activity:splitActivity,form,currency:fxCurrency,foreignAmount:fxForeignAmount,quote:fxQuote,draft:splitDraft,splits:splitEntries.filter(x=>x.kind==="expense")});
+      await saveSplitCommand("expense",payload);
+      setForm(p=>({...p,amount:amountEntryMode==="rm"?"":"0.00",note:"",date:today()}));
+      setFxForeignAmount("");setSplitDraft(newActivitySplitDraft());
+    }catch(e){localizedFinanceAlert(e.message||String(e));}
+  }
 async function addRecord(e) {
   e.preventDefault();
   if (!user) return localizedFinanceAlert("Please sign in first.");
@@ -2729,7 +2774,7 @@ return (
   <div className={`mh-add-header -mx-5 -mt-5 mb-5 rounded-t-2xl bg-gradient-to-r ${addRecordTheme.header} px-5 py-4 text-white`}>
     <div className="flex items-center justify-between gap-3">
       <div className="mh-add-header__main min-w-0">
-        <h2 className="text-xl font-bold">{addRecordTheme.title}</h2>
+        <h2 className="text-xl font-bold">{splitMode?(isChinese?"− 分账支出":"− Split Expense"):addRecordTheme.title}</h2>
         
         <button type="button" ref={recordsTriggerRef} onClick={() => { setRecordsOpenSource("card"); setRecordsOpen(true); }}
           aria-haspopup="dialog" aria-expanded={recordsOpen}
@@ -2754,7 +2799,7 @@ return (
                 : (isChinese?"收入不计入活动消费 · 点击管理":"Income excluded from activity spending · Tap to manage")}</span>
               <span className="ml-auto shrink-0" aria-hidden="true">↗</span>
             </button>}
-            <form id="mh-stage2-add-record-form" onSubmit={addRecord} className="mh-add-form mt-5 space-y-4 scroll-mt-24">
+            <form id="mh-stage2-add-record-form" onSubmit={splitMode?submitActivitySplit:addRecord} className="mh-add-form mt-5 space-y-4 scroll-mt-24">
               <div className="mh-entry-type grid grid-cols-2 gap-3 rounded-2xl bg-slate-100 p-1"><button
   type="button"
   onClick={() => setForm((p) => ({ ...p, type: "expense" }))}
@@ -2770,6 +2815,7 @@ return (
 >
   💰 Income
 </button></div>
+{isTestEnvironment&&splitActivity&&form.type==="expense"&&<button type="button" disabled={splitBusy||dataLoading||!initialDataReady} onClick={()=>{setSplitDraft(newActivitySplitDraft());setSplitForActivity(splitMode?null:splitActivity.id);}} aria-pressed={splitMode} className="min-h-10 rounded-xl border px-3 py-2 text-sm font-semibold">{splitMode?(isChinese?"返回普通支出":"Ordinary Expense"):(isChinese?"👥 分账":"👥 Split Expense")}</button>}
 <label className={"mh-entry-amount " + (fxCurrency==="MYR"?"block":"hidden")}>
   <span className="flex flex-wrap items-center justify-between gap-2 text-sm font-medium text-slate-600">
     <span>Amount (RM)</span>
@@ -2846,7 +2892,7 @@ return (
 
   {renderDeleteCustomOptionPanel("category", form.type)}
 </label>
-<label className="mh-entry-method block">
+<label className={"mh-entry-method "+(splitMode&&splitDraft.payerId!=="self"?"hidden":"block")}>
   <span className="text-sm font-medium text-slate-600">Method</span>
   <select
     value={form.method}
@@ -2905,8 +2951,9 @@ return (
   </button>
 </section>
 </div>
-<button type="submit" className={`mh-entry-save w-full rounded-2xl px-4 py-3 text-sm font-bold text-white transition ${addRecordTheme.button}`}>
-  {form.type === "income" ? "Add Income" : "Add Expense"}
+{splitMode&&<FinanceActivitySplitFields activity={splitActivity} form={form} currency={fxCurrency} foreignAmount={fxForeignAmount} quote={fxQuote} draft={splitDraft} onChange={setSplitDraft} splits={splitEntries.filter(x=>x.kind==="expense")} disabled={splitBusy||dataLoading}/>}
+<button type="submit" disabled={splitMode&&(splitBusy||dataLoading)} className={`mh-entry-save w-full rounded-2xl px-4 py-3 text-sm font-bold text-white transition ${addRecordTheme.button}`}>
+  {splitMode?(isChinese?"保存分账":"Add Split Expense"):form.type === "income" ? "Add Income" : "Add Expense"}
 </button>
     </form>
     </Card>
@@ -3055,7 +3102,7 @@ return (
               widthClass="max-w-3xl" triggerRef={budgetTriggerRef}>
               <FinanceBudgetPanel
                 embedded
-                records={records}
+                records={personalRecords}
                 budgetMonth={budgetMonth}
                 setBudgetMonth={setBudgetMonth}
                 monthRows={monthRows}
@@ -3068,18 +3115,18 @@ return (
             </FinanceOverlay>
             <section className="grid items-start gap-4">
               <HeatmapCard days={heatmapDays} label={filterLabel} records={periodRecords}
-                 allRecords={records} transfers={transfers} claims={claims}
+                 allRecords={personalRecords} transfers={transfers} claims={claims}
                  claimRepayments={claimRepayments} recurringBills={recurringBills}
                  forecastPlans={forecastPlans} filterMode={filterMode}
                  selectedMonth={selectedMonth} selectedYear={selectedYear}
                  asOfDate={localToday} ownerKey={user?.id}/>
               <FinanceForecastPanel
-                records={records}
+                records={personalRecords}
                 selectedMonth={forecastMonth}
                 asOfDate={localToday}
                 plannedIncomes={forecastPlans}
                 openingBalanceTotal={openingBalanceTotal}
-                claimMovements={claimMovements}
+                claimMovements={cashAdjustments}
                  onSavePlans={saveExpectedIncomePlans}
               />
               <div className="min-w-0">
@@ -3172,7 +3219,7 @@ return (
     : <FinanceAdvancedResults rows={advancedResults.rows} EditableCell={EditableCell}
         onUpdate={updateRecord} onDelete={deleteRecord} onEditFx={openFxEdit}
         categoryOptionsFor={categoryOptionsFor} methodOptionsFor={methodOptionsFor}
-        getActivityLabel={id=>activityOfRecord(id,activityLinks,activities)?.title||""}/>)}
+        getActivityLabel={id=>activityOfRecord(id,personalActivityLinks,activities)?.title||""}/>)}
   {!advancedFilter && <div className="mt-5 space-y-3">
     {groupedTransactionRecords.length === 0 && (
       <div className="rounded-2xl bg-slate-50 p-8 text-center text-sm text-slate-400 ring-1 ring-slate-100">
@@ -3232,7 +3279,7 @@ return (
                 </thead>
 
                 <tbody className="divide-y divide-slate-100">
-                  {group.records.map((record) => (
+                  {group.records.map((record) => record.source==="activity-split"?<tr key={record.id}><td className="py-3 pr-4">{record.date}</td><td>Split Expense</td><td>{formatCategoryLabel(record.category)}</td><td>{record.method}</td><td className="font-bold text-red-700">−{money(record.amount)}{record.fx_currency&&<div className="text-xs">{record.fx_currency} {record.fx_amount}</div>}</td><td data-i18n-ignore>{record.note}</td><td><button type="button" className="underline text-xs" onClick={()=>{setRecordsOpen(false);setActivityOpenRequest(count=>count+1);}}>Activity Mode</button></td></tr>:(
                     <tr key={record.id} className="group hover:bg-slate-50">
                       <td className="py-3 pr-4 font-mono text-xs text-slate-600">
                         <EditableCell value={record.date} field="date" recordType={record.type} recordVersion={record.version} onSave={(v,opened) => updateRecord(record.id, "date", v,opened)}
@@ -3311,7 +3358,7 @@ categoryOptionsFor={categoryOptionsFor}
                 onUpdate={updateRecord}
                 onDelete={deleteRecord}
                 onEditFx={openFxEdit}
-                getActivityLabel={id=>activityOfRecord(id,activityLinks,activities)?.title||""}
+                getActivityLabel={id=>activityOfRecord(id,personalActivityLinks,activities)?.title||""}
               />
             </div>
           )}
@@ -3381,7 +3428,7 @@ categoryOptionsFor={categoryOptionsFor}
            onVoidClaimRepayment={handleVoidClaimRepayment}
            claimOpenRequest={claimOpenRequest}
            onClaimOpenRequestHandled={()=>setClaimOpenRequest(null)}
-          records={records} monthRows={monthRows} budgetTemplate={budgets}
+          records={personalRecords} ordinaryRecords={records} monthRows={monthRows} budgetTemplate={budgets}
           totalBalance={totalBalance} userId={user?.id} asOfDate={localToday}
           goals={savingsGoals} onSaveSavingsGoals={saveSavingsGoals}
           savingsAvailability={savingsCalculation.data}
@@ -3393,7 +3440,8 @@ categoryOptionsFor={categoryOptionsFor}
             dataToolTriggerRef.current=trigger;
             setImportOpen(kind==="import");setExportOpen(kind==="export");
           }}
-          activities={activities} activityLinks={activityLinks}
+          activities={activities} activityLinks={activityLinks} personalActivityLinks={personalActivityLinks}
+          splitEntries={splitEntries} onSaveSplit={saveSplitCommand} splitEnabled={isTestEnvironment} splitBusy={splitBusy}
           activityOpenRequest={activityOpenRequest}
           activityStatusTriggerRef={activityStatusTriggerRef}
           onActivityOpenRequestHandled={()=>setActivityOpenRequest(0)}
@@ -3405,10 +3453,10 @@ categoryOptionsFor={categoryOptionsFor}
         <FinanceFxRecordEditor record={records.find(r=>r.id===fxEditingId)||null}
           onSave={updateForeignRecord} onClose={()=>setFxEditingId(null)} triggerRef={fxEditTriggerRef}/>
         <FinanceRuleAssistant userId={user?.id} onOpenTool={openStage2DockTool}
-          ctx={{ready:initialDataReady&&!dataLoading,records,totalBalance,
+          ctx={{ready:initialDataReady&&!dataLoading,records:personalRecords,totalBalance,
             methods:methodBalances,monthRows,budgets,reviewState,bills:recurringBills,
-            activities,activityLinks,goals:savingsGoals,forecastPlans,openingBalanceTotal,
-             claimMovements,asOfDate:localToday,forecastMonth}}/>
+            activities,activityLinks:personalActivityLinks,goals:savingsGoals,forecastPlans,openingBalanceTotal,
+             claimMovements:cashAdjustments,asOfDate:localToday,forecastMonth}}/>
         <footer className="pb-6 text-center text-xs text-slate-400">记账可视化软件 · Data synced with Supabase cloud · {records.length} total records</footer>
       </div>
     </div>
