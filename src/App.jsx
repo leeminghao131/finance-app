@@ -21,7 +21,7 @@ import FinanceInsightsDock from "./FinanceInsightsDock.jsx";
 import {claimCashMovements,claimCashSenUntil,claimSummary,withClaimMethodBalances} from "./financeClaims.js";
 import {createFinanceClaim,createFinanceClaimRepayment,submitFinanceClaim,cancelFinanceClaim,voidFinanceClaimRepayment} from "./financeClaimService.js";
 import FinanceActivitySplitFields,{newActivitySplitDraft,previewActivitySplitForm} from "./FinanceActivitySplitFields.jsx";
-import {projectActivitySplitReadOnly,withActivitySplitMethodBalances,activitySplitPersonalRecords,activitySplitPersonalLinks,saveActivitySplitEntryTest,prepareActivitySplitRequest,confirmActivitySplitRequest,readPendingActivitySplit} from "./financeActivitySplitService.js";
+import {effectiveActivitySplitEntries,activeActivitySplitEntries,projectActivitySplitReadOnly,withActivitySplitMethodBalances,activitySplitPersonalRecords,activitySplitPersonalLinks,saveActivitySplitEntryTest,prepareActivitySplitRequest,confirmActivitySplitRequest,readPendingActivitySplit} from "./financeActivitySplitService.js";
 import {activeActivity,activityOfRecord} from "./financeActivity.js";
 import {createFinanceActivity,updateFinanceActivity,linkFinanceExpense,unlinkFinanceExpense,currentActiveActivity} from "./financeActivityService.js";
 import FinanceStage2Hub from "./FinanceStage2Hub.jsx";
@@ -365,7 +365,7 @@ function DateInput({ value, onChange }) {
 function HeatmapCard({
   days,label,records=[],allRecords=[],transfers=[],claims=[],claimRepayments=[],
   recurringBills=[],forecastPlans=[],filterMode="month",selectedMonth="",selectedYear="",
-  asOfDate="",ownerKey=null,splitEntries=[],
+  asOfDate="",ownerKey=null,splitEntries=[],detailRecords=records,
 }) {
   const [selectedDate,setSelectedDate]=useState(null);
   const [selectedOwner,setSelectedOwner]=useState(null);
@@ -489,7 +489,7 @@ function HeatmapCard({
       <FinanceHeatmapDayDetails
         open={Boolean(selectedDay)&&!calendarResult.error}
         date={selectedDate}
-        records={records}
+        records={detailRecords}
         events={calendarEvents}
         asOfDate={asOfDate}
         heatmapSpending={selectedDay?.amount??0}
@@ -1156,8 +1156,7 @@ useEffect(() => {
       const pendingSplit=readPendingActivitySplit(accountId,sessionStorage);
       if(!splitPendingRef.current&&pendingSplit&&snapshot.splitEntries?.some(x=>x.id===pendingSplit.id)){
         confirmActivitySplitRequest(accountId,pendingSplit.id,sessionStorage);
-        setSplitDraft(newActivitySplitDraft());
-        setForm(p=>({...p,amount:"",note:""}));setFxForeignAmount("");
+        setSplitDraft(newActivitySplitDraft());setSplitForActivity(null);
       }
       setClaims(snapshot.claims);setClaimRepayments(snapshot.repayments);
       setRecurringBills(validateBills(settingsRow?.recurring_bills || []));
@@ -1451,6 +1450,8 @@ useEffect(() => {
       return false;
     }
     // This touches only an UNSAVED form. User must manually press Add Expense/Income.
+    if(splitPendingRef.current)return false;
+    setSplitForActivity(null);setSplitDraft(newActivitySplitDraft());
     setAmountEntryMode("rm");
     setForm(previous => ({
       ...previous,type,category,method:next.method,amount:amount.toFixed(2),
@@ -1777,7 +1778,9 @@ const categoryOptionsFor = (type) => (type === "expense" ? expenseCategoryOption
 const methodOptionsFor = () => expenseMethodOptions;
   const splitActivity=activeActivity(activities);
   const splitMode=Boolean(isTestEnvironment&&splitActivity&&splitForActivity===splitActivity.id&&form.type==="expense");
-  useEffect(()=>{setSplitForActivity(null);setSplitDraft(newActivitySplitDraft());},[splitActivity?.id,form.type,user?.id]);
+  useEffect(()=>{if(splitForActivity){setForm(p=>({...p,amount:"",note:""}));setFxForeignAmount("");}setSplitForActivity(null);setSplitDraft(newActivitySplitDraft());},[splitActivity?.id,form.type,user?.id]);
+  const effectiveSplits=useMemo(()=>effectiveActivitySplitEntries(splitEntries),[splitEntries]);
+  const activeSplits=useMemo(()=>activeActivitySplitEntries(splitEntries),[splitEntries]);
   const splitProjection=useMemo(()=>projectActivitySplitReadOnly(splitEntries,localToday),[splitEntries,localToday]);
   const personalRecords=useMemo(()=>activitySplitPersonalRecords(records,splitProjection),[records,splitProjection]);
   const personalActivityLinks=useMemo(()=>activitySplitPersonalLinks(activityLinks,splitProjection),[activityLinks,splitProjection]);
@@ -2042,9 +2045,11 @@ async function saveSplitCommand(kind,payload){
       const saved=await saveActivitySplitEntryTest(supabase,{ownerId:owner,activities,id,kind,payload});
       if(liveUserIdRef.current!==owner)throw Error("Account changed");
       markLedgerWriteConfirmed();
-      setSplitEntries(rows=>rows.some(r=>r.id===saved.id)?rows:[...rows,saved]);
+      const refreshed=await loadCloudData({background:true});
+      if(liveUserIdRef.current!==owner)throw Error("Account changed");
       confirmActivitySplitRequest(owner,id,sessionStorage);
-      setSyncStatus("Activity split saved to cloud");
+      if(!refreshed?.splitEntries?.some(r=>r.id===id))setSyncStatus("Split saved, but full cloud synchronization needs refresh.");
+      else setSyncStatus("Activity split saved to cloud");
       return saved;
     }catch(error){
       if(liveUserIdRef.current===owner){
@@ -2060,7 +2065,7 @@ async function saveSplitCommand(kind,payload){
     e.preventDefault();
     if(!splitMode||splitBusy)return;
     try{
-      const payload=previewActivitySplitForm({activity:splitActivity,form,currency:fxCurrency,foreignAmount:fxForeignAmount,quote:fxQuote,draft:splitDraft,splits:splitEntries.filter(x=>x.kind==="expense")});
+      const payload=previewActivitySplitForm({activity:splitActivity,form,currency:fxCurrency,foreignAmount:fxForeignAmount,quote:fxQuote,draft:splitDraft,splits:effectiveSplits.filter(x=>x.kind==="expense")});
       const owner=user?.id;
       await saveSplitCommand("expense",payload);
       if(liveUserIdRef.current!==owner)return;
@@ -2965,7 +2970,7 @@ return (
   </button>
 </section>
 </div>
-{splitMode&&<FinanceActivitySplitFields activity={splitActivity} form={form} currency={fxCurrency} foreignAmount={fxForeignAmount} quote={fxQuote} draft={splitDraft} onChange={setSplitDraft} splits={splitEntries.filter(x=>x.kind==="expense")} disabled={splitBusy||dataLoading}/>}
+{splitMode&&<FinanceActivitySplitFields activity={splitActivity} form={form} currency={fxCurrency} foreignAmount={fxForeignAmount} quote={fxQuote} draft={splitDraft} onChange={setSplitDraft} splits={effectiveSplits.filter(x=>x.kind==="expense")} disabled={splitBusy||dataLoading}/>}
 <button type="submit" disabled={splitBusy||(splitMode&&dataLoading)} className={`mh-entry-save w-full rounded-2xl px-4 py-3 text-sm font-bold text-white transition ${addRecordTheme.button}`}>
   {splitMode?(isChinese?"保存分账":"Add Split Expense"):form.type === "income" ? "Add Income" : "Add Expense"}
 </button>
@@ -3129,7 +3134,7 @@ return (
             </FinanceOverlay>
             <section className="grid items-start gap-4">
               <HeatmapCard days={heatmapDays} label={filterLabel} records={periodRecords}
-                 allRecords={records} splitEntries={splitEntries} transfers={transfers} claims={claims}
+                 allRecords={records} detailRecords={personalRecords} splitEntries={activeSplits} transfers={transfers} claims={claims}
                  claimRepayments={claimRepayments} recurringBills={recurringBills}
                  forecastPlans={forecastPlans} filterMode={filterMode}
                  selectedMonth={selectedMonth} selectedYear={selectedYear}
@@ -3455,7 +3460,7 @@ categoryOptionsFor={categoryOptionsFor}
             setImportOpen(kind==="import");setExportOpen(kind==="export");
           }}
           activities={activities} activityLinks={activityLinks} personalActivityLinks={personalActivityLinks}
-          splitEntries={splitEntries} onSaveSplit={saveSplitCommand} splitEnabled={isTestEnvironment} splitBusy={splitBusy}
+          splitEntries={splitEntries} onSaveSplit={saveSplitCommand} splitEnabled={isTestEnvironment} splitBusy={splitBusy} splitCategories={expenseCategoryOptions}
           activityOpenRequest={activityOpenRequest}
           activityStatusTriggerRef={activityStatusTriggerRef}
           onActivityOpenRequestHandled={()=>setActivityOpenRequest(0)}
