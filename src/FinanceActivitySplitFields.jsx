@@ -36,7 +36,7 @@ export default function FinanceActivitySplitFields({activity,form,currency,forei
   const ids=checked?[...draft.selectedIds,id]:draft.selectedIds.filter(x=>x!==id);
   edit({selectedIds:ids,payerId:ids.includes(draft.payerId)?draft.payerId:"self"});
  }
- return <fieldset disabled={disabled} className="mh-entry-split space-y-3 rounded-xl border border-slate-200 p-3">
+ return <fieldset disabled={disabled} style={{gridColumn:"1 / -1"}} className="mh-entry-split space-y-3 rounded-xl border border-slate-200 p-3">
   <legend className="px-2 text-sm font-bold">{t("分账","Split Expense")} · <span data-i18n-ignore>{activity.title}</span></legend>
   <div className="text-xs text-slate-600">{t("上方金额为整笔共同消费。系统只将你的份额计入个人支出。","The amount above is the whole bill. Only your share is counted as your personal expense.")}</div>
   <div><b className="text-sm">{t("参与者","Participants")}</b><div className="mt-1 flex flex-wrap gap-2">{roster.map(p=><label key={p.id} className="flex min-h-10 items-center gap-2 rounded-lg border px-2 text-sm"><input type="checkbox" checked={draft.selectedIds.includes(p.id)} disabled={p.id==="self"||disabled} onChange={e=>toggle(p.id,e.target.checked)}/><span data-i18n-ignore>{display(p)}</span></label>)}</div></div>
