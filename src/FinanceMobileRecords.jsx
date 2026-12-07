@@ -66,7 +66,7 @@ export default function FinanceMobileRecords({ records, onUpdate, onDelete, onEd
           <div className="flex min-w-0 flex-wrap items-start justify-between gap-2">
             <div className="min-w-0">
               <span className={`inline-flex rounded-full px-2.5 py-1 text-xs font-bold ${item.type === "income" ? "bg-green-100 text-green-800" : "bg-red-100 text-red-800"}`}>
-                {item.type === "income" ? "Income" : "Expense"}
+                {item.source==="activity-split"?(language==="zh"?"分账支出":"Split Expense"):item.type === "income" ? "Income" : "Expense"}
               </span>
               <p className="mt-2 font-mono text-xs text-slate-500">{item.date}</p>
             </div>
@@ -89,7 +89,7 @@ export default function FinanceMobileRecords({ records, onUpdate, onDelete, onEd
               🎒 {getActivityLabel(item.id)}
             </span>}
           </div>
-          <div className="mt-4 flex gap-3 border-t border-slate-100 pt-3">
+          {item.source==="activity-split"?<p className="mt-3 text-xs text-slate-500">{language==="zh"?"在活动记账中查看分账明细。":"View split details in Activity Mode."}</p>:<div className="mt-4 flex gap-3 border-t border-slate-100 pt-3">
             {item.fx_currency&&<button type="button" aria-haspopup="dialog" onClick={e=>onEditFx(item,e.currentTarget)}
               className="mh-touch rounded-xl border border-blue-300 px-3 text-xs font-bold text-blue-700">FX Edit</button>}
             <button type="button" onClick={event => { editTriggerRef.current = event.currentTarget; startEdit(item); }} className="mh-modal-trigger mh-touch flex-1 rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-bold text-white">Edit</button>
@@ -97,8 +97,8 @@ export default function FinanceMobileRecords({ records, onUpdate, onDelete, onEd
               className="mh-touch flex-1 rounded-xl border border-red-200 bg-white px-4 py-2.5 text-sm font-bold text-red-700">
               Delete
             </button>
-          </div>
-          {confirmDelete === item.id && (
+          </div>}
+          {item.source!=="activity-split"&&confirmDelete === item.id && (
             <div className="mt-3 rounded-xl border border-red-200 bg-red-50 p-3" role="group" aria-label="Confirm delete record">
               <p className="mb-3 text-sm font-semibold text-red-800">Move this record to Recycle Bin?</p>
               <div className="flex gap-2">
