@@ -1477,3 +1477,17 @@
   border-radius: 12px;
   background: #f8fafc;
 }
+
+/* Activity split: explicit grid areas keep the new controls above Save. Normal form is unchanged. */
+.mh-ui .mh-add-form:has(> .mh-entry-split-toggle) {
+ grid-template-areas: "type type" "split-toggle split-toggle" "amount amount" "category method" "date note" "quicknotes quicknotes" "tools tools" "save save";
+}
+.mh-ui .mh-add-form:has(> .mh-entry-split) {
+ grid-template-areas: "type type" "split-toggle split-toggle" "amount amount" "category method" "date note" "quicknotes quicknotes" "tools tools" "split-fields split-fields" "save save";
+}
+.mh-ui .mh-add-form > .mh-entry-split-toggle {grid-area:split-toggle;}
+.mh-ui .mh-add-form > .mh-entry-split {grid-area:split-fields;}
+@media(max-width: 420px){
+ .mh-ui .mh-add-form:has(> .mh-entry-split-toggle) {grid-template-areas: "type type" "split-toggle split-toggle" "amount amount" "category method" "date note" "quicknotes quicknotes" "tools tools" "save save";}
+ .mh-ui .mh-add-form:has(> .mh-entry-split) {grid-template-areas: "type type" "split-toggle split-toggle" "amount amount" "category method" "date note" "quicknotes quicknotes" "tools tools" "split-fields split-fields" "save save";}
+}
