@@ -16,7 +16,7 @@ const methodOf = (record) => record.method || "TNG";
 const builtInCategories = new Set(["饮食", "教育", "住房", "日用", "交通", "娱乐", "运动", "医疗", "美容", "Salary", "Allowance", "Part-time", "Gift", "Others"]);
 const builtInMethods = new Set(["BANK", "CASH", "TNG", "GRAB PAY", "BANK IN", "DEBIT CARD", "ONLINE BANK IN"]);
 
-export default function FinanceMobileRecords({ records, onUpdate, onDelete, onEditFx=()=>{}, categoryOptionsFor, methodOptionsFor, getActivityLabel=()=>"" }) {
+export default function FinanceMobileRecords({ records, onUpdate, onDelete, onEditFx=()=>{}, onEditSplit=()=>{}, categoryOptionsFor, methodOptionsFor, getActivityLabel=()=>"" }) {
   const { language } = useFinanceLanguage();
   const [editingId, setEditingId] = useState(null);
   const editTriggerRef = React.useRef(null);
@@ -89,7 +89,7 @@ export default function FinanceMobileRecords({ records, onUpdate, onDelete, onEd
               🎒 {getActivityLabel(item.id)}
             </span>}
           </div>
-          {item.source==="activity-split"?<p className="mt-3 text-xs text-slate-500">{language==="zh"?"在活动记账中查看分账明细。":"View split details in Activity Mode."}</p>:<div className="mt-4 flex gap-3 border-t border-slate-100 pt-3">
+          {item.source==="activity-split"?<button type="button" onClick={()=>onEditSplit(item)} className="mt-3 min-h-11 w-full rounded-xl border px-3 py-2 font-semibold">{language==="zh"?"编辑／删除分账":"Edit / remove split"}</button>:<div className="mt-4 flex gap-3 border-t border-slate-100 pt-3">
             {item.fx_currency&&<button type="button" aria-haspopup="dialog" onClick={e=>onEditFx(item,e.currentTarget)}
               className="mh-touch rounded-xl border border-blue-300 px-3 text-xs font-bold text-blue-700">FX Edit</button>}
             <button type="button" onClick={event => { editTriggerRef.current = event.currentTarget; startEdit(item); }} className="mh-modal-trigger mh-touch flex-1 rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-bold text-white">Edit</button>
