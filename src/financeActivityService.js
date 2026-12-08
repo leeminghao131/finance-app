@@ -1,14 +1,16 @@
+import {FINANCE_TEST_PROJECT_URL} from "./financeSupabaseTarget.js";
 import {normalizeActivity,normalizeActivityLink,validActivityTitle,validActivityBudget} from "./financeActivity.js";
 import {requireCalendarDate,localDateMY} from "./financeCalendar.js";
 
 const activityColumns="id,user_id,title,budget,status,started_on,ended_on,version,created_at,updated_at";
+const activitySelect=client=>activityColumns+(client.supabaseUrl===FINANCE_TEST_PROJECT_URL?",deleted_at":"");
 const linkColumns="id,user_id,activity_id,record_id,removed_at,version,created_at,updated_at";
 const validId=v=>/^[\da-f]{8}-[\da-f]{4}-[1-8][\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i.test(String(v||""));
 export async function createFinanceActivity(client,userId,{title,budget},date=localDateMY()){
   if(!client||!validId(userId))throw Error("Sign in to start an Activity.");
   const payload={user_id:userId,title:validActivityTitle(title),
     budget:validActivityBudget(budget),status:"active",started_on:requireCalendarDate(date)};
-  const {data,error}=await client.from("finance_activities").insert(payload).select(activityColumns).single();
+  const {data,error}=await client.from("finance_activities").insert(payload).select(activitySelect(client)).single();
   if(error)throw error;
   return normalizeActivity(data);
 }
@@ -30,7 +32,7 @@ export async function updateFinanceActivity(client,userId,activity,changes){
   if(Object.keys(update).length===2)throw Error("Activity update is empty.");
   const {data,error}=await client.from("finance_activities").update(update)
     .eq("id",activity.id).eq("user_id",userId).eq("version",activity.version)
-    .select(activityColumns).maybeSingle();
+    .select(activitySelect(client)).maybeSingle();
   if(error)throw error;
   if(!data)throw Error("Activity changed on another device; refresh before retrying.");
   return normalizeActivity(data);
@@ -92,10 +94,24 @@ export async function unlinkFinanceExpense(client,userId,link){
   return normalizeActivityLink(data);
 }
 export async function currentActiveActivity(client,userId,activityId){
-  const {data,error}=await client.from("finance_activities").select(activityColumns)
+  const {data,error}=await client.from("finance_activities").select(activitySelect(client))
     .eq("user_id",userId).eq("id",activityId).maybeSingle();
   if(error)throw error;
   if(!data)return null;
   const found=normalizeActivity(data);
-  return found.status==="active"?found:null;
+  return found.status==="active"&&!found.deletedAt?found:null;
+}
+
+export async function setFinanceActivityDeletedTest(client,userId,activity,remove){
+ if(client?.supabaseUrl!==FINANCE_TEST_PROJECT_URL||!validId(userId)||activity?.userId!==userId||typeof remove!=="boolean"||Boolean(activity.deletedAt)===remove)throw Error("Invalid TEST Activity trash request");
+ const update={version:activity.version+1,deleted_at:remove?new Date().toISOString():null};
+ if(remove&&activity.status==="active")update.status="paused";
+ const {data,error}=await client.from("finance_activities").update(update)
+  .eq("user_id",userId).eq("id",activity.id).eq("version",activity.version)
+  .select(activitySelect(client)).maybeSingle();
+ if(error)throw error;
+ if(!data)throw Error("Activity changed on another device; refresh first");
+ const saved=normalizeActivity(data);
+ if(Boolean(saved.deletedAt)!==remove)throw Error("Activity trash state not confirmed");
+ return saved;
 }
