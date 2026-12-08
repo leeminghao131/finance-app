@@ -21,7 +21,7 @@ import FinanceInsightsDock from "./FinanceInsightsDock.jsx";
 import {claimCashMovements,claimCashSenUntil,claimSummary,withClaimMethodBalances} from "./financeClaims.js";
 import {createFinanceClaim,createFinanceClaimRepayment,submitFinanceClaim,cancelFinanceClaim,voidFinanceClaimRepayment} from "./financeClaimService.js";
 import FinanceActivitySplitFields,{newActivitySplitDraft,previewActivitySplitForm} from "./FinanceActivitySplitFields.jsx";
-import {activityAnalysisScope,effectiveActivitySplitEntries,activeActivitySplitEntries,projectActivitySplitReadOnly,withActivitySplitMethodBalances,activitySplitPersonalRecords,activitySplitPersonalLinks,saveActivitySplitEntryTest,prepareActivitySplitRequest,confirmActivitySplitRequest,readPendingActivitySplit,durableActivitySplitStorage,activitySplitPendingMatches,matchingActivitySplitEntries,fetchActivitySplitEntriesTest,activitySplitReviewRows,activitySplitAccountHistory,projectEffectiveActivitySplitReadOnly,checkActivitySplitSafetyCapability,activitySplitDuplicateConflict} from "./financeActivitySplitService.js";
+import {activityAnalysisScope,effectiveActivitySplitEntries,activeActivitySplitEntries,projectActivitySplitReadOnly,withActivitySplitMethodBalances,activitySplitPersonalRecords,activitySplitPersonalLinks,saveActivitySplitEntryTest,prepareActivitySplitRequest,confirmActivitySplitRequest,readPendingActivitySplit,durableActivitySplitStorage,activitySplitPendingMatches,matchingActivitySplitEntries,fetchActivitySplitEntriesTest,activitySplitReviewRows,activitySplitAccountHistory,projectEffectiveActivitySplitReadOnly,checkActivitySplitSafetyCapability,activitySplitDuplicateConflict,cancelActivitySplitRequestTest} from "./financeActivitySplitService.js";
 import {activeActivity,activityOfRecord,visibleActivities} from "./financeActivity.js";
 import {setFinanceActivityDeletedTest,createFinanceActivity,updateFinanceActivity,linkFinanceExpense,unlinkFinanceExpense,currentActiveActivity} from "./financeActivityService.js";
 import FinanceStage2Hub from "./FinanceStage2Hub.jsx";
@@ -2083,6 +2083,28 @@ function playIncomeCoinSound() {
   playAudioEffect("/coin-spin.mp3", 0.85);
 }
 
+async function resolvePendingSplit(){
+    const owner=user?.id;
+    if(!splitSafetyEnabled||!activityReady()||splitPendingRef.current||recordCreationPendingRef.current)return;
+    if(!window.confirm(isChinese?"检查未确认请求。如果尚未保存，将永久取消这次请求；如果已保存，保留原交易。继续？":"Check the unconfirmed request. If not committed, cancel that request permanently; if committed, retain the original transaction. Continue?"))return;
+    splitPendingRef.current=true;setSplitBusy(true);
+    try{
+      const storage=durableActivitySplitStorage(owner,localStorage,sessionStorage);
+      const pending=readPendingActivitySplit(owner,storage);
+      if(!pending){setSyncStatus("No pending split request.");return;}
+      const result=await cancelActivitySplitRequestTest(supabase,{ownerId:owner,activities,pending,cryptoProvider:crypto});
+      if(liveUserIdRef.current!==owner)return;
+      if(result.status==="committed")markLedgerWriteConfirmed();
+      const refreshed=await loadCloudData({background:true});
+      if(liveUserIdRef.current!==owner)return;
+      // Never clear a marker based on an unverified response or a changed account.
+      if(result.status==="cancelled"||refreshed?.splitEntries?.some(x=>x.id===pending.id)&&await activitySplitPendingMatches(owner,result.receipt,pending,crypto)){
+        confirmActivitySplitRequest(owner,pending.id,storage);
+        setSyncStatus(result.status==="cancelled"?"Pending request cancelled. Review the retained draft before a new save.":"Original split was saved. Review history before submitting again.");
+      }else setSyncStatus("Prior split committed; cloud verification still required.");
+    }catch(e){if(liveUserIdRef.current===owner)localizedFinanceAlert(e.message||String(e));}
+    finally{splitPendingRef.current=false;setSplitBusy(false);}
+  }
 async function saveSplitCommand(kind,payload){
     const owner=user?.id;
     if(!isTestEnvironment||!activityReady()||splitPendingRef.current||recordCreationPendingRef.current||reconciliationPendingRef.current)throw Error("Wait for verified TEST data before saving");
@@ -2797,6 +2819,7 @@ return (
         <div className="rounded-2xl bg-white px-4 py-3 text-sm text-slate-600 ring-1 ring-slate-200">
           Signed in as <b data-i18n-ignore>{user?.email}</b> · {dataLoading ? "Syncing..." : syncStatus || "Cloud ready"}
           {syncProgress && <span className="ml-2 font-semibold text-blue-700">{syncProgress}</span>}
+          {splitSafetyEnabled&&<button type="button" className="ml-2 rounded-lg border px-2 py-1 text-xs" disabled={splitBusy||dataLoading} onClick={resolvePendingSplit}>{isChinese?"核对未确认分账":"Resolve pending split"}</button>}
         </div>
         {isTestEnvironment && (
           <div className="rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-900">

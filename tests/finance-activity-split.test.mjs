@@ -349,3 +349,45 @@ test("PR102 stale split draft never falls through to ordinary write and review c
  assert.match(hub,/FinanceReviewInbox records=\{reviewRecords\}/);
  assert.match(hub,/FinanceRecurringBills bills=\{bills\} records=\{records\}/);
 });
+
+import {activitySplitDuplicateConflict,checkActivitySplitSafetyCapability,cancelActivitySplitRequestTest} from "../src/financeActivitySplitService.js";
+test("PR103 repayment correction folds cash and debt but retains original immutable payment",()=>{
+ const bill=wire(entry1,"expense",split({})),pay={activityId,date,from:friend,to:"self",minor:3000,method:"BANK"};
+ const original=wire(entry2,"settlement",pay),raw=validateActivitySplitEntries([bill,original],owner,activities);
+ const edit=buildActivitySplitCorrection(raw[1],"edit",{...pay,minor:2000,method:"CASH"},date,raw);
+ const changed=validateActivitySplitEntries([bill,original,wire(entry3,"correction",edit)],owner,activities);
+ assert.equal(projectActivitySplitReadOnly(changed,date).cashDeltaMinor,-18000);
+ assert.equal(projectActivitySplitReadOnly(changed,date).personalMinor,10000);
+ assert.equal(original.payload.minor,3000);
+ const e=effectiveActivitySplitEntries(changed).find(x=>x.id===entry2);
+ assert.equal(e.version,2);assert.equal(e.method,"CASH");
+ assert.throws(()=>buildActivitySplitCorrection(raw[1],"void",null,date,changed),/changed/);
+ const voided=validateActivitySplitEntries([bill,original,wire(entry3,"correction",edit),wire("00000000-0000-4000-8000-000000000014","correction",buildActivitySplitCorrection(e,"void",null,date,changed))],owner,activities);
+ assert.equal(projectActivitySplitReadOnly(voided,date).cashDeltaMinor,-20000);
+ assert.equal(activitySplitAccountHistory(effectiveActivitySplitEntries(voided),date).length,1);
+ const restored=validateActivitySplitEntries([bill,original,...voided.slice(2).map(x=>wire(x.id,x.kind,{activityId:x.activityId,date:x.date,targetId:x.targetId,expectedVersion:x.expectedVersion,action:x.action,replacement:x.replacement})),wire("00000000-0000-4000-8000-000000000015","correction",buildActivitySplitCorrection(effectiveActivitySplitEntries(voided).find(x=>x.id===entry2),"restore",null,date,voided))],owner,activities);
+ assert.equal(projectActivitySplitReadOnly(restored,date).cashDeltaMinor,-18000);
+ assert.throws(()=>validateActivitySplitEntries([bill,original,wire(entry3,"correction",{...edit,replacement:split({})})],owner,activities),/kind mismatch/);
+});
+test("PR103 server duplicate confirmation is bound to a valid conflict snapshot",()=>{
+ const msg="Possible duplicate split or repayment; confirm current matching entries";
+ assert.deepEqual(activitySplitDuplicateConflict({code:"P0001",message:msg,details:JSON.stringify([{id:entry1,version:2}])}),[{id:entry1,version:2}]);
+ assert.equal(activitySplitDuplicateConflict({code:"P0001",message:msg,details:'[{"id":"bad","version":1}]'}),null);
+ assert.equal(activitySplitDuplicateConflict({code:"P0001",message:"other",details:"[]"}),null);
+});
+test("PR103 old TEST server has no capability and cancelled request is verified before clearing",async()=>{
+ const target=(await import("../src/financeSupabaseTarget.js")).FINANCE_TEST_PROJECT_URL;
+ const storage=testStorage(),payload=split({}),id=await prepareActivitySplitRequest(owner,"expense",payload,storage,webcrypto);
+ const pending=JSON.parse(storage.getItem("mh-activity-split-pending:"+owner));
+ let response={data:null,error:{code:"PGRST202"}};
+ const client={supabaseUrl:target,auth:{getSession:async()=>({data:{session:{user:{id:owner},access_token:"synthetic-token"}}}),getUser:async()=>({data:{user:{id:owner}}})},rpc:()=>({setHeader:async()=>response})};
+ assert.equal(await checkActivitySplitSafetyCapability(client,owner),false);
+ response={data:true,error:null};assert.equal(await checkActivitySplitSafetyCapability(client,owner),true);
+ response={data:{id,status:"cancelled"},error:null};
+ assert.deepEqual(await cancelActivitySplitRequestTest(client,{ownerId:owner,activities,pending,cryptoProvider:webcrypto}),{id,status:"cancelled"});
+ response={data:{id,status:"committed",receipt:wire(id,"expense",payload)},error:null};
+ assert.equal((await cancelActivitySplitRequestTest(client,{ownerId:owner,activities,pending,cryptoProvider:webcrypto})).status,"committed");
+ response={data:{id,status:"committed",receipt:wire(id,"expense",{...payload,note:"other"})},error:null};
+ await assert.rejects(()=>cancelActivitySplitRequestTest(client,{ownerId:owner,activities,pending,cryptoProvider:webcrypto}),/differs/);
+ assert.equal(JSON.parse(storage.getItem("mh-activity-split-pending:"+owner)).id,id);
+});

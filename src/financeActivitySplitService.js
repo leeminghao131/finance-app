@@ -246,3 +246,21 @@ export async function checkActivitySplitSafetyCapability(client,ownerId){
   await verifyOwner(client,ownerId);return true;
  }catch{return false;}
 }
+
+export async function cancelActivitySplitRequestTest(client,{ownerId,activities,pending,cryptoProvider}){
+ if(!uuid.test(pending?.id??"")||!/^([a-f0-9]{64})$/.test(pending?.hash??""))throw Error("Unconfirmed split request required");
+ const token=await verifyOwner(client,ownerId);
+ const request=client.rpc("finance_split_cancel_request",{p_id:pending.id});
+ if(typeof request?.setHeader!=="function")throw Error("Cannot bind original split login");
+ const {data,error}=await request.setHeader("Authorization","Bearer "+token);
+ if(error)throw error;
+ await verifyOwner(client,ownerId);
+ if(data?.id!==pending.id)throw Error("Unverified request status");
+ if(data.status==="cancelled")return {status:"cancelled",id:pending.id};
+ if(data.status==="committed"){
+  const receipt=verifyActivitySplitEntry(data.receipt,ownerId,activities);
+  if(!await activitySplitPendingMatches(ownerId,receipt,pending,cryptoProvider))throw Error("Committed receipt differs from pending request; review history");
+  return {status:"committed",id:pending.id,receipt};
+ }
+ throw Error("Unverified request status");
+}
