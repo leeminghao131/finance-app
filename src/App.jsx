@@ -21,7 +21,7 @@ import FinanceInsightsDock from "./FinanceInsightsDock.jsx";
 import {claimCashMovements,claimCashSenUntil,claimSummary,withClaimMethodBalances} from "./financeClaims.js";
 import {createFinanceClaim,createFinanceClaimRepayment,submitFinanceClaim,cancelFinanceClaim,voidFinanceClaimRepayment} from "./financeClaimService.js";
 import FinanceActivitySplitFields,{newActivitySplitDraft,previewActivitySplitForm} from "./FinanceActivitySplitFields.jsx";
-import {activityAnalysisScope,effectiveActivitySplitEntries,activeActivitySplitEntries,projectActivitySplitReadOnly,withActivitySplitMethodBalances,activitySplitPersonalRecords,activitySplitPersonalLinks,saveActivitySplitEntryTest,prepareActivitySplitRequest,confirmActivitySplitRequest,readPendingActivitySplit} from "./financeActivitySplitService.js";
+import {activityAnalysisScope,effectiveActivitySplitEntries,activeActivitySplitEntries,projectActivitySplitReadOnly,withActivitySplitMethodBalances,activitySplitPersonalRecords,activitySplitPersonalLinks,saveActivitySplitEntryTest,prepareActivitySplitRequest,confirmActivitySplitRequest,readPendingActivitySplit,durableActivitySplitStorage,activitySplitPendingMatches,matchingActivitySplitEntries,fetchActivitySplitEntriesTest} from "./financeActivitySplitService.js";
 import {activeActivity,activityOfRecord,visibleActivities} from "./financeActivity.js";
 import {setFinanceActivityDeletedTest,createFinanceActivity,updateFinanceActivity,linkFinanceExpense,unlinkFinanceExpense,currentActiveActivity} from "./financeActivityService.js";
 import FinanceStage2Hub from "./FinanceStage2Hub.jsx";
@@ -831,6 +831,7 @@ function FinanceVisualizerAppContent() {
   const pendingBudgetTemplateRef = useRef(null);
   const pendingBudgetBaselineRef = useRef(null);
   const recordsLoadCounterRef = useRef(0);
+  const activeCloudReadRef=useRef(null);
   const ledgerMutationEpochRef=useRef(0);
   const markLedgerWriteConfirmed=()=>{ledgerMutationEpochRef.current+=1;};
   const liveUserIdRef = useRef(null);
@@ -1032,9 +1033,12 @@ function FinanceVisualizerAppContent() {
     const scheduleRefresh = () => {
       if (liveUserIdRef.current !== accountId) return;
       clearTimeout(reloadDebounceRef.current);
-      reloadDebounceRef.current = setTimeout(() => {
-        if (liveUserIdRef.current === accountId) loadCloudData({ background: true });
-      }, 350);
+      const refreshWhenIdle=()=>{
+        if(liveUserIdRef.current!==accountId)return;
+        if(isTestEnvironment&&activeCloudReadRef.current!==null){reloadDebounceRef.current=setTimeout(refreshWhenIdle,350);return;}
+        loadCloudData({ background: true });
+      };
+      reloadDebounceRef.current=setTimeout(refreshWhenIdle,350);
     };
     const channel = supabase.channel("finance-updates-" + accountId);
     for (const table of ["records", "transfers", "user_settings", "monthly_budgets", "finance_activities", "finance_activity_links", "finance_claims", "finance_claim_repayments"]) {
@@ -1123,6 +1127,7 @@ useEffect(() => {
     const accountId=user?.id;
     if(!accountId||!supabase)return;
     const requestId=++recordsLoadCounterRef.current;
+    activeCloudReadRef.current=requestId;
     const isCurrent=()=>requestId===recordsLoadCounterRef.current&&liveUserIdRef.current===accountId;
     if(!background)setInitialDataReady(false);
     setDataLoading(true);setSyncProgress("");
@@ -1156,18 +1161,24 @@ useEffect(() => {
       setSavedFilters(validateSavedFilters(settingsRow?.saved_filters || []));
       setActivities(snapshot.activities);setActivityLinks(snapshot.activityLinks);
       setSplitEntries(snapshot.splitEntries??[]);
-      const pendingSplit=readPendingActivitySplit(accountId,sessionStorage);
-      if(!splitPendingRef.current&&pendingSplit&&snapshot.splitEntries?.some(x=>x.id===pendingSplit.id)){
-        confirmActivitySplitRequest(accountId,pendingSplit.id,sessionStorage);
-        setSplitDraft(newActivitySplitDraft());setSplitForActivity(null);
-      }
+      // Recover the exact acknowledged request without clearing unrelated drafts.
+      let recoveredPending=false;
+      if(isTestEnvironment&&!splitPendingRef.current){try{
+        const storage=durableActivitySplitStorage(accountId,localStorage,sessionStorage);
+        const pendingSplit=readPendingActivitySplit(accountId,storage);
+        const entry=pendingSplit&&snapshot.splitEntries?.find(x=>x.id===pendingSplit.id);
+        if(entry&&await activitySplitPendingMatches(accountId,entry,pendingSplit,crypto)&&isCurrent()&&!splitPendingRef.current){
+          confirmActivitySplitRequest(accountId,pendingSplit.id,storage);recoveredPending=true;
+        }
+      }catch{/* Storage failure must not hide a verified financial snapshot. */}}
+      if(!isCurrent())return;
       setClaims(snapshot.claims);setClaimRepayments(snapshot.repayments);
       setRecurringBills(validateBills(settingsRow?.recurring_bills || []));
       setReviewState(validateReviewState(settingsRow?.review_state || {threshold:500,decisions:[]}));
       setAccountChecks(validateAccountChecks(settingsRow?.account_checks || []));
       const version=settingsRow?Number(settingsRow.version||1):null;
       settingsVersionRef.current=version;setSettingsVersion(version);
-      setSyncStatus("Cloud synced — all records loaded");
+      setSyncStatus(recoveredPending?"Prior split save confirmed — review history before submitting again.":"Cloud synced — all records loaded");
       setVerifiedDataOwnerId(accountId);
       setSyncProgress("");setInitialDataReady(true);setDataLoading(false);
       return snapshot;
@@ -1178,7 +1189,7 @@ useEffect(() => {
       setVerifiedDataOwnerId(null);setInitialDataReady(false);
       setSyncStatus("Cloud sync failed: "+(error.message||"unknown error")+". Totals hidden until cloud data is verified.");
       setSyncProgress("");setDataLoading(false);
-    }
+    }finally{if(activeCloudReadRef.current===requestId)activeCloudReadRef.current=null;}
   }
 
   // Settings writes are serialized, version-checked, and patch only one field.
@@ -1254,7 +1265,8 @@ useEffect(() => {
     try{
       const created=await createFinanceActivity(supabase,owner,draft,today());
       if(liveUserIdRef.current!==owner)throw Error("Account changed.");
-      setActivities(rows=>[created,...rows]);return created;
+      if(isTestEnvironment)markLedgerWriteConfirmed();
+      setActivities(rows=>rows.some(a=>a.id===created.id)?rows:[created,...rows]);return created;
     }catch(e){if(liveUserIdRef.current===owner)await loadCloudData({background:true});throw e;}
     finally{activityPendingRef.current=false;}
   }
@@ -1279,6 +1291,7 @@ useEffect(() => {
     try{
       const saved=await updateFinanceActivity(supabase,owner,activity,changes);
       if(liveUserIdRef.current!==owner)throw Error("Account changed.");
+      if(isTestEnvironment)markLedgerWriteConfirmed();
       setActivities(rows=>rows.map(a=>a.id===saved.id?saved:a));return saved;
     }catch(e){if(liveUserIdRef.current===owner)await loadCloudData({background:true});throw e;}
     finally{activityPendingRef.current=false;}
@@ -1292,6 +1305,7 @@ useEffect(() => {
     try{
       const saved=await linkFinanceExpense(supabase,owner,key,activityId);
       if(liveUserIdRef.current!==owner)throw Error("Account changed.");
+      if(isTestEnvironment)markLedgerWriteConfirmed();
       setActivityLinks(rows=>[...rows.filter(r=>r.recordId!==key),saved]);return saved;
     }catch(e){if(liveUserIdRef.current===owner)await loadCloudData({background:true});throw e;}
     finally{activityLinkPendingRef.current.delete(key);}
@@ -1302,6 +1316,7 @@ useEffect(() => {
     try{
       const saved=await unlinkFinanceExpense(supabase,owner,link);
       if(liveUserIdRef.current!==owner)throw Error("Account changed.");
+      if(isTestEnvironment)markLedgerWriteConfirmed();
       setActivityLinks(rows=>rows.map(r=>r.id===saved.id?saved:r));return saved;
     }catch(e){if(liveUserIdRef.current===owner)await loadCloudData({background:true});throw e;}
     finally{activityLinkPendingRef.current.delete(link.recordId);}
@@ -1795,8 +1810,9 @@ const incomeMethodOptions = useMemo(
 const categoryOptionsFor = (type) => (type === "expense" ? expenseCategoryOptions : incomeCategoryOptions);
 const methodOptionsFor = () => expenseMethodOptions;
   const splitActivity=activeActivity(activities);
-  const splitMode=Boolean(isTestEnvironment&&splitActivity&&splitForActivity===splitActivity.id&&form.type==="expense");
-  useEffect(()=>{if(splitForActivity){setForm(p=>({...p,amount:"",note:""}));setFxForeignAmount("");}setSplitForActivity(null);setSplitDraft(newActivitySplitDraft());},[splitActivity?.id,form.type,user?.id]);
+  const splitMode=Boolean(isTestEnvironment&&splitForActivity&&form.type==="expense");
+  const splitActivityChanged=splitMode&&splitActivity?.id!==splitForActivity;
+  useEffect(()=>{if(splitForActivity){setForm(p=>({...p,amount:"",note:""}));setFxForeignAmount("");}setSplitForActivity(null);setSplitDraft(newActivitySplitDraft());},[user?.id]);
   const effectiveSplits=useMemo(()=>effectiveActivitySplitEntries(splitEntries),[splitEntries]);
   const activeSplits=useMemo(()=>activeActivitySplitEntries(splitEntries),[splitEntries]);
   const splitProjection=useMemo(()=>projectActivitySplitReadOnly(splitEntries,localToday),[splitEntries,localToday]);
@@ -1805,6 +1821,7 @@ const methodOptionsFor = () => expenseMethodOptions;
   const selectableActivities=visibleActivities(activities);
   const scopedActivity=filterMode==="activity"?(selectableActivities.find(a=>a.id===activityFilterId)||null):null;
   const activityView=filterMode==="activity";
+  useEffect(()=>{if(isTestEnvironment&&activityView&&activityFilterId&&!scopedActivity){setActivityFilterId("");setFilterMode("month");}},[isTestEnvironment,activityView,activityFilterId,scopedActivity?.id]);
   const activityScope=useMemo(()=>activityView?activityAnalysisScope(scopedActivity?.id??"",records,activityLinks,splitEntries,localToday):null,[activityView,scopedActivity?.id,records,activityLinks,splitEntries,localToday]);
   // The time period is the immutable baseline for real period net movement.
   // Category and text search are read-only analysis filters, not account balances.
@@ -2063,15 +2080,23 @@ async function saveSplitCommand(kind,payload){
     const owner=user?.id;
     if(!isTestEnvironment||!activityReady()||splitPendingRef.current||recordCreationPendingRef.current||reconciliationPendingRef.current)throw Error("Wait for verified TEST data before saving");
     splitPendingRef.current=true;setSplitBusy(true);
-    let id;
+    let id,storage;
     try{
-      id=await prepareActivitySplitRequest(owner,kind,payload,sessionStorage,crypto);
+      storage=durableActivitySplitStorage(owner,localStorage,sessionStorage);
+      // Check current cloud entries, not just the cached screen. This is a
+      // warning, not an atomic cross-device uniqueness constraint.
+      if((kind==="expense"||kind==="settlement")&&!readPendingActivitySplit(owner,storage)){
+        const latest=await fetchActivitySplitEntriesTest(supabase,owner,activities);
+        if(liveUserIdRef.current!==owner)throw Error("Account changed");
+        if(matchingActivitySplitEntries(latest,kind,payload).length&&!window.confirm(isChinese?"云端已有相同分账或还款。确认这是另一笔实际发生的交易？":"An identical split or repayment already exists in the cloud. Confirm this is a separate real transaction?"))throw Error("Possible duplicate: nothing saved.");
+      }
+      id=await prepareActivitySplitRequest(owner,kind,payload,storage,crypto);
       const saved=await saveActivitySplitEntryTest(supabase,{ownerId:owner,activities,id,kind,payload});
       if(liveUserIdRef.current!==owner)throw Error("Account changed");
       markLedgerWriteConfirmed();
       const refreshed=await loadCloudData({background:true});
       if(liveUserIdRef.current!==owner)throw Error("Account changed");
-      confirmActivitySplitRequest(owner,id,sessionStorage);
+      confirmActivitySplitRequest(owner,id,storage);
       if(!refreshed?.splitEntries?.some(r=>r.id===id))setSyncStatus("Split saved, but full cloud synchronization needs refresh.");
       else setSyncStatus("Activity split saved to cloud");
       return saved;
@@ -2079,8 +2104,8 @@ async function saveSplitCommand(kind,payload){
       if(liveUserIdRef.current===owner){
         const refreshed=await loadCloudData({background:true});
         const recovered=id&&refreshed?.splitEntries?.find(x=>x.id===id);
-        if(recovered){confirmActivitySplitRequest(owner,id,sessionStorage);return recovered;}
-        if(id&&refreshed&&/^(P0001|42501|22[0-9A-Z]{3}|23[0-9A-Z]{3}|40001)$/.test(String(error.code??"")))confirmActivitySplitRequest(owner,id,sessionStorage);
+        if(recovered&&storage&&await activitySplitPendingMatches(owner,recovered,readPendingActivitySplit(owner,storage),crypto)){confirmActivitySplitRequest(owner,id,storage);return recovered;}
+        if(id&&storage&&refreshed&&/^(P0001|42501|22[0-9A-Z]{3}|23[0-9A-Z]{3}|40001)$/.test(String(error.code??"")))confirmActivitySplitRequest(owner,id,storage);
       }
       throw error;
     }finally{splitPendingRef.current=false;setSplitBusy(false);}
@@ -2088,8 +2113,9 @@ async function saveSplitCommand(kind,payload){
   async function submitActivitySplit(e){
     e.preventDefault();
     if(!splitMode||splitBusy)return;
+    if(splitActivityChanged){localizedFinanceAlert(isChinese?"活动已在另一设备变更。草稿已保留；恢复原活动或主动取消后继续。":"Activity changed on another device. Draft retained; resume the original Activity or explicitly cancel.");return;}
     try{
-      const payload=previewActivitySplitForm({activity:splitActivity,form,currency:fxCurrency,foreignAmount:fxForeignAmount,quote:fxQuote,draft:splitDraft,splits:effectiveSplits.filter(x=>x.kind==="expense")});
+      const payload=previewActivitySplitForm({activity:splitActivity,form,currency:fxCurrency,foreignAmount:fxForeignAmount,quote:fxQuote,draft:splitDraft,splits:splitEntries});
       const owner=user?.id;
       await saveSplitCommand("expense",payload);
       if(liveUserIdRef.current!==owner)return;
@@ -2853,12 +2879,12 @@ return (
 
 <button
   type="button"
-  disabled={splitBusy} onClick={() => setForm((p) => ({ ...p, type: "income" }))}
+  disabled={splitBusy||splitMode} onClick={() => setForm((p) => ({ ...p, type: "income" }))}
   className={`rounded-xl px-3 py-2 text-sm font-semibold transition ${form.type === "income" ? "bg-green-600 text-white shadow-sm" : "text-slate-500 hover:bg-green-50 hover:text-green-700"}`}
 >
   💰 Income
 </button></div>
-{isTestEnvironment&&splitActivity&&form.type==="expense"&&<button type="button" disabled={splitBusy||dataLoading||!initialDataReady} onClick={()=>{if(splitMode){setForm(p=>({...p,amount:"",note:""}));setFxForeignAmount("");}setSplitDraft(newActivitySplitDraft());setSplitForActivity(splitMode?null:splitActivity.id);}} aria-pressed={splitMode} style={{gridColumn:"1 / -1"}} className="mh-entry-split-toggle min-h-10 rounded-xl border px-3 py-2 text-sm font-semibold">{splitMode?(isChinese?"返回普通支出":"Ordinary Expense"):(isChinese?"👥 分账":"👥 Split Expense")}</button>}
+{isTestEnvironment&&(splitActivity||splitMode)&&form.type==="expense"&&<button type="button" disabled={splitBusy||dataLoading||!initialDataReady} onClick={()=>{if(splitMode){if(!window.confirm(isChinese?"取消分账草稿？":"Discard this split draft?"))return;setForm(p=>({...p,amount:"",note:""}));setFxForeignAmount("");}setSplitDraft(newActivitySplitDraft());setSplitForActivity(splitMode?null:splitActivity.id);}} aria-pressed={splitMode} style={{gridColumn:"1 / -1"}} className="mh-entry-split-toggle min-h-10 rounded-xl border px-3 py-2 text-sm font-semibold">{splitMode?(isChinese?"返回普通支出":"Ordinary Expense"):(isChinese?"👥 分账":"👥 Split Expense")}</button>}
 <label className={"mh-entry-amount " + (fxCurrency==="MYR"?"block":"hidden")}>
   <span className="flex flex-wrap items-center justify-between gap-2 text-sm font-medium text-slate-600">
     <span>Amount (RM)</span>
@@ -2973,7 +2999,7 @@ return (
               <label className="mh-entry-date block"><span className="text-sm font-medium text-slate-600">Date</span><DateInput value={form.date} onChange={(date) => setForm((p) => ({ ...p, date }))} /></label>
               <label className="mh-entry-note block"><span className="text-sm font-medium text-slate-600">Note</span><input value={form.note} onChange={(e) => setForm((p) => ({ ...p, note: e.target.value }))} className="mt-1 w-full rounded-2xl border border-slate-200 px-4 py-3 outline-none" /></label>
 <div className="mh-entry-note-quick">
-  <FinanceQuickNotes records={records} type={form.type} category={form.category}
+  <FinanceQuickNotes records={isTestEnvironment?personalRecords:records} type={form.type} category={form.category}
     onChoose={note=>setForm(previous=>({...previous,note}))} />
 </div>
 <div className="mh-entry-tools">
@@ -2994,8 +3020,9 @@ return (
   </button>
 </section>
 </div>
-{splitMode&&<FinanceActivitySplitFields activity={splitActivity} form={form} currency={fxCurrency} foreignAmount={fxForeignAmount} quote={fxQuote} draft={splitDraft} onChange={setSplitDraft} splits={effectiveSplits.filter(x=>x.kind==="expense")} disabled={splitBusy||dataLoading}/>}
-<button type="submit" disabled={splitBusy||(splitMode&&dataLoading)} className={`mh-entry-save w-full rounded-2xl px-4 py-3 text-sm font-bold text-white transition ${addRecordTheme.button}`}>
+{splitMode&&splitActivityChanged&&<p role="alert" className="text-sm text-amber-700" style={{gridColumn:"1 / -1"}}>{isChinese?"原活动已变更；草稿保留。请恢复原活动或取消草稿。":"Original Activity changed; draft retained. Resume it or discard the draft."}</p>}
+{splitMode&&!splitActivityChanged&&<FinanceActivitySplitFields activity={splitActivity} form={form} currency={fxCurrency} foreignAmount={fxForeignAmount} quote={fxQuote} draft={splitDraft} onChange={setSplitDraft} splits={splitEntries} disabled={splitBusy||dataLoading}/>}
+<button type="submit" disabled={splitBusy||(splitMode&&(dataLoading||splitActivityChanged||form.date>localToday))} className={`mh-entry-save w-full rounded-2xl px-4 py-3 text-sm font-bold text-white transition ${addRecordTheme.button}`}>
   {splitMode?(isChinese?"保存分账":"Add Split Expense"):form.type === "income" ? "Add Income" : "Add Expense"}
 </button>
     </form>
@@ -3503,7 +3530,7 @@ categoryOptionsFor={categoryOptionsFor}
             methods:methodBalances,monthRows,budgets,reviewState,bills:recurringBills,
             activities:selectableActivities,activityLinks:personalActivityLinks,goals:savingsGoals,forecastPlans,openingBalanceTotal,
              claimMovements:cashAdjustments,asOfDate:localToday,forecastMonth}}/>
-        <footer className="pb-6 text-center text-xs text-slate-400">记账可视化软件 · Data synced with Supabase cloud · {records.length} total records</footer>
+        <footer className="pb-6 text-center text-xs text-slate-400">记账可视化软件 · Data synced with Supabase cloud · {personalRecords.length} total records</footer>
       </div>
     </div>
   );

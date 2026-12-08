@@ -167,3 +167,41 @@ export function activityAnalysisScope(activityId,records,links,entries,asOfDate)
  const actualCashMinor=projection.cashDeltaMinor-ordinary.filter(r=>r.date<=asOfDate).reduce((n,r)=>n+Math.round(Number(r.amount)*100),0);
  return {ordinary,events,records:activitySplitPersonalRecords(ordinary,projection),adjustments:projection.adjustments,actualCashMinor};
 }
+
+// Reuse historic identities even after a correction removes a participant.
+// The raw immutable history remains the source, not only effective bills.
+export function activitySplitParticipantHistory(entries,activityId){
+ const people=new Map();
+ for(const e of entries){
+  if(e.activityId!==activityId)continue;
+  const shares=e.kind==="correction"?e.replacement?.shares:e.kind==="expense"?e.shares:null;
+  for(const p of shares??[])if(!people.has(p.id))people.set(p.id,{id:p.id,name:p.name});
+ }
+ return [...people.values()];
+}
+// Local persistence retains ONLY an opaque hash and UUID. Migrate the old
+// per-tab marker without silently replacing a different unconfirmed request.
+export function durableActivitySplitStorage(owner,persistent,legacy){
+ const old=readPendingActivitySplit(owner,legacy),current=readPendingActivitySplit(owner,persistent);
+ if(old&&current&&!same(old,current))throw Error("Two unconfirmed split requests exist. Check both original tabs before retrying.");
+ if(old&&!current)persistent.setItem(pendingKey(owner),JSON.stringify(old));
+ if(old)confirmActivitySplitRequest(owner,old.id,legacy);
+ return persistent;
+}
+export function activitySplitReceiptPayload(entry){
+ const {id,kind,createdAt,version,...payload}=entry;
+ return payload;
+}
+export function matchingActivitySplitEntries(entries,kind,payload){
+ if(kind!=="expense"&&kind!=="settlement")return [];
+ // Exclude voided expense rows; actual repayments remain authoritative.
+ const comparable=(p)=>kind==="settlement"?{activityId:p.activityId,date:p.date,from:p.from,to:p.to,minor:p.minor,method:p.method}:
+ {activityId:p.activityId,date:p.date,currency:p.currency,foreignMinor:p.foreignMinor,totalMinor:p.totalMinor,category:p.category,note:p.note,payerId:p.payerId,method:p.method,shares:p.shares.map(x=>({id:x.id,foreignMinor:x.foreignMinor,myrMinor:x.myrMinor})).sort((a,b)=>a.id.localeCompare(b.id))};
+ return activeActivitySplitEntries(entries).filter(e=>e.kind===kind&&same(comparable(e),comparable(payload)));
+}
+export async function activitySplitPendingMatches(owner,entry,pending,cryptoProvider){
+ if(!pending||entry?.id!==pending.id)return false;
+ const bytes=await cryptoProvider.subtle.digest("SHA-256",new TextEncoder().encode(canonical({owner,kind:entry.kind,payload:activitySplitReceiptPayload(entry)})));
+ const hash=Array.from(new Uint8Array(bytes),x=>x.toString(16).padStart(2,"0")).join("");
+ return hash===pending.hash;
+}
