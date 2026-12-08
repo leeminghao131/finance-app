@@ -2156,7 +2156,7 @@ async function saveSplitCommand(kind,payload){
     if(!splitMode||splitBusy||splitPendingRef.current)return;
     if(splitActivityChanged){localizedFinanceAlert(isChinese?"活动已在另一设备变更。草稿已保留；恢复原活动或主动取消后继续。":"Activity changed on another device. Draft retained; resume the original Activity or explicitly cancel.");return;}
     try{
-      const payload=previewActivitySplitForm({activity:splitActivity,form,currency:fxCurrency,foreignAmount:fxForeignAmount,quote:fxQuote,draft:splitDraft,splits:splitEntries});
+      const payload=previewActivitySplitForm({activity:splitActivity,form,currency:fxCurrency,foreignAmount:fxForeignAmount,quote:fxQuote,draft:splitDraft,splits:splitEntries,percentEvidence:splitSafetyEnabled});
       const owner=user?.id;
       await saveSplitCommand("expense",payload);
       if(liveUserIdRef.current!==owner)return;
@@ -3364,7 +3364,7 @@ return (
 
   </div>
 
-  {isTestEnvironment&&cashOnlySplits.some(b=>(!activityView||b.activityId===activityFilterId))&&<details className="mt-2 rounded-xl border p-2 text-sm"><summary className="cursor-pointer">{isChinese?"全部零份额垫付记录（不计个人支出，不受日期筛选影响）":"All zero-share advances (not personal expense; outside date filter)"}</summary>{cashOnlySplits.filter(b=>!activityView||b.activityId===activityFilterId).map(b=><div key={b.id} className="flex flex-wrap items-center justify-between gap-2 border-t py-2"><span data-i18n-ignore>{b.date} · {b.category} · {money(b.cashMinor/100)} · {b.method}</span><button type="button" className="rounded-lg border px-2 py-1 text-xs" onClick={()=>openSplitRecord({activityId:b.activityId,splitId:b.id})}>{isChinese?"查看分账":"View split"}</button></div>)}</details>}
+  {isTestEnvironment&&cashOnlySplits.some(b=>(!activityView||b.activityId===activityFilterId))&&<details className="mt-2 rounded-xl border p-2 text-sm"><summary className="cursor-pointer">{isChinese?"全部零份额垫付记录（不计个人支出，不受日期筛选影响）":"All zero-share advances (not personal expense; outside date filter)"}</summary>{cashOnlySplits.filter(b=>!activityView||b.activityId===activityFilterId).map(b=><div key={b.id} className="flex flex-wrap items-center justify-between gap-2 border-t py-2"><span data-i18n-ignore>{b.date} · {b.category} · {money((b.actualCashMinor??b.cashMinor)/100)} · {b.method}</span><button type="button" className="rounded-lg border px-2 py-1 text-xs" onClick={()=>openSplitRecord({activityId:b.activityId,splitId:b.id})}>{isChinese?"查看分账":"View split"}</button></div>)}</details>}
   <FinanceAdvancedFilters
     active={advancedFilter} onApply={setAdvancedFilter}
     savedFilters={savedFilters} onSave={saveSavedFilters}

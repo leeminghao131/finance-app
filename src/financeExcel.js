@@ -1,6 +1,6 @@
 import * as XLSX from "xlsx";
 import {effectiveActivitySplitEntries} from "./financeActivitySplitService.js";
-import {activitySplitTotals,splitMinorText} from "./financeActivitySplit.js";
+import {activitySplitTotals,splitMinorText,actualActivitySplitCashMinor} from "./financeActivitySplit.js";
 import { requireCalendarDate, localDateMY } from "./financeCalendar.js";
 import { openingTotal, parseOpeningAmount } from "./financeOpeningBalance.js";
 import {claimCashMovements,claimSummary} from "./financeClaims.js";
@@ -186,11 +186,12 @@ export function buildFinanceWorkbook({
   makeSheet(wb,"Expected Income",HEADERS.planned,plannedRows,[1],[3]);
   makeSheet(wb,"Export Summary",["Metric","Value"],summaryRows);
   if(splitEntries.length){
-    makeSheet(wb,"Activity Split Bills",["Split ID","Activity ID","Date","Category","Note","Payer ID","Payer name","Actual my account","Currency","Original amount","Reference rate to RM","Rate date","Rate source","Bill RM","My share RM","My cash paid RM","Split mode"],
-      splitBills.map(b=>[safeExcelText(b.id),safeExcelText(b.activityId),excelDateNumber(b.date),safeExcelText(b.category),safeExcelText(b.note),safeExcelText(b.payerId),safeExcelText(b.shares.find(p=>p.id===b.payerId)?.name),safeExcelText(b.method),b.currency,splitMinorText(b.foreignMinor,b.foreignDigits),safeExcelText(b.rate),safeExcelText(b.rateDate),safeExcelText(b.rateSource),rm(b.totalMinor),rm(b.personalMinor),rm(b.cashMinor),b.mode]),[2],[13,14,15]);
+    makeSheet(wb,"Activity Split Bills",["Split ID","Activity ID","Date","Category","Note","Payer ID","Payer name","Actual my account","Currency","Original amount","Reference rate to RM","Rate date","Rate source","Bill RM","My share RM","My cash paid RM","Split mode","Reference cash RM","Bank debit confirmed"],
+      splitBills.map(b=>[safeExcelText(b.id),safeExcelText(b.activityId),excelDateNumber(b.date),safeExcelText(b.category),safeExcelText(b.note),safeExcelText(b.payerId),safeExcelText(b.shares.find(p=>p.id===b.payerId)?.name),safeExcelText(b.method),b.currency,splitMinorText(b.foreignMinor,b.foreignDigits),safeExcelText(b.rate),safeExcelText(b.rateDate),safeExcelText(b.rateSource),rm(b.totalMinor),rm(b.personalMinor),rm(actualActivitySplitCashMinor(b)),b.mode,rm(b.cashMinor),b.currency==="MYR"||b.payerId!=="self"?"N/A":b.actualCashMinor===undefined?"No":"Yes"]),[2],[13,14,15,17]);
     makeSheet(wb,"Activity Split Shares",["Split ID","Activity ID","Participant ID","Name","Currency","Original share","Share RM"],
       splitBills.flatMap(b=>b.shares.map(p=>[safeExcelText(b.id),safeExcelText(b.activityId),safeExcelText(p.id),safeExcelText(p.name),b.currency,splitMinorText(p.foreignMinor,b.foreignDigits),rm(p.myrMinor)])),[],[6]);
-    if(includeRecycleBin){makeSheet(wb,"Activity Split Trash",["Split ID","Activity ID","Date","Category","Note","Currency","Original amount","Bill RM","My share RM","Version"],effective.filter(r=>r.voided&&inMonth(r,scope,month)).map(b=>[safeExcelText(b.id),safeExcelText(b.activityId),excelDateNumber(b.date),safeExcelText(b.category),safeExcelText(b.note),b.currency,splitMinorText(b.foreignMinor,b.foreignDigits),rm(b.totalMinor),rm(b.personalMinor),b.version]),[2],[7,8]);}
+    if(includeRecycleBin){makeSheet(wb,"Activity Split Trash",["Split ID","Activity ID","Date","Category","Note","Currency","Original amount","Bill RM","My share RM","Version"],effective.filter(r=>r.kind==="expense"&&r.voided&&inMonth(r,scope,month)).map(b=>[safeExcelText(b.id),safeExcelText(b.activityId),excelDateNumber(b.date),safeExcelText(b.category),safeExcelText(b.note),b.currency,splitMinorText(b.foreignMinor,b.foreignDigits),rm(b.totalMinor),rm(b.personalMinor),b.version]),[2],[7,8]);}
+    if(includeRecycleBin)makeSheet(wb,"Activity Payment Trash",["Payment ID","Activity ID","Date","From","To","Account","Amount RM","Version"],effective.filter(r=>r.kind==="settlement"&&r.voided&&inMonth(r,scope,month)).map(p=>[safeExcelText(p.id),safeExcelText(p.activityId),excelDateNumber(p.date),safeExcelText(p.from),safeExcelText(p.to),safeExcelText(p.method),rm(p.minor),p.version]),[2],[6]);
     const auditRows=[];
     for(const event of splitEntries.filter(e=>inMonth(e,scope,month))){
       const json=JSON.stringify(event);

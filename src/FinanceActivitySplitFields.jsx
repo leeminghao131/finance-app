@@ -1,7 +1,7 @@
 // Split fields for the EXISTING Expense form. No second page or separate ledger UI.
 import React,{useMemo,useState} from "react";
 import {useFinanceLanguage} from "./FinanceLanguageLayer.jsx";
-import {calculateActivitySplit,splitMinorText,completeSplitAmounts,editSplitAmountDraft,splitPercentValues,adjustSplitPercent,resizeSplitPercent} from "./financeActivitySplit.js";
+import {calculateActivitySplit,splitMinorText,completeSplitAmounts,editSplitAmountDraft,splitPercentValues,adjustSplitPercent,resizeSplitPercent,splitPercentEvidence} from "./financeActivitySplit.js";
 import {activitySplitParticipantHistory} from "./financeActivitySplitService.js";
 import {localDateMY} from "./financeCalendar.js";
 import {currencyDigits} from "./financeFx.js";
@@ -14,17 +14,19 @@ export function activitySplitRoster(splits=[],activityId,draft){
  for(const p of draft.added??[])if(!roster.has(p.id))roster.set(p.id,p);
  return [...roster.values()];
 }
-export function previewActivitySplitForm({activity,form,currency,foreignAmount,quote,draft,splits}){
+export function previewActivitySplitForm({activity,form,currency,foreignAmount,quote,draft,splits,percentEvidence=false}){
  if(form.date>localDateMY())throw Error("Split date cannot be in the future");
- const participants=activitySplitRoster(splits,activity.id,draft).filter(p=>draft.selectedIds.includes(p.id));
+ const roster=activitySplitRoster(splits,activity.id,draft);
+ const participants=draft.selectedIds.map(id=>roster.find(p=>p.id===id)).filter(Boolean);
  const values=draft.mode==="amount"?completeSplitAmounts(currency==="MYR"?form.amount:foreignAmount,currency,participants.map(p=>p.id),draft.values,draft.remainderId).values:draft.mode==="percent"?splitPercentValues(participants.map(p=>p.id),draft.values):draft.values;
- return calculateActivitySplit({activityId:activity.id,date:form.date,category:form.category,note:form.note.trim(),currency,amount:currency==="MYR"?form.amount:foreignAmount,quote,payerId:draft.payerId,method:draft.payerId==="self"?form.method:null,participants,mode:draft.mode,values});
+ const bill=calculateActivitySplit({activityId:activity.id,date:form.date,category:form.category,note:form.note.trim(),currency,amount:currency==="MYR"?form.amount:foreignAmount,quote,payerId:draft.payerId,method:draft.payerId==="self"?form.method:null,participants,mode:draft.mode,values});
+ return percentEvidence&&bill.mode==="percent"?{...bill,percentBps:splitPercentEvidence(bill,values)}:bill;
 }
 export default function FinanceActivitySplitFields({activity,form,currency,foreignAmount,quote,draft,onChange,splits=[],disabled=false}){
  const {language}=useFinanceLanguage(),t=(cn,en)=>language==="zh"?cn:en;
  const [name,setName]=useState(""),[error,setError]=useState("");
  const roster=useMemo(()=>activitySplitRoster(splits,activity.id,draft),[splits,activity.id,draft.added]);
- const selected=roster.filter(p=>draft.selectedIds.includes(p.id));
+ const selected=draft.selectedIds.map(id=>roster.find(p=>p.id===id)).filter(Boolean);
  const remainder=draft.mode==="amount"?completeSplitAmounts(currency==="MYR"?form.amount:foreignAmount,currency,selected.map(p=>p.id),draft.values,draft.remainderId):{values:draft.values,autoId:null};
  const ids=selected.map(p=>p.id);
  const percentValues=draft.mode==="percent"?splitPercentValues(ids,draft.values):{};

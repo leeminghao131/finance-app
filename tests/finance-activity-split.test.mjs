@@ -391,3 +391,29 @@ test("PR103 old TEST server has no capability and cancelled request is verified 
  await assert.rejects(()=>cancelActivitySplitRequestTest(client,{ownerId:owner,activities,pending,cryptoProvider:webcrypto}),/differs/);
  assert.equal(JSON.parse(storage.getItem("mh-activity-split-pending:"+owner)).id,id);
 });
+
+import {actualActivitySplitCashMinor,splitPercentEvidence} from "../src/financeActivitySplit.js";
+test("PR103 confirmed FX debit leaves reference expense and friend debt locked; resetting is explicit",()=>{
+ const b=split({currency:"CNY",amount:"200",mode:"percent",values:{self:"70",[friend]:"30"},quote:{currency:"CNY",requestedDate:date,date,rate:"0.6",source:"frankfurter-v2"}});
+ const bill={...b,percentBps:splitPercentEvidence(b,{self:"70",[friend]:"30"})};
+ const original=wire(entry1,"expense",bill),raw=validateActivitySplitEntries([original],owner,activities);
+ const correction=wire(entry2,"correction",buildActivitySplitCorrection(raw[0],"edit",{...bill,actualCashMinor:12500},date,raw));
+ const entries=validateActivitySplitEntries([original,correction],owner,activities);
+ const e=effectiveActivitySplitEntries(entries)[0];
+ assert.equal(actualActivitySplitCashMinor(e),12500);
+ assert.equal(projectActivitySplitReadOnly(entries,date).cashDeltaMinor,-12500);
+ assert.equal(projectActivitySplitReadOnly(entries,date).personalMinor,8400);
+ assert.deepEqual(activitySplitPositions([e]).payments,activitySplitPositions([bill]).payments);
+ const reset=wire(entry3,"correction",buildActivitySplitCorrection(e,"edit",bill,date,entries));
+ assert.equal(projectActivitySplitReadOnly(validateActivitySplitEntries([original,correction,reset],owner,activities),date).cashDeltaMinor,-12000);
+ assert.throws(()=>verifyActivitySplitEntry(wire(entry1,"expense",{...bill,percentBps:{self:6000,[friend]:4000}}),owner,activities),/rounding/);
+ assert.equal(original.payload.actualCashMinor,undefined);
+});
+test("PR103 voided settlement exports safely in separate trash sheet",()=>{
+ const b=wire(entry1,"expense",split({})),p=wire(entry2,"settlement",{activityId,date,from:friend,to:"self",minor:3000,method:"BANK"});
+ const raw=validateActivitySplitEntries([b,p],owner,activities);
+ const c=wire(entry3,"correction",buildActivitySplitCorrection(raw[1],"void",null,date,raw));
+ const entries=validateActivitySplitEntries([b,p,c],owner,activities);
+ const {workbook,stats}=buildFinanceWorkbook({records:[],splitEntries:entries,includeRecycleBin:true,exportedOn:date});
+ assert.ok(workbook.Sheets["Activity Payment Trash"]);verifyFinanceWorkbook(workbook,stats);
+});

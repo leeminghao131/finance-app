@@ -2,7 +2,7 @@
 import {FINANCE_TEST_PROJECT_URL} from "./financeSupabaseTarget.js";
 import {loadEveryOwnedRow} from "./financeData.js";
 import {requireCalendarDate} from "./financeCalendar.js";
-import {calculateActivitySplit,splitMinorText,activitySplitPositions,activitySplitTotals} from "./financeActivitySplit.js";
+import {calculateActivitySplit,splitMinorText,activitySplitPositions,activitySplitTotals,actualActivitySplitCashMinor,verifySplitPercentEvidence} from "./financeActivitySplit.js";
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const canonical=x=>x===null||typeof x!=="object"?JSON.stringify(x):Array.isArray(x)?"["+x.map(canonical).join(",")+"]":"{"+Object.keys(x).sort().map(k=>JSON.stringify(k)+":"+canonical(x[k])).join(",")+"}";
 const same=(a,b)=>canonical(a)===canonical(b);
@@ -18,7 +18,10 @@ export function verifyActivitySplitEntry(row,ownerId,activities){
   if(!Array.isArray(p.shares)||!["equal","amount","percent","ratio"].includes(p.mode))throw Error("Invalid saved split shares");
   const quote=p.currency==="MYR"?null:{currency:p.currency,requestedDate:p.date,date:p.rateDate,rate:p.rate,source:p.rateSource};
   const rebuilt=calculateActivitySplit({...p,amount:splitMinorText(p.foreignMinor,p.foreignDigits),quote,participants:p.shares.map(x=>({id:x.id,name:x.name})),mode:"amount",values:Object.fromEntries(p.shares.map(x=>[x.id,splitMinorText(x.foreignMinor,p.foreignDigits)]))});
-  if(!same({...rebuilt,mode:p.mode},p))throw Error("Saved split money does not reconcile");
+  const {actualCashMinor:actual,percentBps:percent,...reference}=p;
+  if(!same({...rebuilt,mode:p.mode},reference))throw Error("Saved split money does not reconcile");
+  if(Object.hasOwn(p,"actualCashMinor"))actualActivitySplitCashMinor(p);
+  if(Object.hasOwn(p,"percentBps"))verifySplitPercentEvidence(p);
  }else if(row.kind==="correction"){
   if(Object.keys(p).length!==6||!["activityId","date","targetId","expectedVersion","action","replacement"].every(k=>Object.hasOwn(p,k))||!uuid.test(p.targetId)||!Number.isSafeInteger(p.expectedVersion)||p.expectedVersion<1||!["edit","void","restore"].includes(p.action))throw Error("Invalid saved split correction");
   if(p.action==="edit")verifyActivitySplitEntry({...row,kind:Array.isArray(p.replacement?.shares)?"expense":"settlement",payload:p.replacement},ownerId,activities);
@@ -50,7 +53,9 @@ export function effectiveActivitySplitEntries(entries){
   if(!prior||!["expense","settlement"].includes(prior.kind)||prior.activityId!==c.activityId||prior.version!==c.expectedVersion||Boolean(prior.voided)!==(c.action==="restore"))throw Error("Incomplete or conflicting split correction chain");
   if(c.action==="edit"&&((Array.isArray(c.replacement?.shares)?"expense":"settlement")!==prior.kind))throw Error("Correction kind mismatch");
   if(prior.kind==="expense"&&c.action==="edit"&&(c.replacement.currency!==prior.currency||(prior.currency!=="MYR"&&(c.replacement.date!==prior.date||c.replacement.rate!==prior.rate||c.replacement.rateDate!==prior.rateDate||c.replacement.rateSource!==prior.rateSource))))throw Error("Historical FX correction mismatch");
-  rows.set(prior.id,{...prior,...(c.action==="edit"?c.replacement:{}),version:prior.version+1,voided:c.action==="void",lastCorrectionId:c.id});
+  const next={...prior,...(c.action==="edit"?c.replacement:{}),version:prior.version+1,voided:c.action==="void",lastCorrectionId:c.id};
+  if(prior.kind==="expense"&&c.action==="edit")for(const key of ["actualCashMinor","percentBps"])if(!Object.hasOwn(c.replacement,key))delete next[key];
+  rows.set(prior.id,next);
  }
  return [...rows.values()];
 }
@@ -120,7 +125,7 @@ export function projectEffectiveActivitySplitReadOnly(active,asOfDate){
  // calculations that already include personalRows. Account balances should use raw
  // ordinary records + actual cash movements instead, never the friend-paid label.
  const adjustments=[];
- for(const s of bills)if(s.date<=asOfDate&&s.personalMinor!==s.cashMinor)adjustments.push({id:"activity-split-adjustment:"+s.id,date:s.date,sen:s.personalMinor-s.cashMinor,kind:"split-adjustment",method:s.method});
+ for(const s of bills){const cash=actualActivitySplitCashMinor(s);if(s.date<=asOfDate&&s.personalMinor!==cash)adjustments.push({id:"activity-split-adjustment:"+s.id,date:s.date,sen:s.personalMinor-cash,kind:"split-adjustment",method:s.method});}
  for(const s of settlements)if(s.date<=asOfDate&&(s.from==="self"||s.to==="self"))adjustments.push({id:"activity-split-settlement:"+s.id,date:s.date,sen:s.from==="self"?-s.minor:s.minor,kind:"split-settlement",method:s.method});
  return {personalRows,adjustments,...activitySplitTotals(bills,settlements,asOfDate)};
 }
@@ -216,13 +221,13 @@ export async function activitySplitPendingMatches(owner,entry,pending,cryptoProv
 export function activitySplitReviewRows(effective){
  return effective.filter(b=>b.kind==="expense"&&!b.voided).map(b=>({
   id:"activity-split:"+b.id,splitId:b.id,activityId:b.activityId,source:"activity-split",
-  type:"expense",amount:Math.max(b.personalMinor,b.cashMinor)/100,category:b.category,note:b.note,date:b.date,version:b.version,
+  type:"expense",amount:Math.max(b.personalMinor,actualActivitySplitCashMinor(b))/100,category:b.category,note:b.note,date:b.date,version:b.version,
   method:b.payerId==="self"?b.method:"Split · Friend paid",deleted_at:null
  })).filter(b=>b.amount>0);
 }
 export function activitySplitAccountHistory(effective,asOfDate){
  return effective.filter(e=>!e.voided&&e.date<=asOfDate).flatMap(e=>{
-  if(e.kind==="expense"&&e.cashMinor)return [{id:"split-cash:"+e.id,date:e.date,kind:"split-purchase",method:e.method,sen:-e.cashMinor,note:e.note||e.category}];
+  if(e.kind==="expense"&&actualActivitySplitCashMinor(e))return [{id:"split-cash:"+e.id,date:e.date,kind:"split-purchase",method:e.method,sen:-actualActivitySplitCashMinor(e),note:e.note||e.category}];
   if(e.kind==="settlement"&&(e.from==="self"||e.to==="self"))return [{id:"split-cash:"+e.id,date:e.date,kind:"split-settlement",method:e.method,sen:e.from==="self"?-e.minor:e.minor,note:"Split settlement"}];
   return [];
  });
