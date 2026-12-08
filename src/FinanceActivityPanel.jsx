@@ -24,14 +24,12 @@ export default function FinanceActivityPanel({
   // Open the SAME Activity Mode panel from the active-activity banner.
   // The banner is a launcher only; the existing pause/resume/save logic stays here.
   useEffect(()=>{
-    if(!activityOpenRequest)return;
-    if(!disabled){
-      returnFocusRef.current=activityStatusTriggerRef?.current||triggerRef.current;
-      if(openSplitRequest?.activityId)setSelectedId(openSplitRequest.activityId);
-      setOpen(true);
-    }
+    if(!activityOpenRequest||disabled)return;
+    returnFocusRef.current=activityStatusTriggerRef?.current||triggerRef.current;
+    if(openSplitRequest?.activityId)setSelectedId(openSplitRequest.activityId);
+    setOpen(true);
     onActivityOpenRequestHandled();
-  },[activityOpenRequest]);
+  },[activityOpenRequest,disabled,openSplitRequest?.activityId]);
   const active=activeActivity(activities);
   const visible=visibleActivities(activities);
   const selected=visible.find(a=>a.id===selectedId)||active||visible[0]||null;

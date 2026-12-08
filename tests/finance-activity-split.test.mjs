@@ -463,9 +463,12 @@ test("B05: earlier repayment suggestions exclude later expenses and repayments",
 });
 test("B06: recycle-bin deep link focuses matching voided bill rather than editing or auto-restoring",()=>{
  const ui=readFileSync(new URL("../src/FinanceActivitySplitHistory.jsx",import.meta.url),"utf8");
- assert.match(ui,/if\(b\?\.voided\)\{setEditing\(null\);setTrashTarget\(b.id\);\}/);
+ assert.match(ui,/if\(b\?\.voided\)\{setEditing\(null\);setTrashTarget\(\{id:b.id\}\);\}/);
  assert.match(ui,/trashTargetRef\.current\?\.scrollIntoView/);
- assert.match(ui,/ref=\{trashTarget===b.id\?trashTargetRef:null\}/);
+ const panel=readFileSync(new URL("../src/FinanceActivityPanel.jsx",import.meta.url),"utf8");
+ assert.match(panel,/if\(!activityOpenRequest\|\|disabled\)return/);
+ assert.match(panel,/\[activityOpenRequest,disabled,openSplitRequest\?\.activityId\]/);
+ assert.match(ui,/ref=\{trashTarget\?\.id===b.id\?trashTargetRef:null\}/);
 });
 test("B07/B10: capability probe distinguishes old server, temporary failure, and subsequent success",async()=>{
  const target=(await import("../src/financeSupabaseTarget.js")).FINANCE_TEST_PROJECT_URL;
