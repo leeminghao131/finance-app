@@ -177,3 +177,24 @@ export function activitySplitPositionsOnDate(bills,settlements,date){
  requireCalendarDate(date);
  return activitySplitPositions(bills.filter(b=>b.date<=date&&!b.voided),settlements.filter(p=>p.date<=date&&!p.voided));
 }
+
+// Historical rounded shares take precedence over a reconstructed slider for
+// unchanged allocation. An intentional allocation edit uses the new slider.
+export function calculateActivitySplitWithHistory(input,original=null,percentEvidence=false){
+ const candidate=calculateActivitySplit(input);
+ if(candidate.mode!=="percent")return candidate;
+ if(original?.mode==="percent"&&candidate.currency===original.currency&&candidate.foreignMinor===original.foreignMinor&&
+ candidate.shares.length===original.shares.length&&candidate.shares.every((p,i)=>p.id===original.shares[i].id)&&
+ original.shares.every(p=>input.values[p.id]===original.sliderValues[p.id])){
+  const exactBill=calculateActivitySplit({...input,mode:"amount",values:Object.fromEntries(original.shares.map(p=>[p.id,splitMinorText(p.foreignMinor,original.foreignDigits)]))});
+  const result={...exactBill,mode:"percent"};
+  if(original.percentBps){verifySplitPercentEvidence({...result,percentBps:original.percentBps});return {...result,percentBps:original.percentBps};}
+  return result;
+ }
+ return percentEvidence?{...candidate,percentBps:splitPercentEvidence(candidate,input.values)}:candidate;
+}
+export function percentEditHistory(bill){
+ if(bill.mode!=="percent")return null;
+ const sliderValues=bill.percentBps?Object.fromEntries(Object.entries(bill.percentBps).map(([id,n])=>[id,splitMinorText(n)])):percentFromSavedShares(bill.shares);
+ return {mode:bill.mode,currency:bill.currency,foreignMinor:bill.foreignMinor,foreignDigits:bill.foreignDigits,shares:bill.shares,sliderValues,...(bill.percentBps?{percentBps:bill.percentBps}:{})};
+}

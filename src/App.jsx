@@ -862,6 +862,7 @@ function FinanceVisualizerAppContent() {
   const pendingTransfersRef = useRef(new Set());
   const transferCreationPendingRef = useRef(false);
   const recordCreationPendingRef = useRef(false);
+  const [recordSaving,setRecordSaving]=useState(false);
   const pendingBillPaymentsRef = useRef(new Set());
   const reconciliationPendingRef = useRef(false);
   const activityPendingRef=useRef(false);
@@ -1504,7 +1505,7 @@ useEffect(() => {
       return false;
     }
     // This touches only an UNSAVED form. User must manually press Add Expense/Income.
-    if(splitPendingRef.current)return false;
+    if(splitPendingRef.current||recordCreationPendingRef.current)return false;
     if(splitForActivity&&!window.confirm(isChinese?"替换尚未保存的分账草稿？":"Replace the unsaved split draft?"))return false;
     setSplitForActivity(null);setSplitDraft(newActivitySplitDraft());
     setAmountEntryMode("rm");
@@ -1953,7 +1954,8 @@ const methodBalances = useMemo(() => withActivitySplitMethodBalances(withClaimMe
     for(const event of analysisCashAdjustments){
       if(event.date>localToday)continue;
       if(!out[event.date])out[event.date]={dateKey:event.date,day:chartLabel(event.date),income:0,expense:0};
-      out[event.date].claimDelta=(out[event.date].claimDelta||0)+event.sen/100;
+      const field=event.kind==="split-adjustment"||event.kind==="split-settlement"?"splitDelta":"claimDelta";
+      out[event.date][field]=(out[event.date][field]||0)+event.sen/100;
     }
     return Object.values(out).sort((a, b) => new Date(a.dateKey) - new Date(b.dateKey));
   }, [periodRecords, filterMode,analysisCashAdjustments,localToday]);
@@ -1976,7 +1978,7 @@ const methodBalances = useMemo(() => withActivitySplitMethodBalances(withClaimMe
     for (const event of analysisCashAdjustments) {
       if(!withinPeriod(event.date) || event.date>localToday)continue;
       if(!out[event.date])out[event.date]={dateKey:event.date,day:chartLabel(event.date),expense:0,dailyBalance:0};
-      // Claim cash movement changes the actual balance line only.
+      // Claim and split cash adjustments change the actual balance line only.
       // Spending Trend, expense ratio and personal Income/Expense do not change.
       out[event.date].dailyBalance += event.sen/100;
     }
@@ -2206,7 +2208,7 @@ async function resolvePendingActivityExpense(){
 async function resolvePendingActivityExpenseLocked(owner){
  if(!atomicExpenseEnabled||!activityReady()||recordCreationPendingRef.current||splitPendingRef.current)return;
  if(!window.confirm(isChinese?"核对未确认的活动支出：未保存则取消原请求，已保存则保留原交易。继续？":"Check the pending Activity Expense: cancel only if uncommitted, retain if committed. Continue?"))return;
- recordCreationPendingRef.current=true;
+ recordCreationPendingRef.current=true;setRecordSaving(true);
  try{
   const marker=readAtomicActivityExpense(owner,localStorage);
   if(!marker){setSyncStatus("No pending Activity Expense.");return;}
@@ -2230,13 +2232,14 @@ async function resolvePendingActivityExpenseLocked(owner){
    setSyncStatus("Original Activity Expense acknowledged. No new record created.");
   }else setSyncStatus("Activity Expense committed; full cloud verification required.");
  }catch(error){if(liveUserIdRef.current===owner)localizedFinanceAlert(error.message||String(error));}
- finally{recordCreationPendingRef.current=false;}
+ finally{recordCreationPendingRef.current=false;setRecordSaving(false);}
 }
 async function addRecord(e) {
   e.preventDefault();
   if (!user) return localizedFinanceAlert("Please sign in first.");
   if (recordCreationPendingRef.current) return;
   recordCreationPendingRef.current = true;
+  if(typeof setRecordSaving==="function")setRecordSaving(true);
   try {
     let amount,fxMeta=null;
     try{
@@ -2342,6 +2345,7 @@ async function addRecord(e) {
     }
   } finally {
     recordCreationPendingRef.current = false;
+    if(typeof setRecordSaving==="function")setRecordSaving(false);
   }
 }
   async function addTransfer(event) {
@@ -2515,6 +2519,7 @@ async function addRecord(e) {
   }
 
   function fillCalculation() {
+    if(recordCreationPendingRef.current)return false;
     try {
       const total = calculate(calculationText);
       setCalculationResult(total);
@@ -2876,10 +2881,12 @@ return (
         <nav className="mh-dashboard-quick-actions hidden items-center gap-2 rounded-2xl border border-slate-200 bg-white px-3 py-2 shadow-sm md:flex"
           aria-label={isChinese ? "仪表板快捷导航" : "Dashboard quick navigation"}>
           <button type="button" onClick={() => {
+            if(recordCreationPendingRef.current||splitPendingRef.current)return;
             setForm(previous => ({ ...previous, type: "expense" }));
             document.getElementById("mh-stage2-add-record-form")?.scrollIntoView({ behavior: "smooth", block: "start" });
           }} className="rounded-xl bg-red-600 px-4 py-2 text-sm font-semibold text-white hover:bg-red-700">{isChinese ? "＋ 新增支出" : "＋ Add Expense"}</button>
           <button type="button" onClick={() => {
+            if(recordCreationPendingRef.current||splitPendingRef.current)return;
             if(splitMode){localizedFinanceAlert(isChinese?"请先保存或取消分账草稿。":"Save or cancel the split draft first.");return;}
             setForm(previous => ({ ...previous, type: "income" }));
             document.getElementById("mh-stage2-add-record-form")?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -3015,7 +3022,8 @@ return (
                 : (isChinese?"收入不计入活动消费 · 点击管理":"Income excluded from activity spending · Tap to manage")}</span>
               <span className="ml-auto shrink-0" aria-hidden="true">↗</span>
             </button>}
-            <form id="mh-stage2-add-record-form" onSubmit={splitMode?submitActivitySplit:addRecord} className="mh-add-form mt-5 space-y-4 scroll-mt-24">
+            {recordSaving&&<p role="status" aria-live="polite" className="mt-2 text-xs font-semibold text-slate-600">{isChinese?"正在保存，请勿重复输入…":"Saving record… Please wait before entering the next one."}</p>}
+            <form id="mh-stage2-add-record-form" inert={recordSaving} aria-busy={recordSaving} onSubmit={splitMode?submitActivitySplit:addRecord} className="mh-add-form mt-5 space-y-4 scroll-mt-24">
               <div className="mh-entry-type grid grid-cols-2 gap-3 rounded-2xl bg-slate-100 p-1"><button
   type="button"
   disabled={splitBusy} onClick={() => setForm((p) => ({ ...p, type: "expense" }))}
@@ -3391,6 +3399,7 @@ return (
                 <div className="mt-4 rounded-2xl bg-slate-50 p-3 ring-1 ring-slate-200">
                   <div className="mb-2 flex flex-wrap justify-between gap-2">
                     <p className="text-sm font-bold text-slate-700">Method Ratio</p>
+                    {isTestEnvironment&&splitProjection.personalRows.length>0&&<p className="text-xs text-slate-500">{isChinese?"按个人支出份额统计，包含朋友代付；非实际账户扣款。":"Personal expense shares, including friend-paid expenses; not actual account debits."}</p>}
                     
                   </div>
                   <div className="mt-3 min-w-0">

@@ -33,7 +33,7 @@ export default function FinanceExcelExportPanel({
       const suffix=scope==="all"?"all":month;
       XLSX.writeFile(workbook,"MH_Finance_Export_"+suffix+"_"+localDateMY()+".xlsx");
       setMessage("Export checked: "+stats.records+" finance records, "+stats.transfers+
-        " transfers, "+stats.claims+" claims, "+stats.claimRepayments+" repayments, "+stats.monthlyBudgets+" budget snapshots; amounts verified.");
+        " transfers, "+stats.claims+" claims, "+stats.claimRepayments+" repayments, "+stats.monthlyBudgets+" budget snapshots"+(stats.splitBills||stats.splitPayments?", "+stats.splitBills+" split bills, "+stats.splitPayments+" split repayments":"")+"; amounts verified.");
     }catch(e){setMessage("Export failed: "+e.message);}
     finally{setBusy(false);}
   }

@@ -1,5 +1,6 @@
 import React,{useEffect,useMemo,useRef,useState} from "react";
 import FinanceActivitySplitHistory from "./FinanceActivitySplitHistory.jsx";
+import {downloadActivityWorkbook} from "./financeActivityExcel.js";
 import FinanceOverlay from "./FinanceOverlay.jsx";
 import {activitySummary,activityRecords,activeActivity,visibleActivities,canRestoreActivity,activityRecoveryDeadline} from "./financeActivity.js";
 import {useFinanceLanguage} from "./FinanceLanguageLayer.jsx";
@@ -91,6 +92,14 @@ export default function FinanceActivityPanel({
     if(!await onUnlink(link))throw Error(t("解除关联未确认，请刷新后重试。","Unlink not confirmed; refresh."));
   });
   const linked=selected?activityRecords(personalRecords,personalLinks,selected.id):[];
+  const exportActivity=()=>{
+    if(!selected||disabled||busy||splitBusy||pendingRef.current)return;
+    setError("");setSuccess("");
+    try{
+      const result=downloadActivityWorkbook({activity:selected,records,links,splitEntries,language});
+      setSuccess(t("活动 Excel 已核对并导出：","Activity Excel verified and exported: ")+result.sheets+t(" 个工作表。"," worksheets."));
+    }catch(e){setError(t("活动导出失败：","Activity export failed: ")+(e.message||String(e)));}
+  };
   return <>
     <button type="button" disabled={disabled} ref={triggerRef} aria-haspopup="dialog"
       aria-expanded={open} onClick={()=>{returnFocusRef.current=triggerRef.current;setOpen(true);}}
@@ -151,6 +160,7 @@ export default function FinanceActivityPanel({
               <div className="flex flex-wrap gap-2">
                 {selected.status==="active"&&<button disabled={busy} type="button" onClick={()=>status("paused")} className={button}>{busyAction==="paused"?t("暂停中…","Pausing…"):t("暂停","Pause")}</button>}
                 {selected.status==="paused"&&<button disabled={busy||!!active} type="button" onClick={()=>status("active")} className={button}>{busyAction==="active"?t("继续中…","Resuming…"):t("继续","Resume")}</button>}
+                <button type="button" disabled={busy||disabled||splitBusy} onClick={exportActivity} className={button}>{t("导出此活动 Excel","Export Activity Excel")}</button>
                 {!splitEnabled&&selected.status!=="finished"&&<button disabled={busy} type="button" onClick={()=>status("finished")} className={button}>{busyAction==="finished"?t("结束中…","Finishing…"):t("结束","Finish")}</button>}
                 {splitEnabled&&<button type="button" disabled={busy||disabled||splitBusy} onClick={()=>trashActivity(selected,true)} className={button+" text-red-700"}>{t("删除活动","Delete Activity")}</button>}
                 <button type="button" disabled={busy} onClick={()=>{

@@ -120,7 +120,7 @@ export default function FinanceReviewInbox({
         <div className="flex flex-wrap justify-between gap-2">
           <div className="min-w-0">
             <b className="break-words" data-i18n-ignore>{c.record.category} · {money(c.record.amount)}</b>
-            <p className="mt-1 text-xs text-slate-500">{c.record.date} · {c.record.method} · {c.record.source==="activity-split"?t("分账（个人份额或付款参考 RM 中较大者）","Split (larger of personal share or reference MYR paid)"):""}
+            <p className="mt-1 text-xs text-slate-500">{c.record.date} · {c.record.method} · {c.record.source==="activity-split"?t("分账（个人份额与账户扣款中较大者；未确认外币使用参考金额）","Split (larger of personal share or account debit; unconfirmed FX uses reference amount)"):""}
               <span data-i18n-ignore> {c.record.note||"—"}</span></p>
           </div>
           <span className={"rounded-full px-2.5 py-1 text-xs font-semibold "+(c.confirmed?"bg-emerald-50 text-emerald-700":"bg-amber-50 text-amber-800")}>

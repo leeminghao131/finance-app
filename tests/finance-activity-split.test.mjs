@@ -481,3 +481,89 @@ test("B07/B10: capability probe distinguishes old server, temporary failure, and
  assert.match(app,/protocol==="unknown"\|\|splitSafetyEnabled&&protocol!=="ready"/);
  assert.match(app,/window.addEventListener\("online",refresh\)/);
 });
+
+import {buildActivityWorkbook} from "../src/financeActivityExcel.js";
+test("Activity-only Excel roundtrip exports personal spending, original FX, repayment and net settlement without unrelated data",()=>{
+ const activity={...activities[0],title:"四川旅游",startedOn:date,budget:500};
+ const otherActivityId="00000000-0000-4000-8000-000000000041";
+ const a=wire(entry1,"expense",split({amount:"200",note:"火锅"}));
+ const b=wire(entry2,"expense",split({currency:"CNY",amount:"300",note:"酒店",payerId:friend,method:null,quote:{currency:"CNY",requestedDate:date,date,rate:"0.62",source:"frankfurter-v2"}}));
+ const c=wire(entry3,"settlement",{activityId,date,from:friend,to:"self",minor:500,method:"BANK"});
+ const entries=validateActivitySplitEntries([a,b,c],owner,activities);
+ const otherEntry={...entries[0],id:"00000000-0000-4000-8000-000000000042",activityId:otherActivityId,note:"OTHER-ACTIVITY-SECRET",shares:[entries[0].shares[0],{...entries[0].shares[1],name:"OTHER-FRIEND-SECRET"}]};
+ const records=[{id:1,type:"expense",amount:10,date,category:"饮食",method:"BANK",note:"普通消费"},{id:2,type:"expense",amount:999,date,category:"Private",method:"CASH",note:"PRIVATE-EXPENSE"},{id:3,type:"income",amount:5000,date,category:"Salary",method:"BANK",note:"PRIVATE-SALARY"},{id:4,type:"expense",amount:123,date,category:"Private",method:"CASH",note:"OTHER-LINKED-EXPENSE"}];
+ const links=[{recordId:"1",activityId,removedAt:null},{recordId:"4",activityId:otherActivityId,removedAt:null}];
+ const original=structuredClone({records,links,entries});
+ const {bytes,stats}=buildActivityWorkbook({activity,records,links,splitEntries:[...entries,otherEntry],exportedOn:date});
+ const wb=XLSX.read(bytes,{type:"array"});
+ assert.equal(stats.sheets,9);assert.equal(stats.ordinary,1);assert.equal(stats.bills,2);assert.equal(stats.payments,1);
+ assert.equal(stats.personalExpense,203);
+ const rows=name=>XLSX.utils.sheet_to_json(wb.Sheets[name],{header:1,raw:true,defval:""});
+ const summary=Object.fromEntries(rows("Activity Summary").slice(1));
+ assert.equal(summary["Total personal expenses RM"],203);
+ assert.equal(summary["Shared bills total RM"],386);
+ assert.equal(summary["Actual cash change RM (through export date)"],-205);
+ assert.equal(summary["Remaining personal budget RM"],297);
+ assert.equal(rows("Personal Expenses").length,4);
+ assert.equal(rows("Split Bills")[2][6],"CNY");assert.equal(rows("Split Bills")[2][7],"300.00");
+ assert.equal(rows("Split Shares").length,5);
+ assert.deepEqual(rows("Net Settlement").slice(1),[["Friend","Me",2]]);
+ const serialized=JSON.stringify(wb.SheetNames.map(rows));
+ for(const secret of ["PRIVATE-EXPENSE","PRIVATE-SALARY","OTHER-LINKED-EXPENSE","OTHER-ACTIVITY-SECRET","OTHER-FRIEND-SECRET"])assert.ok(!serialized.includes(secret));
+ assert.deepEqual({records,links,entries},original);
+ const zh=buildActivityWorkbook({activity,records,links,splitEntries:entries,exportedOn:date,language:"zh"});
+ assert.ok(XLSX.read(zh.bytes,{type:"array"}).Sheets["最终结算"]);
+});
+test("Activity Excel can export an empty activity and excludes voided bills while retaining actual repayments",()=>{
+ const activity={...activities[0],title:"Empty",startedOn:date,budget:null};
+ const empty=buildActivityWorkbook({activity,records:[],links:[],exportedOn:date});
+ assert.equal(empty.stats.personalExpense,0);assert.equal(empty.stats.bills,0);
+ const raw=[wire(entry1,"expense",split({})),wire(entry2,"settlement",{activityId,date,from:friend,to:"self",minor:10000,method:"BANK"})];
+ const entries=validateActivitySplitEntries(raw,owner,activities);
+ const corrected=validateActivitySplitEntries([...raw,wire(entry3,"correction",buildActivitySplitCorrection(entries[0],"void",null,date,entries))],owner,activities);
+ const result=buildActivityWorkbook({activity,records:[],links:[],splitEntries:corrected,exportedOn:date});
+ const wb=XLSX.read(result.bytes,{type:"array"});
+ assert.equal(result.stats.bills,0);assert.equal(result.stats.payments,1);assert.equal(result.stats.personalExpense,0);
+ assert.deepEqual(XLSX.utils.sheet_to_json(wb.Sheets["Net Settlement"],{header:1}).slice(1),[["Me","Friend",100]]);
+ assert.throws(()=>buildActivityWorkbook({activity:{...activity,deletedAt:date},records:[],links:[],exportedOn:date}),/visible Activity/);
+});
+
+test("C07: Activity Excel actual confirmed bank debit agrees with summary, keeps reference and excludes voided repayments",()=>{
+ const b=split({currency:"CNY",amount:"200",quote:{currency:"CNY",requestedDate:date,date,rate:"0.6",source:"frankfurter-v2"}});
+ const original=wire(entry1,"expense",b);
+ const p=wire(entry2,"settlement",{activityId,date,from:friend,to:"self",minor:1000,method:"BANK"});
+ const raw=validateActivitySplitEntries([original,p],owner,activities);
+ const edit=wire(entry3,"correction",buildActivitySplitCorrection(raw[0],"edit",{...b,actualCashMinor:12500},date,raw));
+ const voided=wire("00000000-0000-4000-8000-000000000014","correction",buildActivitySplitCorrection(raw[1],"void",null,date,raw));
+ const entries=validateActivitySplitEntries([original,p,edit,voided],owner,activities);
+ const activity={...activities[0],startedOn:date,budget:500};
+ const {bytes,stats}=buildActivityWorkbook({activity,records:[],links:[],splitEntries:entries,exportedOn:date});
+ const wb=XLSX.read(bytes,{type:"array"}),rows=name=>XLSX.utils.sheet_to_json(wb.Sheets[name],{header:1,raw:true,defval:""});
+ assert.equal(stats.payments,0);assert.equal(stats.personalExpense,60);
+ assert.equal(Object.fromEntries(rows("Activity Summary").slice(1))["Actual cash change RM (through export date)"],-125);
+ assert.equal(rows("Split Bills")[1][13],125);assert.equal(rows("Split Bills")[1][15],120);assert.equal(rows("Split Bills")[1][16],"Yes");
+});
+
+import {calculateActivitySplitWithHistory,percentEditHistory} from "../src/financeActivitySplit.js";
+test("C04: old rounded percentages show slider without changing exact historical shares",()=>{
+ const input={activityId,date,currency:"MYR",amount:"1000.03",category:"Food",note:"original",payerId:"self",method:"BANK",participants:[{id:"self",name:"Me"},{id:friend,name:"Friend"},{id:other,name:"Other"}],mode:"amount",values:{self:"333.34",[friend]:"333.34",[other]:"333.35"}};
+ const bill={...calculateActivitySplit(input),mode:"percent"},history=percentEditHistory(bill);
+ const draft={...input,mode:"percent",values:history.sliderValues,note:"updated"};
+ const original=calculateActivitySplitWithHistory(draft,history,true);
+ assert.deepEqual(original.shares,bill.shares);assert.equal(original.mode,"percent");assert.equal(original.percentBps,undefined);
+ const changed=calculateActivitySplitWithHistory({...draft,values:{self:"50",[friend]:"30",[other]:"20"}},null,true);
+ assert.equal(changed.percentBps.self,5000);assert.notDeepEqual(changed.shares,bill.shares);
+ const newBill=calculateActivitySplitWithHistory({...draft,values:{self:"50",[friend]:"30",[other]:"20"}},null,true);
+ const next=calculateActivitySplitWithHistory({...draft,values:percentEditHistory(newBill).sliderValues},percentEditHistory(newBill),true);
+ assert.deepEqual(next.percentBps,newBill.percentBps);
+});
+test("C03/C05/C06/C08: save state and display routes remain separate from money writers",()=>{
+ const read=p=>readFileSync(new URL("../src/"+p,import.meta.url),"utf8");
+ const app=read("App.jsx"),heat=read("FinanceHeatmapDayDetails.jsx"),trend=read("FinanceExpandedTrendOverlay.jsx");
+ assert.match(app,/inert=\{recordSaving\} aria-busy=\{recordSaving\}/);
+ assert.match(app,/if\(splitPendingRef.current\|\|recordCreationPendingRef.current\)return false/);
+ assert.match(app,/event.kind==="split-adjustment"\|\|event.kind==="split-settlement"\?"splitDelta":"claimDelta"/);
+ assert.match(trend,/Split cash adjustment/);assert.match(heat,/item.personalSen-item.actualDebitSen/);
+ assert.match(read("FinanceExcelExportPanel.jsx"),/stats.splitBills\+" split bills/);
+ assert.match(read("FinanceActivityPanel.jsx"),/!splitEnabled&&selected.status!=="finished"/);
+});
