@@ -8,7 +8,7 @@ const money=n=>new Intl.NumberFormat("en-MY",{style:"currency",currency:"MYR"}).
 const input="w-full min-w-0 rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm";
 const button="min-h-12 min-w-16 touch-manipulation rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-bold active:scale-[.98] disabled:opacity-40";
 export default function FinanceActivityPanel({
-  activities=[],links=[],records=[],personalRecords=records,personalLinks=links,splitEntries=[],splitEnabled=false,splitBusy=false,splitMethods=[],splitCategories=[],onSaveSplit,onCreate,onUpdate,onLink,onUnlink,onTrash,
+  activities=[],links=[],records=[],personalRecords=records,personalLinks=links,splitEntries=[],splitEnabled=false,splitSafetyEnabled=false,splitBusy=false,splitMethods=[],splitCategories=[],onSaveSplit,onCreate,onUpdate,onLink,onUnlink,onTrash,
   disabled=false,dockButton=false,
   activityOpenRequest=0,openSplitRequest=null,onOpenSplitHandled=()=>{},activityStatusTriggerRef=null,onActivityOpenRequestHandled=()=>{},
 }){
@@ -190,7 +190,7 @@ export default function FinanceActivityPanel({
                 </div>
               </div>
             </div>
-            {splitEnabled&&<FinanceActivitySplitHistory key={selected.id} activity={selected} entries={splitEntries} methods={splitMethods} categories={splitCategories} openSplitRequest={openSplitRequest} onOpenSplitHandled={onOpenSplitHandled} onSave={onSaveSplit} disabled={busy||disabled||splitBusy}/>}
+            {splitEnabled&&<FinanceActivitySplitHistory key={selected.id} activity={selected} entries={splitEntries} methods={splitMethods} categories={splitCategories} openSplitRequest={openSplitRequest} onOpenSplitHandled={onOpenSplitHandled} onSave={onSaveSplit} safetyEnabled={splitSafetyEnabled} disabled={busy||disabled||splitBusy}/>}
             <details className="rounded-xl border p-3">
               <summary className="cursor-pointer text-sm font-bold">{t("活动支出记录","Activity Expenses")} ({linked.length})</summary>
               <div className="mt-3 max-h-52 space-y-1 overflow-y-auto">

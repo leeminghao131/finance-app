@@ -21,7 +21,7 @@ export function verifyActivitySplitEntry(row,ownerId,activities){
   if(!same({...rebuilt,mode:p.mode},p))throw Error("Saved split money does not reconcile");
  }else if(row.kind==="correction"){
   if(Object.keys(p).length!==6||!["activityId","date","targetId","expectedVersion","action","replacement"].every(k=>Object.hasOwn(p,k))||!uuid.test(p.targetId)||!Number.isSafeInteger(p.expectedVersion)||p.expectedVersion<1||!["edit","void","restore"].includes(p.action))throw Error("Invalid saved split correction");
-  if(p.action==="edit")verifyActivitySplitEntry({...row,kind:"expense",payload:p.replacement},ownerId,activities);
+  if(p.action==="edit")verifyActivitySplitEntry({...row,kind:Array.isArray(p.replacement?.shares)?"expense":"settlement",payload:p.replacement},ownerId,activities);
   else if(p.replacement!==null)throw Error("Unexpected saved replacement");
  }else{
   if(Object.keys(p).length!==6||!["activityId","date","from","to","minor","method"].every(k=>Object.hasOwn(p,k))||!party(p.from)||!party(p.to)||p.from===p.to||!validMinor(p.minor)||((p.from==="self"||p.to==="self")?!validText(p.method,120):p.method!==null))throw Error("Invalid saved settlement");
@@ -35,7 +35,7 @@ export function validateActivitySplitEntries(rows,ownerId,activities){
  const effective=activeActivitySplitEntries(entries);
  for(const a of activities){
   const bills=effective.filter(e=>e.activityId===a.id&&e.kind==="expense"),payments=effective.filter(e=>e.activityId===a.id&&e.kind==="settlement");
-  const known=new Set(entries.filter(e=>e.activityId===a.id).flatMap(e=>e.kind==="expense"?e.shares.map(p=>p.id):e.kind==="correction"&&e.replacement?e.replacement.shares.map(p=>p.id):[]));
+  const known=new Set(entries.filter(e=>e.activityId===a.id).flatMap(e=>e.kind==="expense"?e.shares.map(p=>p.id):e.kind==="correction"&&Array.isArray(e.replacement?.shares)?e.replacement.shares.map(p=>p.id):[]));
   if(payments.some(p=>!known.has(p.from)||!known.has(p.to)))throw Error("Unknown settlement participant");
   activitySplitPositions(bills,payments);
  }
@@ -47,8 +47,9 @@ export function effectiveActivitySplitEntries(entries){
  const changes=entries.filter(e=>e.kind==="correction").slice().sort((a,b)=>a.expectedVersion-b.expectedVersion);
  for(const c of changes){
   const prior=rows.get(c.targetId);
-  if(!prior||prior.kind!=="expense"||prior.activityId!==c.activityId||prior.version!==c.expectedVersion||Boolean(prior.voided)!==(c.action==="restore"))throw Error("Incomplete or conflicting split correction chain");
-  if(c.action==="edit"&&(c.replacement.currency!==prior.currency||(prior.currency!=="MYR"&&(c.replacement.date!==prior.date||c.replacement.rate!==prior.rate||c.replacement.rateDate!==prior.rateDate||c.replacement.rateSource!==prior.rateSource))))throw Error("Historical FX correction mismatch");
+  if(!prior||!["expense","settlement"].includes(prior.kind)||prior.activityId!==c.activityId||prior.version!==c.expectedVersion||Boolean(prior.voided)!==(c.action==="restore"))throw Error("Incomplete or conflicting split correction chain");
+  if(c.action==="edit"&&((Array.isArray(c.replacement?.shares)?"expense":"settlement")!==prior.kind))throw Error("Correction kind mismatch");
+  if(prior.kind==="expense"&&c.action==="edit"&&(c.replacement.currency!==prior.currency||(prior.currency!=="MYR"&&(c.replacement.date!==prior.date||c.replacement.rate!==prior.rate||c.replacement.rateDate!==prior.rateDate||c.replacement.rateSource!==prior.rateSource))))throw Error("Historical FX correction mismatch");
   rows.set(prior.id,{...prior,...(c.action==="edit"?c.replacement:{}),version:prior.version+1,voided:c.action==="void",lastCorrectionId:c.id});
  }
  return [...rows.values()];
@@ -57,7 +58,7 @@ export function activeActivitySplitEntries(entries){
  return effectiveActivitySplitEntries(entries).filter(e=>!e.voided);
 }
 export function canCorrectActivitySplit(entry,entries){
- if(entry.kind!=="expense")return false;
+ if(!["expense","settlement"].includes(entry.kind))return false;
  return true;
 }
 export function buildActivitySplitCorrection(entry,action,replacement,date,entries){
@@ -66,8 +67,8 @@ export function buildActivitySplitCorrection(entry,action,replacement,date,entri
  if(!current||current.version!==entry.version||!canCorrectActivitySplit(current,entries))throw Error("Split changed; reopen and review");
  if(!["edit","void","restore"].includes(action)||Boolean(current.voided)!==(action==="restore"))throw Error("Invalid split correction state");
  if(action==="edit"){
-  if(!replacement||replacement.activityId!==current.activityId||replacement.currency!==current.currency||!canCorrectActivitySplit({...current,date:replacement.date},entries))throw Error("Replacement affects an earlier settlement or currency");
-  if(current.currency!=="MYR"&&(replacement.date!==current.date||replacement.rate!==current.rate||replacement.rateDate!==current.rateDate||replacement.rateSource!==current.rateSource))throw Error("Retain original FX quote");
+  if(!replacement||replacement.activityId!==current.activityId||(Array.isArray(replacement.shares)?"expense":"settlement")!==current.kind||replacement.currency!==current.currency||!canCorrectActivitySplit({...current,date:replacement.date},entries))throw Error("Replacement affects an earlier settlement or currency");
+  if(current.kind==="expense"&&current.currency!=="MYR"&&(replacement.date!==current.date||replacement.rate!==current.rate||replacement.rateDate!==current.rateDate||replacement.rateSource!==current.rateSource))throw Error("Retain original FX quote");
  }else if(replacement!==null)throw Error("Unexpected replacement");
  return {activityId:current.activityId,date,targetId:current.id,expectedVersion:current.version,action,replacement};
 }
@@ -86,10 +87,11 @@ export async function fetchActivitySplitEntriesTest(client,ownerId,activities,on
  await verifyOwner(client,ownerId);
  return validateActivitySplitEntries(rows,ownerId,activities);
 }
-export async function saveActivitySplitEntryTest(client,{ownerId,activities,id,kind,payload}){
+export async function saveActivitySplitEntryTest(client,{ownerId,activities,id,kind,payload,confirmedMatches=null}){
  if(!uuid.test(id)||!["expense","settlement","correction"].includes(kind))throw Error("Stable split request ID required");
  const token=await verifyOwner(client,ownerId);
- const request=client.rpc("finance_activity_split_save",{p_id:id,p_kind:kind,p_payload:payload});
+ const args={p_id:id,p_kind:kind,p_payload:payload};
+ const request=confirmedMatches===null?client.rpc("finance_activity_split_save",args):client.rpc("finance_activity_split_save_confirmed",{...args,p_matches:confirmedMatches});
  if(typeof request?.setHeader!=="function")throw Error("Cannot bind original split login");
  const {data,error}=await request.setHeader("Authorization","Bearer "+token);
  if(error)throw error;
@@ -224,4 +226,23 @@ export function activitySplitAccountHistory(effective,asOfDate){
   if(e.kind==="settlement"&&(e.from==="self"||e.to==="self"))return [{id:"split-cash:"+e.id,date:e.date,kind:"split-settlement",method:e.method,sen:e.from==="self"?-e.minor:e.minor,note:"Split settlement"}];
   return [];
  });
+}
+
+export function activitySplitDuplicateConflict(error){
+ if(error?.code!=="P0001"||error.message!=="Possible duplicate split or repayment; confirm current matching entries")return null;
+ try{
+  const rows=JSON.parse(error.details);
+  if(!Array.isArray(rows)||!rows.length||rows.length>5000||rows.some(r=>Object.keys(r).length!==2||!uuid.test(r.id)||!Number.isSafeInteger(r.version)||r.version<1)||new Set(rows.map(r=>r.id)).size!==rows.length)return null;
+  return rows;
+ }catch{return null;}
+}
+export async function checkActivitySplitSafetyCapability(client,ownerId){
+ try{
+  const token=await verifyOwner(client,ownerId);
+  const req=client.rpc("finance_split_safety_capability",{p_owner:ownerId});
+  if(typeof req?.setHeader!=="function")return false;
+  const r=await req.setHeader("Authorization","Bearer "+token);
+  if(r.error||r.data!==true)return false;
+  await verifyOwner(client,ownerId);return true;
+ }catch{return false;}
 }

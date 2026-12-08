@@ -21,7 +21,7 @@ import FinanceInsightsDock from "./FinanceInsightsDock.jsx";
 import {claimCashMovements,claimCashSenUntil,claimSummary,withClaimMethodBalances} from "./financeClaims.js";
 import {createFinanceClaim,createFinanceClaimRepayment,submitFinanceClaim,cancelFinanceClaim,voidFinanceClaimRepayment} from "./financeClaimService.js";
 import FinanceActivitySplitFields,{newActivitySplitDraft,previewActivitySplitForm} from "./FinanceActivitySplitFields.jsx";
-import {activityAnalysisScope,effectiveActivitySplitEntries,activeActivitySplitEntries,projectActivitySplitReadOnly,withActivitySplitMethodBalances,activitySplitPersonalRecords,activitySplitPersonalLinks,saveActivitySplitEntryTest,prepareActivitySplitRequest,confirmActivitySplitRequest,readPendingActivitySplit,durableActivitySplitStorage,activitySplitPendingMatches,matchingActivitySplitEntries,fetchActivitySplitEntriesTest,activitySplitReviewRows,activitySplitAccountHistory,projectEffectiveActivitySplitReadOnly} from "./financeActivitySplitService.js";
+import {activityAnalysisScope,effectiveActivitySplitEntries,activeActivitySplitEntries,projectActivitySplitReadOnly,withActivitySplitMethodBalances,activitySplitPersonalRecords,activitySplitPersonalLinks,saveActivitySplitEntryTest,prepareActivitySplitRequest,confirmActivitySplitRequest,readPendingActivitySplit,durableActivitySplitStorage,activitySplitPendingMatches,matchingActivitySplitEntries,fetchActivitySplitEntriesTest,activitySplitReviewRows,activitySplitAccountHistory,projectEffectiveActivitySplitReadOnly,checkActivitySplitSafetyCapability,activitySplitDuplicateConflict} from "./financeActivitySplitService.js";
 import {activeActivity,activityOfRecord,visibleActivities} from "./financeActivity.js";
 import {setFinanceActivityDeletedTest,createFinanceActivity,updateFinanceActivity,linkFinanceExpense,unlinkFinanceExpense,currentActiveActivity} from "./financeActivityService.js";
 import FinanceStage2Hub from "./FinanceStage2Hub.jsx";
@@ -805,6 +805,9 @@ function FinanceVisualizerAppContent() {
   const [splitForActivity,setSplitForActivity]=useState(null);
   const [splitDraft,setSplitDraft]=useState(newActivitySplitDraft);
   const [splitBusy,setSplitBusy]=useState(false);
+  const [splitSafetyOwner,setSplitSafetyOwner]=useState(null);
+  const splitSafetyEnabled=isTestEnvironment&&!!user?.id&&splitSafetyOwner===user.id;
+  useEffect(()=>{let active=true;setSplitSafetyOwner(null);if(isTestEnvironment&&user?.id&&supabase)checkActivitySplitSafetyCapability(supabase,user.id).then(ok=>{if(active&&ok)setSplitSafetyOwner(user.id);});return()=>{active=false;};},[isTestEnvironment,user?.id]);
   const splitPendingRef=useRef(false);
   const [claims,setClaims]=useState([]);
   const [claimRepayments,setClaimRepayments]=useState([]);
@@ -2089,13 +2092,21 @@ async function saveSplitCommand(kind,payload){
       storage=durableActivitySplitStorage(owner,localStorage,sessionStorage);
       // Check current cloud entries, not just the cached screen. This is a
       // warning, not an atomic cross-device uniqueness constraint.
-      if((kind==="expense"||kind==="settlement")&&!readPendingActivitySplit(owner,storage)){
+      if(!splitSafetyEnabled&&(kind==="expense"||kind==="settlement")&&!readPendingActivitySplit(owner,storage)){
         const latest=await fetchActivitySplitEntriesTest(supabase,owner,activities);
         if(liveUserIdRef.current!==owner)throw Error("Account changed");
         if(matchingActivitySplitEntries(latest,kind,payload).length&&!window.confirm(isChinese?"云端已有相同分账或还款。确认这是另一笔实际发生的交易？":"An identical split or repayment already exists in the cloud. Confirm this is a separate real transaction?"))throw Error("Possible duplicate: nothing saved.");
       }
       id=await prepareActivitySplitRequest(owner,kind,payload,storage,crypto);
-      const saved=await saveActivitySplitEntryTest(supabase,{ownerId:owner,activities,id,kind,payload});
+      const command={ownerId:owner,activities,id,kind,payload};
+      let saved;
+      try{saved=await saveActivitySplitEntryTest(supabase,command);}
+      catch(error){
+        const matches=splitSafetyEnabled?activitySplitDuplicateConflict(error):null;
+        if(!matches||liveUserIdRef.current!==owner)throw error;
+        if(!window.confirm(isChinese?`云端已有 ${matches.length} 笔相同记录。确认这是另一笔实际发生的交易？`:`${matches.length} identical cloud record(s) found. Confirm this is a separate real transaction?`))throw error;
+        saved=await saveActivitySplitEntryTest(supabase,{...command,confirmedMatches:matches});
+      }
       if(liveUserIdRef.current!==owner)throw Error("Account changed");
       markLedgerWriteConfirmed();
       const refreshed=await loadCloudData({background:true});
@@ -3527,7 +3538,7 @@ categoryOptionsFor={categoryOptionsFor}
             setImportOpen(kind==="import");setExportOpen(kind==="export");
           }}
           activities={activities} activityLinks={activityLinks} personalActivityLinks={personalActivityLinks}
-          splitEntries={splitEntries} onSaveSplit={saveSplitCommand} splitEnabled={isTestEnvironment} splitBusy={splitBusy} splitCategories={expenseCategoryOptions}
+          splitEntries={splitEntries} onSaveSplit={saveSplitCommand} splitEnabled={isTestEnvironment} splitSafetyEnabled={splitSafetyEnabled} splitBusy={splitBusy} splitCategories={expenseCategoryOptions}
           activityOpenRequest={activityOpenRequest} openSplitRequest={openSplitRequest} onOpenSplitHandled={()=>setOpenSplitRequest(null)}
           activityStatusTriggerRef={activityStatusTriggerRef}
           onActivityOpenRequestHandled={()=>setActivityOpenRequest(0)}
