@@ -1143,7 +1143,7 @@ useEffect(() => {
       const snapshot=await loadSnapshotAfterWriteStability(
         ()=>fetchFinanceSnapshot(supabase,accountId,(loaded,total,table)=>{
           if(isCurrent())setSyncProgress(table+": "+loaded+" / "+total);
-        }),
+        },{atomicTest:isTestEnvironment}),
         ()=>ledgerMutationEpochRef.current,isCurrent
       );
       if(!snapshot||!isCurrent())return;
@@ -1422,7 +1422,7 @@ useEffect(() => {
         if(liveUserIdRef.current!==accountId)throw Error("Account changed during reconciliation.");
         // Full count-verified read, including soft-deleted rows, before each INSERT.
         // Compare all accounts with the ledger expected after our preceding steps.
-        const latest=await fetchFinanceSnapshot(supabase,accountId);
+        const latest=await fetchFinanceSnapshot(supabase,accountId,undefined,{atomicTest:isTestEnvironment});
         // Compare the SAME as-of-date cash ledger used by Dashboard preview.
         // Future-dated records/transfers exist in cloud history but are not yet cash.
         const remote=withActivitySplitMethodBalances(withClaimMethodBalances(calculateMethodBalances(
