@@ -3,9 +3,22 @@ begin;
 insert into auth.users(id,email) values
  ('e3680000-0000-4000-8000-000000000001','activity-trash-a@example.invalid'),
  ('e3680000-0000-4000-8000-000000000002','activity-trash-b@example.invalid');
+-- Exercise the actual deadline trigger on a private synthetic temporary table.
+-- No real Activity timestamp is backdated or changed for the expiry test.
+create temp table trash_deadline_fixture (id uuid,user_id uuid,status text,version bigint,deleted_at timestamptz,updated_at timestamptz,title text);
+insert into trash_deadline_fixture values
+ ('e3680000-0000-4000-8000-000000000006','e3680000-0000-4000-8000-000000000001','paused',2,statement_timestamp()-interval '721 hours',now(),'expired'),
+ ('e3680000-0000-4000-8000-000000000007','e3680000-0000-4000-8000-000000000001','paused',2,statement_timestamp()-interval '719 hours',now(),'recoverable');
+create trigger deadline_fixture_guard before update on trash_deadline_fixture for each row execute function public.finance_activity_trash_guard();
+grant select,update on trash_deadline_fixture to authenticated;
 set local role authenticated;
 select set_config('request.jwt.claim.sub','e3680000-0000-4000-8000-000000000001',true);
-do $$
+do $ begin
+ begin update trash_deadline_fixture set deleted_at=null,version=version+1 where title='expired';raise exception 'Expired Activity restored';exception when raise_exception then if sqlerrm not like '%recovery period has expired%' then raise;end if;end;
+ update trash_deadline_fixture set deleted_at=null,version=version+1 where title='recoverable';
+ if not exists(select 1 from trash_deadline_fixture where title='recoverable' and deleted_at is null) then raise exception 'Valid recovery rejected';end if;
+end $;
+do $
 declare own uuid:=auth.uid(); a uuid:='e3680000-0000-4000-8000-000000000003'; b uuid:='e3680000-0000-4000-8000-000000000004'; friend text:='e3680000-0000-4000-8000-000000000005';
  rec bigint:=987654321876; bill uuid:=gen_random_uuid(); lid uuid:=gen_random_uuid();
  d text:=((now() at time zone 'Asia/Kuala_Lumpur')::date)::text; p jsonb; old_record jsonb; old_link jsonb; old_splits jsonb; old_activity jsonb;
