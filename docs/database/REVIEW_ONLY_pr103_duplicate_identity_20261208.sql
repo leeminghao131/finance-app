@@ -51,6 +51,46 @@ end $f$;
 revoke all on function public.finance_split_validate_payment_correction(uuid,uuid,jsonb) from public,anon,authenticated;
 grant execute on function public.finance_split_validate_payment_correction(uuid,uuid,jsonb) to authenticated;
 
+-- Tombstones contain only owner and request ID. No financial data or deletes.
+create table public.finance_split_cancelled_requests(
+ user_id uuid not null default auth.uid() references auth.users(id),
+ request_id uuid not null,
+ cancelled_at timestamptz not null default now(),
+ primary key(user_id,request_id)
+);
+alter table public.finance_split_cancelled_requests enable row level security;
+revoke all on public.finance_split_cancelled_requests from public,anon,authenticated;
+grant select,insert on public.finance_split_cancelled_requests to authenticated;
+create policy split_cancel_read on public.finance_split_cancelled_requests for select to authenticated using ((select auth.uid())=user_id);
+create policy split_cancel_insert on public.finance_split_cancelled_requests for insert to authenticated with check ((select auth.uid())=user_id);
+create function public.finance_split_request_lock(own uuid,rid uuid) returns void
+language plpgsql security invoker set search_path='' as $f$
+begin
+ if own is null or own is distinct from auth.uid() or rid is null then raise exception 'Invalid request owner' using errcode='42501';end if;
+ if current_setting('transaction_isolation')<>'read committed' then raise exception 'Use read committed' using errcode='40001';end if;
+ perform pg_advisory_xact_lock(hashtextextended('finance-split-request:'||own::text||':'||rid::text,0));
+end $f$;
+create function public.finance_split_cancel_guard() returns trigger
+language plpgsql security invoker set search_path='' as $f$
+begin
+ perform public.finance_split_request_lock(new.user_id,new.request_id);
+ if exists(select 1 from public.finance_activity_split_entries where user_id=new.user_id and id=new.request_id) then raise exception 'Split request already committed';end if;
+ return new;
+end $f$;
+create trigger split_cancel_guard before insert on public.finance_split_cancelled_requests for each row execute function public.finance_split_cancel_guard();
+create function public.finance_split_cancel_request(p_id uuid) returns jsonb
+language plpgsql security invoker set search_path='' as $f$
+declare own uuid:=auth.uid(); saved public.finance_activity_split_entries%rowtype;
+begin
+ perform public.finance_split_request_lock(own,p_id);
+ select * into saved from public.finance_activity_split_entries where user_id=own and id=p_id;
+ if found then return jsonb_build_object('status','committed','id',p_id,'receipt',to_jsonb(saved));end if;
+ insert into public.finance_split_cancelled_requests(request_id) values(p_id) on conflict do nothing;
+ return jsonb_build_object('status','cancelled','id',p_id);
+end $f$;
+revoke all on function public.finance_split_request_lock(uuid,uuid),public.finance_split_cancel_guard(),public.finance_split_cancel_request(uuid) from public,anon,authenticated;
+grant execute on function public.finance_split_request_lock(uuid,uuid),public.finance_split_cancel_request(uuid) to authenticated;
+
 CREATE OR REPLACE FUNCTION public.finance_activity_split_guard()
  RETURNS trigger
  LANGUAGE plpgsql
@@ -65,6 +105,8 @@ begin
  if own is null or new.user_id is distinct from own or p->>'activityId' is distinct from new.activity_id::text then raise exception 'Split owner or Activity mismatch' using errcode='42501';end if;
  if octet_length(p::text)>50000 then raise exception 'Split payload too large';end if;
  perform pg_advisory_xact_lock(hashtextextended('finance-activity-split:'||own::text||':'||new.activity_id::text,0));
+ perform public.finance_split_request_lock(own,new.id);
+ if exists(select 1 from public.finance_split_cancelled_requests where user_id=own and request_id=new.id) then raise exception 'Split request cancelled' using errcode='P0001';end if;
  select * into a from public.finance_activities where id=new.activity_id and user_id=own for share;
  if not found then raise exception 'Activity not found for this owner' using errcode='42501';end if;
  if coalesce(p->>'date','')!~'^[0-9]{4}-[0-9]{2}-[0-9]{2}$' then raise exception 'Invalid split date';end if;

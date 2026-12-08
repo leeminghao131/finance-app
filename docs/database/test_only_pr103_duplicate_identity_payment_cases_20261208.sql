@@ -11,6 +11,10 @@ begin
  p:=jsonb_build_object('activityId',a,'date',d,'currency','MYR','foreignDigits',2,'foreignMinor',60000,'totalMinor',60000,'rate',null,'rateDate',null,'rateSource',null,'category','饮食','note','Dinner','payerId','self','method','BANK','mode','equal','shares',jsonb_build_array(jsonb_build_object('id','self','name','Me','foreignMinor',30000,'myrMinor',30000),jsonb_build_object('id',friend,'name','Friend','foreignMinor',30000,'myrMinor',30000)),'personalMinor',30000,'cashMinor',60000);
  r:=public.finance_activity_split_save(bill,'expense',p);
  if public.finance_activity_split_save(bill,'expense',p) is distinct from r then raise exception 'Replay mismatch';end if;
+ if public.finance_split_cancel_request(bill)->>'status'<>'committed' then raise exception 'Committed request cancellation lost receipt';end if;
+ if public.finance_split_cancel_request(duplicate)->>'status'<>'cancelled' or public.finance_split_cancel_request(duplicate)->>'status'<>'cancelled' then raise exception 'Cancellation is not idempotent';end if;
+ begin perform public.finance_activity_split_save(duplicate,'expense',p);raise exception 'Cancelled request accepted';exception when raise_exception then if sqlerrm<>'Split request cancelled' then raise;end if;end;
+ duplicate:=gen_random_uuid();
  begin perform public.finance_activity_split_save(duplicate,'expense',p);raise exception 'Duplicate accepted';exception when raise_exception then if sqlerrm not like 'Possible duplicate%' then raise;end if;end;
  m:=public.finance_split_duplicate_state(a,'expense',p);
  perform public.finance_activity_split_save_confirmed(duplicate,'expense',p,m);
