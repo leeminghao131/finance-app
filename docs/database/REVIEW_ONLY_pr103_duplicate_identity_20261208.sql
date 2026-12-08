@@ -6,7 +6,7 @@ do $guard$ begin
 end $guard$;
 create function public.finance_split_comparable(k text,p jsonb) returns jsonb
 language sql immutable security invoker set search_path='' as $f$
- select case when k='expense' then (p-'mode'-'shares')||jsonb_build_object('shares',(select jsonb_agg(x order by x->>'id') from jsonb_array_elements(p->'shares') x)) else p end
+ select case when k='expense' then (p-'mode'-'shares'-'percentBps'-'actualCashMinor')||jsonb_build_object('shares',(select jsonb_agg(x order by x->>'id') from jsonb_array_elements(p->'shares') x)) else p end
 $f$;
 create function public.finance_split_duplicate_state(a uuid,k text,p jsonb) returns jsonb
 language sql stable security invoker set search_path='' as $f$
@@ -138,7 +138,7 @@ begin
  if new.kind='expense' or edit_action='edit' then
   if new.kind='expense' and a.status<>'active' then raise exception 'Activity must be active';end if;
   if not (p ?& array['activityId','date','currency','foreignDigits','foreignMinor','totalMinor','rate','rateDate','rateSource','category','note','payerId','method','mode','shares','personalMinor','cashMinor'])
-    or (select count(*) from jsonb_object_keys(p))<>17
+    or (select count(*) from jsonb_object_keys(p))<>17+(case when p ? 'percentBps' then 1 else 0 end)+(case when p ? 'actualCashMinor' then 1 else 0 end)
     or coalesce(p->>'mode','') not in ('equal','amount','percent','ratio')
     or jsonb_typeof(p->'category') is distinct from 'string' or length(btrim(p->>'category')) not between 1 and 100
     or p->>'category'<>btrim(p->>'category') or jsonb_typeof(p->'note') is distinct from 'string' or length(p->>'note')>1000
@@ -172,6 +172,23 @@ begin
    ranked as (select *,row_number() over(order by remainder desc,ord) rn,total-sum(base) over() leftover from raw)
    select 1 from ranked where (x->>'myrMinor')::numeric<>base+case when rn<=leftover then 1 else 0 end
   ) then raise exception 'MYR share rounding mismatch';end if;
+  -- Reference shares and debt stay locked. A confirmed bank debit is a
+  -- separate cash amount on the original bill, not an Income or repayment.
+  if p ? 'actualCashMinor' then
+   if p->>'currency'='MYR' or payer<>'self' or new.kind<>'correction' or public.finance_activity_split_minor(p->'actualCashMinor')=0 then raise exception 'Invalid actual FX debit';end if;
+  end if;
+  if p ? 'percentBps' then
+   if p->>'mode'<>'percent' or jsonb_typeof(p->'percentBps') is distinct from 'object' or (select count(*) from jsonb_object_keys(p->'percentBps'))<>cardinality(ids)
+    or exists(select 1 from unnest(ids) i where not ((p->'percentBps') ? i)) then raise exception 'Invalid percent evidence';end if;
+   if (select sum(public.finance_activity_split_minor(value)) from jsonb_each(p->'percentBps'))<>10000 then raise exception 'Percent evidence must total 10000 basis points';end if;
+   if exists(
+    with raw as (select x,ord,floor(original::numeric*public.finance_activity_split_minor((p->'percentBps')->(x->>'id'))/10000) base,
+      mod(original::numeric*public.finance_activity_split_minor((p->'percentBps')->(x->>'id')),10000) remainder
+      from jsonb_array_elements(p->'shares') with ordinality v(x,ord)),
+    ranked as (select *,row_number() over(order by remainder desc,ord) rn,original-sum(base) over() leftover from raw)
+    select 1 from ranked where (x->>'foreignMinor')::numeric<>base+case when rn<=leftover then 1 else 0 end
+   ) then raise exception 'Percent share rounding mismatch';end if;
+  end if;
   if (payer='self' and (jsonb_typeof(p->'method') is distinct from 'string' or length(btrim(method)) not between 1 and 120 or method<>btrim(method))) or (payer<>'self' and p->'method' is distinct from 'null'::jsonb) then raise exception 'Invalid actual payment account';end if;
  elsif new.kind='settlement' then
   if not(p ?& array['activityId','date','from','to','minor','method']) or (select count(*) from jsonb_object_keys(p))<>6 or p->>'from' is null or p->>'to' is null or p->>'from'=p->>'to' then raise exception 'Invalid settlement';end if;

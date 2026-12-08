@@ -38,6 +38,18 @@ begin
  perform public.finance_activity_split_save(gen_random_uuid(),'correction',c||jsonb_build_object('targetId',duplicate));
  q:=p||jsonb_build_object('shares',jsonb_build_array(p->'shares'->0,(p->'shares'->1)||jsonb_build_object('id',another)));
  begin perform public.finance_activity_split_save(gen_random_uuid(),'expense',q);raise exception 'Historic identity changed';exception when raise_exception then if sqlerrm not like 'Participant identity changed%' then raise;end if;end;
+ q:=p||jsonb_build_object('currency','CNY','rate','0.6','rateDate',d,'rateSource','frankfurter-v2','totalMinor',36000,'personalMinor',25200,'cashMinor',36000,'mode','percent',
+ 'shares',jsonb_build_array(jsonb_build_object('id','self','name','Me','foreignMinor',42000,'myrMinor',25200),jsonb_build_object('id',friend,'name','Friend','foreignMinor',18000,'myrMinor',10800)),
+ 'percentBps',jsonb_build_object('self',7000,friend,3000));
+ bill:=gen_random_uuid();
+ perform public.finance_activity_split_save(bill,'expense',q);
+ begin perform public.finance_activity_split_save(gen_random_uuid(),'expense',q||jsonb_build_object('percentBps',jsonb_build_object('self',6000,friend,4000)));raise exception 'Forged percentages accepted';exception when raise_exception then if sqlerrm<>'Percent share rounding mismatch' then raise;end if;end;
+ c:=jsonb_build_object('activityId',a,'date',d,'targetId',bill,'expectedVersion',1,'action','edit','replacement',q||'{"actualCashMinor":36500}');
+ perform public.finance_activity_split_save(gen_random_uuid(),'correction',c);
+ if not exists(select 1 from public.finance_activity_split_effective where id=bill and payload->>'actualCashMinor'='36500' and payload->>'totalMinor'='36000' and payload->>'personalMinor'='25200') then raise exception 'FX cash confirmation mismatch';end if;
+ begin perform public.finance_activity_split_save(gen_random_uuid(),'correction',c||jsonb_build_object('expectedVersion',2,'replacement',(q||'{"actualCashMinor":0}')));raise exception 'Zero debit accepted';exception when raise_exception then if sqlerrm<>'Invalid actual FX debit' then raise;end if;end;
+ perform public.finance_activity_split_save(gen_random_uuid(),'correction',c||jsonb_build_object('expectedVersion',2,'replacement',q));
+ if exists(select 1 from public.finance_activity_split_effective where id=bill and payload ? 'actualCashMinor') then raise exception 'FX reset mismatch';end if;
  if exists(select 1 from public.records where user_id=own) or exists(select 1 from public.transfers where user_id=own) then raise exception 'Legacy rows touched';end if;
  if public.finance_split_safety_capability(own) is not true or public.finance_split_safety_capability('e3680000-0000-4000-8000-000000000002') is not false then raise exception 'Capability mismatch';end if;
 end $test$;
