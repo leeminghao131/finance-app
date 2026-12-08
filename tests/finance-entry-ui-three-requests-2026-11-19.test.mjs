@@ -15,7 +15,7 @@ test("Activity auto-tag banner is a direct vibrating launcher for the existing m
   assert.match(app, /onActivityOpenRequestHandled=\{\(\)=>setActivityOpenRequest\(0\)\}/);
   assert.match(dock, /<FinanceActivityPanel activities=\{activities\}/);
   assert.match(dock, /activityOpenRequest=\{activityOpenRequest\} activityStatusTriggerRef=\{activityStatusTriggerRef\}/);
-  assert.match(panel, /useEffect\(\(\)=>\{\s*if\(!activityOpenRequest\)return;/);
+  assert.match(panel, /useEffect\(\(\)=>\{\s*if\(!activityOpenRequest\|\|disabled\)return;/);
   assert.match(panel, /returnFocusRef\.current=activityStatusTriggerRef\?\.current\|\|triggerRef\.current/);
   assert.match(panel, /onActivityOpenRequestHandled\(\)/);
   assert.match(panel, /<FinanceOverlay open=\{open\}/);
