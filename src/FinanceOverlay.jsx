@@ -1,9 +1,10 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import React, { createContext,useContext,useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 // The visual transition is deliberately isolated from all finance forms and their state.
 export const FINANCE_MODAL_MOTION_MS = 300;
 const openDialogStack = [];
+export const FinanceOverlaySuspensionContext=createContext(false);
 // Ref-counted body scroll lock: closing a lower dialog must not unlock its child.
 const bodyScrollLock={count:0,overflow:"",paddingRight:""};
 function acquireBodyScrollLock(){
@@ -55,6 +56,7 @@ function modalFrames(source, modalRect) {
 export default function FinanceOverlay({
   open, title, onClose, children, widthClass = "max-w-3xl", showTitle = true, triggerRef,
 }) {
+  const suspended=useContext(FinanceOverlaySuspensionContext);
   const [mounted, setMounted] = useState(Boolean(open));
   const dialogRef = useRef(null);
   const backdropRef = useRef(null);
@@ -139,7 +141,7 @@ export default function FinanceOverlay({
   }, []);
 
   useEffect(() => {
-    if (!mounted || typeof document === "undefined") return undefined;
+    if (!mounted || suspended || typeof document === "undefined") return undefined;
     const activeBeforeOpen = document.activeElement;
     acquireBodyScrollLock();
     const currentDialog = dialogRef.current;
@@ -178,14 +180,14 @@ export default function FinanceOverlay({
         else if(activeBeforeOpen?.focus)activeBeforeOpen.focus({preventScroll:true});
       }
     };
-  }, [mounted]);
+  }, [mounted,suspended]);
 
   if (!mounted || typeof document === "undefined") return null;
   return createPortal(
-    <div ref={backdropRef}
+    <div ref={backdropRef} style={suspended?{display:"none"}:undefined} aria-hidden={suspended||undefined}
       className="mh-cosmic-modal-backdrop fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/55 p-3 sm:p-5 mh-cosmic-modal-backdrop--composited"
       onMouseDown={event => {
-        if (open && event.target === event.currentTarget) onCloseRef.current?.();
+        if (!suspended && open && event.target === event.currentTarget) onCloseRef.current?.();
       }}>
       <div ref={veilRef} className="mh-cosmic-modal-backdrop__veil" aria-hidden="true" />
       <section ref={dialogRef} role="dialog" aria-modal="true" aria-label={shownTitle} tabIndex={-1}

@@ -164,3 +164,16 @@ export function percentFromSavedShares(shares){
  const allocated=allocateSplitMinor(10000,weights);
  return Object.fromEntries(shares.map((p,i)=>[p.id,splitMinorText(allocated[i])]));
 }
+
+// Preserve the historical method label only when the exact allocation is
+// unchanged and the user has not explicitly chosen another method.
+export function preserveOriginalSplitMethod(original,next,keepOriginal){
+ if(!keepOriginal||next.mode!=="amount"||original.foreignMinor!==next.foreignMinor||original.shares.length!==next.shares.length)return next;
+ if(!original.shares.every((p,i)=>p.id===next.shares[i].id&&p.foreignMinor===next.shares[i].foreignMinor&&p.myrMinor===next.shares[i].myrMinor))return next;
+ return {...next,mode:original.mode,...(original.percentBps?{percentBps:original.percentBps}:{})};
+}
+// Payment suggestions must use the same inclusive actual date as the server.
+export function activitySplitPositionsOnDate(bills,settlements,date){
+ requireCalendarDate(date);
+ return activitySplitPositions(bills.filter(b=>b.date<=date&&!b.voided),settlements.filter(p=>p.date<=date&&!p.voided));
+}

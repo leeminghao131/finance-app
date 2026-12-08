@@ -33,7 +33,7 @@ import {validateSavedFilters,filterFinanceRecordsAdvanced,cents as financeCents}
 import {validateSavingsGoals,calculateSavingsAvailable} from "./financePlanning.js";
 import {readFxCurrencyPreference,writeFxCurrencyPreference} from "./financeFxCurrencyPreference.js";
 import { openingTotal, calculateMethodBalances } from "./financeOpeningBalance.js";
-import FinanceOverlay from "./FinanceOverlay.jsx";
+import FinanceOverlay,{FinanceOverlaySuspensionContext} from "./FinanceOverlay.jsx";
 import FinanceHeatmapDayDetails from "./FinanceHeatmapDayDetails.jsx";
 import {financeCalendarDayGrid,financeCalendarEventsForRange,financeCalendarAllScope} from "./financeCalendarEvents.js";
 import FinanceMobileRecords from "./FinanceMobileRecords.jsx";
@@ -842,6 +842,7 @@ function FinanceVisualizerAppContent() {
   const [settingsVersion, setSettingsVersion] = useState(null);
   const [initialDataReady, setInitialDataReady] = useState(false);
   const [verifiedDataOwnerId,setVerifiedDataOwnerId]=useState(null);
+  const [mountedDataOwnerId,setMountedDataOwnerId]=useState(null);
   const [importOpen, setImportOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const dataToolTriggerRef=useRef(null);
@@ -1005,7 +1006,7 @@ function FinanceVisualizerAppContent() {
       setInitialDataReady(false);
       loadCloudData();
     } else {
-      setVerifiedDataOwnerId(null);
+      setVerifiedDataOwnerId(null);setMountedDataOwnerId(null);
       recordsLoadCounterRef.current += 1;
       liveUserIdRef.current = null;
       settingsVersionRef.current = null;
@@ -1189,7 +1190,7 @@ useEffect(() => {
       const version=settingsRow?Number(settingsRow.version||1):null;
       settingsVersionRef.current=version;setSettingsVersion(version);
       setSyncStatus("Cloud synced — all records loaded");
-      setVerifiedDataOwnerId(accountId);
+      setVerifiedDataOwnerId(accountId);setMountedDataOwnerId(accountId);
       setSyncProgress("");setInitialDataReady(true);setDataLoading(false);
       // Apply the entire verified snapshot synchronously. Receipt hashing is
       // post-commit and cannot delay or overwrite the verified ledger.
@@ -2772,7 +2773,8 @@ async function addRecord(e) {
   if (!session) {
     return <AuthScreen />;
   }
-  if (!initialDataReady || verifiedDataOwnerId!==user?.id) {
+  const suspendVerifiedDashboard=!initialDataReady||verifiedDataOwnerId!==user?.id;
+  if ((!initialDataReady || verifiedDataOwnerId!==user?.id) && !(isTestEnvironment&&mountedDataOwnerId===user?.id)) {
     return <FinanceCosmicLoadingScreen phase={dataLoading?"loading":"waiting"}
       status={syncStatus} progress={syncProgress} onRetry={()=>loadCloudData()}
       onSignOut={signOut} isTestEnvironment={isTestEnvironment}/>;
@@ -2801,7 +2803,9 @@ const addRecordTheme =
         icon: "💸",
       };
 return (
-  <div onClickCapture={(e) => e.target.closest("button,select") && playSound()} className="mh-ui mh-cosmic-pilot min-h-screen bg-slate-50 p-3 text-slate-900 sm:p-4 md:p-6">
+  <FinanceOverlaySuspensionContext.Provider value={suspendVerifiedDashboard} key={user?.id}>
+  {suspendVerifiedDashboard&&<FinanceCosmicLoadingScreen phase={dataLoading?"loading":"waiting"} status={syncStatus} progress={syncProgress} onRetry={()=>loadCloudData()} onSignOut={signOut} isTestEnvironment={isTestEnvironment}/>}
+  <div style={suspendVerifiedDashboard?{display:"none"}:undefined} aria-hidden={suspendVerifiedDashboard||undefined} onClickCapture={(e) => e.target.closest("button,select") && playSound()} className="mh-ui mh-cosmic-pilot min-h-screen bg-slate-50 p-3 text-slate-900 sm:p-4 md:p-6">
 <CoinRainEffect trigger={coinRainTrigger} />
 <FinanceStage2Hub toolRequest={stage2ToolRequest} asOfDate={localToday}
    claims={claimOverview.open}
@@ -3672,6 +3676,7 @@ categoryOptionsFor={categoryOptionsFor}
         <footer className="pb-6 text-center text-xs text-slate-400">记账可视化软件 · Data synced with Supabase cloud · {personalRecords.length+cashOnlySplits.length} total records{isTestEnvironment&&<span> · {isChinese?"TEST：手机电脑请使用同一版本":"TEST: use the same Preview on both devices"}</span>}</footer>
       </div>
     </div>
+  </FinanceOverlaySuspensionContext.Provider>
   );
 }
 
