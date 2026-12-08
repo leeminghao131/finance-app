@@ -289,7 +289,7 @@ test("Activity-only Excel roundtrip exports personal spending, original FX, repa
  const original=structuredClone({records,links,entries});
  const {bytes,stats}=buildActivityWorkbook({activity,records,links,splitEntries:[...entries,otherEntry],exportedOn:date});
  const wb=XLSX.read(bytes,{type:"array"});
- assert.equal(stats.sheets,8);assert.equal(stats.ordinary,1);assert.equal(stats.bills,2);assert.equal(stats.payments,1);
+ assert.equal(stats.sheets,9);assert.equal(stats.ordinary,1);assert.equal(stats.bills,2);assert.equal(stats.payments,1);
  assert.equal(stats.personalExpense,203);
  const rows=name=>XLSX.utils.sheet_to_json(wb.Sheets[name],{header:1,raw:true,defval:""});
  const summary=Object.fromEntries(rows("Activity Summary").slice(1));
