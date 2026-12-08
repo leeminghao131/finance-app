@@ -40,6 +40,19 @@ export function completeSplitAmounts(amount,currency,ids,values,preferredId=null
  }catch{result[autoId]="";}
  return {values:result,autoId};
 }
+// In an existing two-person bill both amounts are populated. The last manually
+// edited share is fixed; the other remains the live remainder when the total changes.
+export function editSplitAmountDraft(draft,ids,id,value){
+ const values={...draft.values,[id]:value};
+ if(draft.mode!=="amount")return {...draft,values};
+ if(ids.length===2){
+  const other=ids.find(x=>x!==id);
+  return {...draft,values:{...values,[other]:""},remainderId:other};
+ }
+ const previous=ids.includes(draft.remainderId)?draft.remainderId:null;
+ const remainderId=previous===id?ids.find(x=>x!==id&&String(values[x]??"").trim()==="")??null:previous;
+ return {...draft,values,remainderId};
+}
 export function calculateActivitySplit({activityId,date,currency="MYR",amount,quote=null,category,note="",payerId,method=null,participants,mode,values={}}){
  if(!validId(activityId))throw Error("Select an active Activity");
  requireCalendarDate(date);
