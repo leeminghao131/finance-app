@@ -9,7 +9,7 @@ import {useFinanceLanguage} from "./FinanceLanguageLayer.jsx";
 const money=n=>new Intl.NumberFormat("en-MY",{style:"currency",currency:"MYR"}).format(n);
 const field="w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm";
 export default function FinanceAccountReconciliation({
-  balances=[],records=[],transfers=[],claimMovements=[],checks=[],onSave,onPrefillRecord,onExecuteTransfers,
+  balances=[],records=[],transfers=[],claimMovements=[],splitMovements=[],checks=[],onSave,onPrefillRecord,onExecuteTransfers,
   disabled=false,selectedMethod=null,asOfDate=localDateMY(),
 }){
   const {language}=useFinanceLanguage(),zh=language==="zh",t=(cn,en)=>zh?cn:en;
@@ -29,8 +29,8 @@ export default function FinanceAccountReconciliation({
   const normalizedMethod=m=>canonicalFinanceMethod(m);
   const recent=useMemo(()=>reconciliationRecentActivity(
     records,transfers,claimMovements,focusMethod||normalizedBalances[0]?.method,
-    asOfDate,12
-  ),[focusMethod,normalizedBalances,records,transfers,claimMovements,asOfDate]);
+    asOfDate,12,splitMovements
+  ),[focusMethod,normalizedBalances,records,transfers,claimMovements,asOfDate,splitMovements]);
   const relevant=checks.filter(c=>normalizedMethod(c.method)===focusMethod)
     .slice().sort((a,b)=>b.date.localeCompare(a.date));
 
@@ -189,7 +189,7 @@ export default function FinanceAccountReconciliation({
             className="flex items-center justify-between gap-2 rounded-lg bg-slate-50 p-2 text-xs">
             <div className="min-w-0"><b>{row.date} · {row.kind==="claim-advance"
               ?t("垫付","Claim advance"):row.kind==="claim-reimbursement"
-              ?t("报销到账","Reimbursement received"):row.kind}</b>
+              ?t("报销到账","Reimbursement received"):row.kind==="split-purchase"?t("分账付款","Split purchase"):row.kind==="split-settlement"?t("分账还款","Split repayment"):row.kind}</b>
               <p className="break-words text-slate-500" data-i18n-ignore>{row.note}</p></div>
             <b className={(row.amount>=0?"text-emerald-700":"text-red-700")+" tabular-nums"}>
               {row.amount>0?"+":""}{money(row.amount)}</b>

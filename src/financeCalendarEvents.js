@@ -2,6 +2,7 @@ import {inclusiveCalendarDays,requireCalendarDate} from "./financeCalendar.js";
 import {billOccurrences} from "./financeStage2.js";
 import {claimCashMovements} from "./financeClaims.js";
 import {cents} from "./financeStage1Analytics.js";
+import {actualActivitySplitCashMinor} from "./financeActivitySplit.js";
 import {heatmapScopeMonths} from "./financeHeatmapScope.js";
 
 // READ ONLY. Calendar overlays never create/edit a saved finance transaction.
@@ -82,7 +83,8 @@ export function financeCalendarEventsForRange({
     requireCalendarDate(e.date);
     const real=e.date<=asOfDate;
     if(e.kind==="expense"&&(e.personalMinor||e.cashMinor)){
-      push({id:"split:"+e.id,sourceId:e.id,date:e.date,kind:e.personalMinor?"expense":"split-payment",title:e.category,method:e.method||"",note:e.note||"",amountSen:e.personalMinor||e.cashMinor,cashSen:real?-e.cashMinor:0,planned:!real,status:real?"actual":"future-record"});
+      const cash=actualActivitySplitCashMinor(e);
+      push({id:"split:"+e.id,sourceId:e.id,date:e.date,kind:e.personalMinor?"expense":"split-payment",title:e.category,method:e.method||"",note:e.note||"",amountSen:e.personalMinor||cash,cashSen:real?-cash:0,planned:!real,status:real?"actual":"future-record"});
     }else if(e.kind==="settlement"&&(e.from==="self"||e.to==="self")){
       push({id:"split-settlement:"+e.id,sourceId:e.id,date:e.date,kind:"split-payment",title:"Split settlement",method:e.method,amountSen:e.minor,cashSen:real?(e.from==="self"?-e.minor:e.minor):0,planned:!real,status:real?"actual":"future-record"});
     }

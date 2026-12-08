@@ -6,7 +6,11 @@ test("cosmic loading remains behind the original identity and complete snapshot 
   const app=read("App.jsx");
   assert.match(app,/if \(authLoading\) \{\s*return <FinanceCosmicLoadingScreen phase="auth"/);
   assert.match(app,/if \(!session\) \{\s*return <AuthScreen \/>/);
-  assert.match(app,/if \(!initialDataReady \|\| verifiedDataOwnerId!==user\?\.id\) \{/);
+  assert.match(app,/if \(\(!initialDataReady \|\| verifiedDataOwnerId!==user\?\.id\) && !\(isTestEnvironment&&mountedDataOwnerId===user\?\.id\)\) \{/);
+  assert.match(app,/const suspendVerifiedDashboard=!initialDataReady\|\|verifiedDataOwnerId!==user\?\.id/);
+  assert.match(app,/FinanceOverlaySuspensionContext.Provider value=\{suspendVerifiedDashboard\} key=\{user\?\.id\}/);
+  assert.match(app,/style=\{suspendVerifiedDashboard\?\{display:"none"\}:undefined\}/);
+  assert.match(read("FinanceOverlay.jsx"),/style=\{suspended\?\{display:"none"\}:undefined\}/);
   assert.match(app,/onRetry=\{\(\)=>loadCloudData\(\)\}/);
   assert.match(app,/onSignOut=\{signOut\}/);
 });

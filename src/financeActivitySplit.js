@@ -116,11 +116,64 @@ export function activitySplitPositions(splits,settlements=[]){
  while(i<debtors.length&&j<creditors.length){const d=debtors[i],c=creditors[j],minor=Math.min(d.n,c.n);payments.push({from:d.id,to:c.id,minor});d.n-=minor;c.n-=minor;if(!d.n)i++;if(!c.n)j++;}
  return {positions:[...net].map(([id,minor])=>({id,name:names.get(id),minor})),payments};
 }
+// Actual bank debit is optional evidence; locked reference shares and debt never change.
+export function actualActivitySplitCashMinor(bill){
+ if(!Object.hasOwn(bill,"actualCashMinor"))return exact(bill.cashMinor);
+ if(bill.currency==="MYR"||bill.payerId!=="self"||!integer(bill.actualCashMinor)||bill.actualCashMinor===0)throw Error("Invalid actual FX debit");
+ return bill.actualCashMinor;
+}
+export function splitPercentEvidence(bill,values){
+ if(bill.mode!=="percent")throw Error("Percent evidence requires percent mode");
+ const ids=bill.shares.map(p=>p.id);
+ const weights=ids.map(id=>minor(values[id],2,true));
+ if(weights.reduce((a,b)=>a+b,0)!==10000)throw Error("Percent evidence must total 100%");
+ const allocated=allocateSplitMinor(bill.foreignMinor,weights);
+ if(bill.shares.some((p,i)=>p.foreignMinor!==allocated[i]))throw Error("Percent share rounding mismatch");
+ return Object.fromEntries(ids.map((id,i)=>[id,weights[i]]));
+}
+export function verifySplitPercentEvidence(bill){
+ const v=bill.percentBps;
+ if(!v||typeof v!=="object"||Array.isArray(v)||Object.keys(v).length!==bill.shares.length||bill.shares.some(p=>!Object.hasOwn(v,p.id)||!Number.isSafeInteger(v[p.id])||v[p.id]<0||v[p.id]>10000))throw Error("Invalid percent evidence");
+ return splitPercentEvidence(bill,Object.fromEntries(Object.entries(v).map(([id,n])=>[id,splitMinorText(n)])));
+}
 export function activitySplitTotals(splits,settlements=[],asOfDate){
  requireCalendarDate(asOfDate);
  let personalMinor=0,cashDeltaMinor=0;const movements=[];
- for(const s of splits){if(s.date>asOfDate)continue;personalMinor=exact(personalMinor+s.personalMinor);if(s.cashMinor){cashDeltaMinor-=s.cashMinor;movements.push({date:s.date,method:s.method,minor:-s.cashMinor});}}
+ for(const s of splits){if(s.date>asOfDate)continue;personalMinor=exact(personalMinor+s.personalMinor);const cash=actualActivitySplitCashMinor(s);if(cash){cashDeltaMinor-=cash;movements.push({date:s.date,method:s.method,minor:-cash});}}
  for(const s of settlements){if(s.date>asOfDate)continue;const delta=s.from===SELF?-s.minor:s.to===SELF?s.minor:0;if(delta){if(!nonempty(s.method,120))throw Error("Actual settlement account required");cashDeltaMinor+=delta;movements.push({date:s.date,method:s.method,minor:delta});}}
  if(!Number.isSafeInteger(cashDeltaMinor)||Math.abs(cashDeltaMinor)>MAX)throw Error("Split cash exceeds safe range");
  return {personalMinor,cashDeltaMinor,movements};
+}
+
+// Changing a roster preserves existing relative shares; a newly selected
+// person receives an equal-headcount starting share. Exact 100% always holds.
+export function resizeSplitPercent(oldIds,newIds,values){
+ if(!newIds.length)return {};
+ const old=splitPercentValues(oldIds,values),retained=newIds.filter(id=>oldIds.includes(id)),added=newIds.filter(id=>!oldIds.includes(id));
+ if(!retained.length)return splitPercentValues(newIds);
+ const weights=retained.map(id=>minor(old[id],2,true));
+ const fresh=added.length?allocateSplitMinor(Math.round(10000*added.length/newIds.length),added.map(()=>1)):[];
+ const remaining=10000-fresh.reduce((a,b)=>a+b,0);
+ const scaled=allocateSplitMinor(remaining,weights.some(Boolean)?weights:retained.map(()=>1));
+ const result=new Map([...retained.map((id,i)=>[id,scaled[i]]),...added.map((id,i)=>[id,fresh[i]])]);
+ return Object.fromEntries(newIds.map(id=>[id,splitMinorText(result.get(id))]));
+}
+export function percentFromSavedShares(shares){
+ const weights=shares.map(p=>p.foreignMinor);
+ if(!weights.some(Boolean))return splitPercentValues(shares.map(p=>p.id));
+ const allocated=allocateSplitMinor(10000,weights);
+ return Object.fromEntries(shares.map((p,i)=>[p.id,splitMinorText(allocated[i])]));
+}
+
+// Preserve the historical method label only when the exact allocation is
+// unchanged and the user has not explicitly chosen another method.
+export function preserveOriginalSplitMethod(original,next,keepOriginal){
+ if(!keepOriginal||next.mode!=="amount"||original.foreignMinor!==next.foreignMinor||original.shares.length!==next.shares.length)return next;
+ if(!original.shares.every((p,i)=>p.id===next.shares[i].id&&p.foreignMinor===next.shares[i].foreignMinor&&p.myrMinor===next.shares[i].myrMinor))return next;
+ return {...next,mode:original.mode,...(original.percentBps?{percentBps:original.percentBps}:{})};
+}
+// Payment suggestions must use the same inclusive actual date as the server.
+export function activitySplitPositionsOnDate(bills,settlements,date){
+ requireCalendarDate(date);
+ return activitySplitPositions(bills.filter(b=>b.date<=date&&!b.voided),settlements.filter(p=>p.date<=date&&!p.voided));
 }

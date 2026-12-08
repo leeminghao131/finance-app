@@ -15,7 +15,7 @@ test("Activity auto-tag banner is a direct vibrating launcher for the existing m
   assert.match(app, /onActivityOpenRequestHandled=\{\(\)=>setActivityOpenRequest\(0\)\}/);
   assert.match(dock, /<FinanceActivityPanel activities=\{activities\}/);
   assert.match(dock, /activityOpenRequest=\{activityOpenRequest\} activityStatusTriggerRef=\{activityStatusTriggerRef\}/);
-  assert.match(panel, /useEffect\(\(\)=>\{\s*if\(!activityOpenRequest\)return;/);
+  assert.match(panel, /useEffect\(\(\)=>\{\s*if\(!activityOpenRequest\|\|disabled\)return;/);
   assert.match(panel, /returnFocusRef\.current=activityStatusTriggerRef\?\.current\|\|triggerRef\.current/);
   assert.match(panel, /onActivityOpenRequestHandled\(\)/);
   assert.match(panel, /<FinanceOverlay open=\{open\}/);
@@ -36,7 +36,7 @@ test("Category section has only the original editable selector and custom-catego
   assert.match(app, /<option value=\{ADD_CATEGORY_VALUE\}>/);
   assert.match(app, /<option value=\{DELETE_CATEGORY_VALUE\}>/);
   assert.match(app, /setDeleteOptionPanel\(\{ kind: "category", type: form\.type \}\)/);
-  assert.match(app, /<FinanceQuickNotes records=\{records\}/);
+  assert.match(app, /<FinanceQuickNotes records=\{isTestEnvironment\?personalRecords:records\}/);
 });
 
 test("Currency is selected with ONE accessible dropdown, without a second reveal button",()=>{

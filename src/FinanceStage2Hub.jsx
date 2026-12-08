@@ -12,8 +12,8 @@ import {useFinanceLanguage} from "./FinanceLanguageLayer.jsx";
 /** Animated in-app alerts only, no push permissions/paid provider/browser notifications. */
 export default function FinanceStage2Hub({
   bills=[],reviewState={threshold:500,decisions:[]},checks=[],claims=[],onOpenClaim=()=>{},
-  records=[],transfers=[],claimMovements=[],balances=[],categories=[],methods=[],
-  onSaveBills,onConfirmBillPayment,onSaveReview,onUpdateRecord,onDeleteRecord,onEditFx,onOpenAccountCheck,
+  records=[],reviewRecords=records,splitMovements=[],transfers=[],claimMovements=[],balances=[],categories=[],methods=[],
+  onSaveBills,onConfirmBillPayment,onSaveReview,onUpdateRecord,onDeleteRecord,onEditFx,onEditSplit,onOpenAccountCheck,
   onSaveChecks,onExecuteTransfers,onPrefillRecord,
   optionsFor,disabled=false,toolRequest=null,asOfDate=localDateMY(),
 }){
@@ -49,8 +49,8 @@ export default function FinanceStage2Hub({
   useEffect(()=>()=>{if(hoverCloseTimerRef.current!==null)window.clearTimeout(hoverCloseTimerRef.current);},[]);
   const today=asOfDate;
   const billsDue=useMemo(()=>billOccurrences(bills,today,records,70,35,true).filter(x=>x.visible),[bills,records,today]);
-  const candidates=useMemo(()=>findReviewCandidates(records,reviewState,today).filter(x=>!x.confirmed),
-    [records,reviewState,today]);
+  const candidates=useMemo(()=>findReviewCandidates(reviewRecords,reviewState,today).filter(x=>!x.confirmed),
+    [reviewRecords,reviewState,today]);
   const alerts=[
     ...billsDue.map(x=>({type:"bill",id:x.id,ref:x.billId,title:x.title,extra:x.due})),
     ...candidates.map(x=>({type:"review",id:x.id,ref:x.id,title:x.record.category,extra:x.record.date})),
@@ -169,12 +169,12 @@ export default function FinanceStage2Hub({
       {mode==="bill"&&<FinanceRecurringBills bills={bills} records={records} categories={categories} methods={methods}
         onSave={onSaveBills} onConfirmPayment={onConfirmBillPayment}
         disabled={disabled} selectedBillId={selectedBillId}/>}
-      {mode==="review"&&<FinanceReviewInbox records={records} reviewState={reviewState}
+      {mode==="review"&&<FinanceReviewInbox records={reviewRecords} reviewState={reviewState}
         onSave={onSaveReview} optionsFor={optionsFor} onUpdateRecord={onUpdateRecord} onDeleteRecord={onDeleteRecord}
-        onEditFx={(record,element)=>{close();onEditFx?.(record,element);}}
+        onEditFx={(record,element)=>{close();onEditFx?.(record,element);}} onEditSplit={record=>{close();onEditSplit?.(record);}}
         selectedId={selectedRecordId} disabled={disabled} asOfDate={asOfDate}/>}
       {mode==="accounts"&&<FinanceAccountReconciliation
-        records={records} transfers={transfers} claimMovements={claimMovements} balances={balances} checks={checks}
+        records={records} transfers={transfers} claimMovements={claimMovements} splitMovements={splitMovements} balances={balances} checks={checks}
         onSave={onSaveChecks} onExecuteTransfers={onExecuteTransfers}
         onPrefillRecord={prefillAndClose}
         selectedMethod={selectedAccountMethod} asOfDate={asOfDate} disabled={disabled}/>}

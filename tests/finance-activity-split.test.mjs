@@ -274,3 +274,210 @@ test("Multi-person percentage sliders conserve 100%, rebalance other shares prop
  }
  assert.deepEqual(splitPercentValues(ids.slice(0,2),{}),{self:"50.00",[friend]:"50.00"});
 });
+
+import {durableActivitySplitStorage,activitySplitPendingMatches,matchingActivitySplitEntries,activitySplitParticipantHistory,activitySplitReviewRows,activitySplitAccountHistory,projectEffectiveActivitySplitReadOnly} from "../src/financeActivitySplitService.js";
+import {resizeSplitPercent,percentFromSavedShares} from "../src/financeActivitySplit.js";
+import {reconciliationRecentActivity} from "../src/financeReconciliationActivity.js";
+function testStorage(){const m=new Map();return {getItem:k=>m.get(k)??null,setItem:(k,v)=>m.set(k,v),removeItem:k=>m.delete(k)};}
+test("PR102 persistent split receipt survives tab closure and verifies complete payload before confirmation",async()=>{
+ const legacy=testStorage(),persistent=testStorage(),p=split({});
+ const id=await prepareActivitySplitRequest(owner,"expense",p,legacy,webcrypto);
+ const storage=durableActivitySplitStorage(owner,persistent,legacy);
+ assert.equal(await prepareActivitySplitRequest(owner,"expense",p,storage,webcrypto),id);
+ const saved=verifyActivitySplitEntry(wire(id,"expense",p),owner,activities);
+ const pending=JSON.parse(persistent.getItem("mh-activity-split-pending:"+owner));
+ assert.equal(await activitySplitPendingMatches(owner,saved,pending,webcrypto),true);
+ assert.equal(await activitySplitPendingMatches(owner,{...saved,note:"changed"},pending,webcrypto),false);
+ assert.equal(legacy.getItem("mh-activity-split-pending:"+owner),null);
+ await assert.rejects(()=>prepareActivitySplitRequest(owner,"expense",{...p,note:"other"},persistent,webcrypto),/unconfirmed/);
+});
+test("PR102 duplicate warning uses effective immutable bills and settlement receipts",()=>{
+ const p=split({}),pay={activityId,date,from:friend,to:"self",minor:3000,method:"BANK"};
+ const entries=validateActivitySplitEntries([wire(entry1,"expense",p),wire(entry2,"settlement",pay)],owner,activities);
+ assert.equal(matchingActivitySplitEntries(entries,"expense",p).length,1);
+ assert.equal(matchingActivitySplitEntries(entries,"expense",{...p,note:"another"}).length,0);
+ assert.equal(matchingActivitySplitEntries(entries,"settlement",pay).length,1);
+ const voided=validateActivitySplitEntries([wire(entry1,"expense",p),wire(entry2,"settlement",pay),wire(entry3,"correction",buildActivitySplitCorrection(entries[0],"void",null,date,entries))],owner,activities);
+ assert.equal(matchingActivitySplitEntries(voided,"expense",p).length,0);
+ assert.equal(matchingActivitySplitEntries(voided,"settlement",pay).length,1);
+ assert.ok(activitySplitParticipantHistory(voided,activityId).some(p=>p.id===friend));
+});
+test("PR102 preserves original relative slider allocations when roster changes",()=>{
+ const ids=["self",friend],v=adjustSplitPercent(ids,{},"self",7000),third=[...ids,other];
+ const expanded=resizeSplitPercent(ids,third,v);
+ assert.deepEqual(Object.values(expanded),["46.67","20.00","33.33"]);
+ const restored=resizeSplitPercent(third,ids,expanded);
+ assert.deepEqual(Object.values(restored),["70.00","30.00"]);
+ const bill=split({mode:"percent",amount:"100",values:v});
+ assert.deepEqual(percentFromSavedShares(bill.shares),v);
+});
+test("PR102 cash-only advance is not personal spending but is reviewable and reconciles actual account",()=>{
+ const p=split({mode:"percent",values:{self:"0",[friend]:"100"}});
+ const pay={activityId,date,from:friend,to:"self",minor:3000,method:"BANK"};
+ const entries=validateActivitySplitEntries([wire(entry1,"expense",p),wire(entry2,"settlement",pay)],owner,activities);
+ const active=activeActivitySplitEntries(entries);
+ const proj=projectEffectiveActivitySplitReadOnly(active,date);
+ assert.deepEqual(proj,projectActivitySplitReadOnly(entries,date));
+ assert.equal(proj.personalRows.length,0);assert.equal(proj.cashDeltaMinor,-17000);
+ assert.equal(activitySplitReviewRows(active)[0].amount,200);
+ const history=reconciliationRecentActivity([],[],[],"BANK",date,12,activitySplitAccountHistory(active,date));
+ assert.equal(history.reduce((n,r)=>n+r.amount,0),-170);
+ assert.ok(history.some(r=>r.kind==="split-settlement"));
+});
+test("PR102 audit workbook includes immutable correction history without altering source ledger",()=>{
+ const p=split({}),original=wire(entry1,"expense",p);
+ const rows=validateActivitySplitEntries([original],owner,activities);
+ const correction=wire(entry2,"correction",buildActivitySplitCorrection(rows[0],"edit",split({amount:"240"}),date,rows));
+ const entries=validateActivitySplitEntries([original,correction],owner,activities);
+ const {workbook,stats}=buildFinanceWorkbook({records:[],splitEntries:entries,exportedOn:date});
+ const audit=XLSX.utils.sheet_to_json(workbook.Sheets["Activity Split Audit"],{header:1});
+ assert.equal(audit.length,3);assert.equal(JSON.parse(audit[2][6].slice(5)).targetId,entry1);
+ verifyFinanceWorkbook(workbook,stats);assert.equal(original.payload.totalMinor,20000);
+});
+
+import {readFileSync} from "node:fs";
+test("PR102 stale split draft never falls through to ordinary write and review cannot edit projected record IDs",()=>{
+ const read=p=>readFileSync(new URL("../src/"+p,import.meta.url),"utf8");
+ const app=read("App.jsx"),review=read("FinanceReviewInbox.jsx"),hub=read("FinanceStage2Hub.jsx");
+ assert.match(app,/const splitMode=Boolean\(isTestEnvironment&&splitForActivity\)/);
+ assert.match(app,/onSubmit=\{splitMode\?submitActivitySplit:addRecord\}/);
+ assert.match(app,/if\(splitActivityChanged\)\{localizedFinanceAlert/);
+ assert.match(app,/disabled=\{splitBusy\|\|\(splitMode&&\(dataLoading\|\|splitActivityChanged\|\|form\.date>localToday\)\)\}/);
+ assert.match(app,/durableActivitySplitStorage\(owner,localStorage,sessionStorage\)/);
+ assert.match(app,/activeCloudReadRef\.current!==null/);
+ assert.match(review,/c\.record\.source==="activity-split"\?<button[^>]*[\s\S]*?onEditSplit\(c\.record\)/);
+ assert.match(hub,/FinanceReviewInbox records=\{reviewRecords\}/);
+ assert.match(hub,/FinanceRecurringBills bills=\{bills\} records=\{records\}/);
+});
+
+import {activitySplitDuplicateConflict,checkActivitySplitSafetyCapability,cancelActivitySplitRequestTest} from "../src/financeActivitySplitService.js";
+test("PR103 repayment correction folds cash and debt but retains original immutable payment",()=>{
+ const bill=wire(entry1,"expense",split({})),pay={activityId,date,from:friend,to:"self",minor:3000,method:"BANK"};
+ const original=wire(entry2,"settlement",pay),raw=validateActivitySplitEntries([bill,original],owner,activities);
+ const edit=buildActivitySplitCorrection(raw[1],"edit",{...pay,minor:2000,method:"CASH"},date,raw);
+ const changed=validateActivitySplitEntries([bill,original,wire(entry3,"correction",edit)],owner,activities);
+ assert.equal(projectActivitySplitReadOnly(changed,date).cashDeltaMinor,-18000);
+ assert.equal(projectActivitySplitReadOnly(changed,date).personalMinor,10000);
+ assert.equal(original.payload.minor,3000);
+ const e=effectiveActivitySplitEntries(changed).find(x=>x.id===entry2);
+ assert.equal(e.version,2);assert.equal(e.method,"CASH");
+ assert.throws(()=>buildActivitySplitCorrection(raw[1],"void",null,date,changed),/changed/);
+ const voided=validateActivitySplitEntries([bill,original,wire(entry3,"correction",edit),wire("00000000-0000-4000-8000-000000000014","correction",buildActivitySplitCorrection(e,"void",null,date,changed))],owner,activities);
+ assert.equal(projectActivitySplitReadOnly(voided,date).cashDeltaMinor,-20000);
+ assert.equal(activitySplitAccountHistory(effectiveActivitySplitEntries(voided),date).length,1);
+ const restored=validateActivitySplitEntries([bill,original,...voided.slice(2).map(x=>wire(x.id,x.kind,{activityId:x.activityId,date:x.date,targetId:x.targetId,expectedVersion:x.expectedVersion,action:x.action,replacement:x.replacement})),wire("00000000-0000-4000-8000-000000000015","correction",buildActivitySplitCorrection(effectiveActivitySplitEntries(voided).find(x=>x.id===entry2),"restore",null,date,voided))],owner,activities);
+ assert.equal(projectActivitySplitReadOnly(restored,date).cashDeltaMinor,-18000);
+ assert.throws(()=>validateActivitySplitEntries([bill,original,wire(entry3,"correction",{...edit,replacement:split({})})],owner,activities),/kind mismatch/);
+});
+test("PR103 server duplicate confirmation is bound to a valid conflict snapshot",()=>{
+ const msg="Possible duplicate split or repayment; confirm current matching entries";
+ assert.deepEqual(activitySplitDuplicateConflict({code:"P0001",message:msg,details:JSON.stringify([{id:entry1,version:2}])}),[{id:entry1,version:2}]);
+ assert.equal(activitySplitDuplicateConflict({code:"P0001",message:msg,details:'[{"id":"bad","version":1}]'}),null);
+ assert.equal(activitySplitDuplicateConflict({code:"P0001",message:"other",details:"[]"}),null);
+});
+test("PR103 old TEST server has no capability and cancelled request is verified before clearing",async()=>{
+ const target=(await import("../src/financeSupabaseTarget.js")).FINANCE_TEST_PROJECT_URL;
+ const storage=testStorage(),payload=split({}),id=await prepareActivitySplitRequest(owner,"expense",payload,storage,webcrypto);
+ const pending=JSON.parse(storage.getItem("mh-activity-split-pending:"+owner));
+ let response={data:null,error:{code:"PGRST202"}};
+ const client={supabaseUrl:target,auth:{getSession:async()=>({data:{session:{user:{id:owner},access_token:"synthetic-token"}}}),getUser:async()=>({data:{user:{id:owner}}})},rpc:()=>({setHeader:async()=>response})};
+ assert.equal(await checkActivitySplitSafetyCapability(client,owner),false);
+ response={data:true,error:null};assert.equal(await checkActivitySplitSafetyCapability(client,owner),true);
+ response={data:{id,status:"cancelled"},error:null};
+ assert.deepEqual(await cancelActivitySplitRequestTest(client,{ownerId:owner,activities,pending,cryptoProvider:webcrypto}),{id,status:"cancelled"});
+ response={data:{id,status:"committed",receipt:wire(id,"expense",payload)},error:null};
+ assert.equal((await cancelActivitySplitRequestTest(client,{ownerId:owner,activities,pending,cryptoProvider:webcrypto})).status,"committed");
+ response={data:{id,status:"committed",receipt:wire(id,"expense",{...payload,note:"other"})},error:null};
+ await assert.rejects(()=>cancelActivitySplitRequestTest(client,{ownerId:owner,activities,pending,cryptoProvider:webcrypto}),/differs/);
+ assert.equal(JSON.parse(storage.getItem("mh-activity-split-pending:"+owner)).id,id);
+});
+
+import {actualActivitySplitCashMinor,splitPercentEvidence} from "../src/financeActivitySplit.js";
+test("PR103 confirmed FX debit leaves reference expense and friend debt locked; resetting is explicit",()=>{
+ const b=split({currency:"CNY",amount:"200",mode:"percent",values:{self:"70",[friend]:"30"},quote:{currency:"CNY",requestedDate:date,date,rate:"0.6",source:"frankfurter-v2"}});
+ const bill={...b,percentBps:splitPercentEvidence(b,{self:"70",[friend]:"30"})};
+ const original=wire(entry1,"expense",bill),raw=validateActivitySplitEntries([original],owner,activities);
+ const correction=wire(entry2,"correction",buildActivitySplitCorrection(raw[0],"edit",{...bill,actualCashMinor:12500},date,raw));
+ const entries=validateActivitySplitEntries([original,correction],owner,activities);
+ const e=effectiveActivitySplitEntries(entries)[0];
+ assert.equal(actualActivitySplitCashMinor(e),12500);
+ assert.equal(projectActivitySplitReadOnly(entries,date).cashDeltaMinor,-12500);
+ assert.equal(projectActivitySplitReadOnly(entries,date).personalMinor,8400);
+ assert.deepEqual(activitySplitPositions([e]).payments,activitySplitPositions([bill]).payments);
+ const reset=wire(entry3,"correction",buildActivitySplitCorrection(e,"edit",bill,date,entries));
+ assert.equal(projectActivitySplitReadOnly(validateActivitySplitEntries([original,correction,reset],owner,activities),date).cashDeltaMinor,-12000);
+ assert.throws(()=>verifyActivitySplitEntry(wire(entry1,"expense",{...bill,percentBps:{self:6000,[friend]:4000}}),owner,activities),/rounding/);
+ assert.equal(original.payload.actualCashMinor,undefined);
+});
+test("PR103 voided settlement exports safely in separate trash sheet",()=>{
+ const b=wire(entry1,"expense",split({})),p=wire(entry2,"settlement",{activityId,date,from:friend,to:"self",minor:3000,method:"BANK"});
+ const raw=validateActivitySplitEntries([b,p],owner,activities);
+ const c=wire(entry3,"correction",buildActivitySplitCorrection(raw[1],"void",null,date,raw));
+ const entries=validateActivitySplitEntries([b,p,c],owner,activities);
+ const {workbook,stats}=buildFinanceWorkbook({records:[],splitEntries:entries,includeRecycleBin:true,exportedOn:date});
+ assert.ok(workbook.Sheets["Activity Payment Trash"]);verifyFinanceWorkbook(workbook,stats);
+});
+
+import {activitySplitRequestHash,withActivitySplitRequestLock,probeActivitySplitSafetyCapability,readPendingActivitySplit} from "../src/financeActivitySplitService.js";
+import {preserveOriginalSplitMethod,activitySplitPositionsOnDate} from "../src/financeActivitySplit.js";
+test("B01: acknowledged immutable receipt retains pending ID until same draft is safely retried",async()=>{
+ const storage=testStorage(),p=split({}),id=await prepareActivitySplitRequest(owner,"expense",p,storage,webcrypto);
+ const marker=readPendingActivitySplit(owner,storage);
+ const receipt=verifyActivitySplitEntry(wire(id,"expense",p),owner,activities);
+ assert.equal(await activitySplitPendingMatches(owner,receipt,marker,webcrypto),true);
+ assert.equal(await activitySplitRequestHash(owner,"expense",p,webcrypto),marker.hash);
+ assert.equal(await prepareActivitySplitRequest(owner,"expense",p,storage,webcrypto),id);
+ await assert.rejects(()=>prepareActivitySplitRequest(owner,"expense",{...p,note:"new draft"},storage,webcrypto),/unconfirmed/);
+ assert.equal(readPendingActivitySplit(owner,storage).id,id);
+ const app=readFileSync(new URL("../src/App.jsx",import.meta.url),"utf8");
+ const recovery=app.slice(app.indexOf("// Read only here: marker migration"),app.indexOf("return snapshot;",app.indexOf("// Read only here: marker migration")));
+ assert.doesNotMatch(recovery,/confirmActivitySplitRequest\(/);
+ assert.match(app,/This will NOT save the current draft/);
+});
+test("B03: origin-wide exclusive request lock rejects a second tab without queueing a stale click",async()=>{
+ let held=false,release;const locks={request:async(name,opts,cb)=>{
+  assert.equal(name,"mh-finance-split:"+owner);assert.deepEqual(opts,{mode:"exclusive",ifAvailable:true});
+  if(held)return cb(null);held=true;try{return await cb({name});}finally{held=false;}
+ }};
+ const first=withActivitySplitRequestLock(owner,locks,()=>new Promise(r=>release=r));
+ await assert.rejects(()=>withActivitySplitRequestLock(owner,locks,()=>{throw Error("must not execute");}),/Another tab/);
+ release(1);assert.equal(await first,1);
+ assert.equal(await withActivitySplitRequestLock(owner,locks,()=>2),2);
+ await assert.rejects(()=>withActivitySplitRequestLock(owner,null,()=>3),/unavailable/);
+ const broken=testStorage();broken.setItem("mh-activity-split-pending:"+owner,"not-json");
+ assert.throws(()=>readPendingActivitySplit(owner,broken));
+});
+test("B04: metadata-only edit preserves original method; changing shares or explicitly choosing a method does not",()=>{
+ const original=split({mode:"percent",values:{self:"70",[friend]:"30"}});
+ const exact={...original,mode:"amount",note:"updated"};
+ assert.equal(preserveOriginalSplitMethod(original,exact,true).mode,"percent");
+ assert.equal(preserveOriginalSplitMethod(original,exact,false).mode,"amount");
+ assert.equal(preserveOriginalSplitMethod(original,{...exact,shares:exact.shares.map((p,i)=>({...p,foreignMinor:p.foreignMinor+(i?1:-1)}))},true).mode,"amount");
+});
+test("B05: earlier repayment suggestions exclude later expenses and repayments",()=>{
+ const old=split({date:"2026-12-01"}),later=split({date:"2026-12-03"});
+ const pay={activityId,date:"2026-12-04",from:friend,to:"self",minor:5000,method:"BANK"};
+ assert.equal(activitySplitPositionsOnDate([old,later],[pay],"2026-12-01").payments[0].minor,10000);
+ assert.equal(activitySplitPositionsOnDate([old,later],[pay],"2026-12-04").payments[0].minor,15000);
+ assert.equal(activitySplitPositionsOnDate([old,later],[pay],"2026-11-30").payments.length,0);
+});
+test("B06: recycle-bin deep link focuses matching voided bill rather than editing or auto-restoring",()=>{
+ const ui=readFileSync(new URL("../src/FinanceActivitySplitHistory.jsx",import.meta.url),"utf8");
+ assert.match(ui,/if\(b\?\.voided\)\{setEditing\(null\);setTrashTarget\(\{id:b.id\}\);\}/);
+ assert.match(ui,/trashTargetRef\.current\?\.scrollIntoView/);
+ const panel=readFileSync(new URL("../src/FinanceActivityPanel.jsx",import.meta.url),"utf8");
+ assert.match(panel,/if\(!activityOpenRequest\|\|disabled\)return/);
+ assert.match(panel,/\[activityOpenRequest,disabled,openSplitRequest\?\.activityId\]/);
+ assert.match(ui,/ref=\{trashTarget\?\.id===b.id\?trashTargetRef:null\}/);
+});
+test("B07/B10: capability probe distinguishes old server, temporary failure, and subsequent success",async()=>{
+ const target=(await import("../src/financeSupabaseTarget.js")).FINANCE_TEST_PROJECT_URL;
+ let response={error:{code:"PGRST202",message:"Could not find finance_split_safety_capability"}};
+ const client={supabaseUrl:target,auth:{getSession:async()=>({data:{session:{user:{id:owner},access_token:"synthetic"}}}),getUser:async()=>({data:{user:{id:owner}}})},rpc:()=>({setHeader:async()=>response})};
+ assert.equal(await probeActivitySplitSafetyCapability(client,owner),"legacy");
+ response={error:{code:"503",message:"temporary failure"}};assert.equal(await probeActivitySplitSafetyCapability(client,owner),"unknown");
+ response={data:true,error:null};assert.equal(await probeActivitySplitSafetyCapability(client,owner),"ready");
+ const app=readFileSync(new URL("../src/App.jsx",import.meta.url),"utf8");
+ assert.match(app,/protocol==="unknown"\|\|splitSafetyEnabled&&protocol!=="ready"/);
+ assert.match(app,/window.addEventListener\("online",refresh\)/);
+});

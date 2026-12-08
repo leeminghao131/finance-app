@@ -4,10 +4,10 @@ import {requireCalendarDate} from "./financeCalendar.js";
 // Read-only reconciliation details. Claim advances and reimbursements affect
 // method CASH, never personal Income or Expense; Transfers remain zero-sum.
 export function reconciliationRecentActivity(
-  records,transfers,claimMovements,method,asOfDate,limit=12
+  records,transfers,claimMovements,method,asOfDate,limit=12,splitMovements=[]
 ) {
   requireCalendarDate(asOfDate);
-  if(!Array.isArray(records)||!Array.isArray(transfers)||!Array.isArray(claimMovements))
+  if(!Array.isArray(records)||!Array.isArray(transfers)||!Array.isArray(claimMovements)||!Array.isArray(splitMovements))
     throw Error("Complete reconciliation activity is not available.");
   const selected=canonicalFinanceMethod(method);
   if(!selected)return [];
@@ -28,6 +28,7 @@ export function reconciliationRecentActivity(
         amount:event.sen/100,note:event.kind==="advance"?
           "Claim advance (company expense, not personal Expense)":
           "Claim reimbursement (not personal Income)"})),
+    ...splitMovements.filter(event=>event.date<=asOfDate&&norm(event.method)===selected).map(event=>({id:event.id,date:event.date,kind:event.kind,amount:event.sen/100,note:event.note})),
   ];
   return rows.sort((a,b)=>b.date.localeCompare(a.date)).slice(0,limit);
 }
