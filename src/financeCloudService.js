@@ -22,7 +22,7 @@ async function readFinanceSnapshotOnce(client,userId,onProgress) {
       "id,from_method,to_method,amount,note,date,created_at,updated_at,version,deleted_at",
       userId,onProgress),
     loadEveryOwnedRow(client,"finance_activities",
-      "id,user_id,title,budget,status,started_on,ended_on,version,created_at,updated_at",
+      "id,user_id,title,budget,status,started_on,ended_on,version,created_at,updated_at"+(client.supabaseUrl===FINANCE_TEST_PROJECT_URL?",deleted_at":""),
       userId,onProgress),
     loadEveryOwnedRow(client,"finance_activity_links",
       "id,user_id,activity_id,record_id,removed_at,version,created_at,updated_at",
