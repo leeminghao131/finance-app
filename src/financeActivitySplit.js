@@ -53,6 +53,26 @@ export function editSplitAmountDraft(draft,ids,id,value){
  const remainderId=previous===id?(ids.find(x=>x!==id&&String(values[x]??"").trim()==="")??ids.filter(x=>x!==id).at(-1)??null):previous;
  return {...draft,values,remainderId};
 }
+// Slider values use integer hundredths of a percent. The remaining shares
+// are distributed proportionally, with deterministic rounding to exactly 100%.
+export function splitPercentValues(ids,values={}){
+ if(!ids.length)return {};
+ let weights;
+ try{
+  weights=ids.map(id=>minor(values[id],2,true));
+  if(weights.some(n=>n>10000)||weights.reduce((a,b)=>a+b,0)!==10000)throw Error("Incomplete percentages");
+ }catch{weights=allocateSplitMinor(10000,ids.map(()=>1));}
+ return Object.fromEntries(ids.map((id,i)=>[id,splitMinorText(weights[i])]));
+}
+export function adjustSplitPercent(ids,values,id,basisPoints){
+ if(ids.length<2||!ids.includes(id)||!Number.isInteger(basisPoints)||basisPoints<0||basisPoints>10000)throw Error("Invalid percentage slider");
+ const current=splitPercentValues(ids,values);
+ const others=ids.filter(x=>x!==id);
+ let weights=others.map(x=>minor(current[x],2,true));
+ if(weights.every(x=>x===0))weights=others.map(()=>1);
+ const rest=allocateSplitMinor(10000-basisPoints,weights);
+ return Object.fromEntries(ids.map(x=>[x,splitMinorText(x===id?basisPoints:rest[others.indexOf(x)])]));
+}
 export function calculateActivitySplit({activityId,date,currency="MYR",amount,quote=null,category,note="",payerId,method=null,participants,mode,values={}}){
  if(!validId(activityId))throw Error("Select an active Activity");
  requireCalendarDate(date);
