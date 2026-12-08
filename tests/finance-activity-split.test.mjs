@@ -210,3 +210,36 @@ test("Removing the final settled split retains repayment and produces reverse ne
  assert.equal(projectActivitySplitReadOnly(next,date).cashDeltaMinor,10000);
  assert.deepEqual(activitySplitPositions(effective.filter(e=>e.kind==="expense"),effective.filter(e=>e.kind==="settlement")).payments,[{from:"self",to:friend,minor:10000}]);
 });
+
+import {editSplitAmountDraft} from "../src/financeActivitySplit.js";
+import {visibleActivities,activeActivity,activityRecoveryDeadline,canRestoreActivity,ACTIVITY_RECOVERY_MS} from "../src/financeActivity.js";
+import {setFinanceActivityDeletedTest} from "../src/financeActivityService.js";
+test("Editing a saved RM650 exact bill keeps my RM400 share and recalculates the other after changing total to RM500",()=>{
+ const ids=["self",friend];
+ let draft={mode:"amount",values:{self:"400.00",[friend]:"250.00"},remainderId:friend};
+ let result=completeSplitAmounts("500","MYR",ids,draft.values,draft.remainderId);
+ assert.equal(result.values[friend],"100.00");
+ draft=editSplitAmountDraft({...draft,values:result.values},ids,"self","350");
+ result=completeSplitAmounts("500","MYR",ids,draft.values,draft.remainderId);
+ assert.equal(result.values[friend],"150.00");
+ draft=editSplitAmountDraft({...draft,values:result.values},ids,friend,"200");
+ result=completeSplitAmounts("500","MYR",ids,draft.values,draft.remainderId);
+ assert.equal(result.values.self,"300.00");
+ assert.equal(completeSplitAmounts("550","MYR",ids,draft.values,draft.remainderId).values.self,"350.00");
+ assert.equal(completeSplitAmounts("100","MYR",ids,draft.values,draft.remainderId).values.self,"");
+});
+test("Activity trash preserves full split and ordinary projections and enforces exact 30-day recovery window",()=>{
+ const at="2026-12-08T02:00:00.000Z",now=Date.parse(at),a={...activities[0],status:"paused",deletedAt:at},b={...activities[0],id:friend,status:"active"};
+ assert.equal(activityRecoveryDeadline(a),now+ACTIVITY_RECOVERY_MS);
+ assert.equal(canRestoreActivity(a,now+ACTIVITY_RECOVERY_MS-1),true);
+ assert.equal(canRestoreActivity(a,now+ACTIVITY_RECOVERY_MS),false);
+ assert.equal(canRestoreActivity(b,now),false);
+ assert.deepEqual(visibleActivities([a,b]),[b]);assert.equal(activeActivity([a,b]),b);
+ const wireRows=[wire(entry1,"expense",split({})),wire(entry2,"settlement",{activityId,date,from:friend,to:"self",minor:10000,method:"BANK"})];
+ assert.deepEqual(projectActivitySplitReadOnly(validateActivitySplitEntries(wireRows,owner,[a]),date),projectActivitySplitReadOnly(validateActivitySplitEntries(wireRows,owner,activities),date));
+});
+test("Activity delete and restore service does not even contact production",async()=>{
+ let calls=0;const client={supabaseUrl:"https://hlkciowyusbhwcwjzfsr.supabase.co",from(){calls++;throw Error("Unexpected call")}};
+ await assert.rejects(()=>setFinanceActivityDeletedTest(client,owner,activities[0],true),/TEST/);
+ assert.equal(calls,0);
+});
