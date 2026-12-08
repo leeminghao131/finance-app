@@ -189,7 +189,7 @@ test("Stage2.2 all-Method reconciliation is legible and confirmation required fo
 test("Stage2.2 execution checks fresh cloud snapshot before every transfer and stops on mismatch",()=>{
  const app=src("App.jsx"),service=src("financeReconciliationTransfers.js");
  assert.match(app,/async function executeStage2Reconciliation/);
- assert.match(app,/await fetchFinanceSnapshot\(supabase,accountId\)/);
+ assert.match(app,/await fetchFinanceSnapshot\(supabase,accountId,undefined,\{atomicTest:isTestEnvironment\}\)/);
  assert.match(app,/remoteMap.get\(method\)!==sen/);
  assert.match(app,/writeReconciliationTransfer\(supabase,accountId,validated,today\(\),i,crypto\)/);
  assert.match(app,/await loadCloudData\(\{background:true\}\)/);

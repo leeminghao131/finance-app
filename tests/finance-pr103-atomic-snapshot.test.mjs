@@ -23,7 +23,7 @@ test("Atomic snapshot uses verified TEST owner and falls back only for old serve
  const client={supabaseUrl:FINANCE_TEST_PROJECT_URL,auth:{getSession:async()=>({data:{session:{user:{id:owner},access_token:"synthetic"}}}),getUser:async()=>({data:{user:{id:owner}}})},rpc:()=>{calls++;return {setHeader:async()=>response};}};
  assert.equal((await tryAtomicFinanceSnapshotTest(client,owner)).records.length,1);
  response={error:{code:"54000",message:"PR103 atomic snapshot capacity exceeded"}};assert.equal(await tryAtomicFinanceSnapshotTest(client,owner),null);
- response={error:{code:"42501",message:"Permission denied"}};await assert.rejects(()=>tryAtomicFinanceSnapshotTest(client,owner),/Permission denied/);
+ response={error:{code:"42501",message:"Permission denied"}};await assert.rejects(()=>tryAtomicFinanceSnapshotTest(client,owner),e=>e.code==="42501"&&e.message==="Permission denied");
  response={error:{code:"PGRST202",message:"Could not find finance_pr103_verified_snapshot"}};assert.equal(await tryAtomicFinanceSnapshotTest(client,owner),null);
  assert.equal(await tryAtomicFinanceSnapshotTest(client,owner),null);assert.equal(calls,4);
 });
