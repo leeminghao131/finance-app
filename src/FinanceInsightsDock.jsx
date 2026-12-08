@@ -1,3 +1,4 @@
+import {visibleActivities} from "./financeActivity.js";
 import {localDateMY} from "./financeCalendar.js";
 import React,{useEffect,useLayoutEffect,useRef,useState} from "react";
 import FinanceWrapped from "./FinanceWrapped.jsx";
@@ -134,7 +135,7 @@ export default function FinanceInsightsDock({
   const slots=[
     {id:"wrapped",label:zh?"财务回顾":"Finance Wrapped",icon:"🎞️",node:
       <FinanceWrapped records={records} monthRows={monthRows}
-        budgetTemplate={budgetTemplate} activities={activities} activityLinks={personalActivityLinks??activityLinks}
+        budgetTemplate={budgetTemplate} activities={visibleActivities(activities)} activityLinks={personalActivityLinks??activityLinks}
         disabled={disabled} dockButton/>},
     {id:"activity",label:zh?"旅行／活动记账":"Activity Mode",icon:"🎒",node:
       <FinanceActivityPanel activities={activities} links={activityLinks}
