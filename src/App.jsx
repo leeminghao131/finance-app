@@ -21,7 +21,7 @@ import FinanceInsightsDock from "./FinanceInsightsDock.jsx";
 import {claimCashMovements,claimCashSenUntil,claimSummary,withClaimMethodBalances} from "./financeClaims.js";
 import {createFinanceClaim,createFinanceClaimRepayment,submitFinanceClaim,cancelFinanceClaim,voidFinanceClaimRepayment} from "./financeClaimService.js";
 import FinanceActivitySplitFields,{newActivitySplitDraft,previewActivitySplitForm} from "./FinanceActivitySplitFields.jsx";
-import {activityAnalysisScope,effectiveActivitySplitEntries,activeActivitySplitEntries,projectActivitySplitReadOnly,withActivitySplitMethodBalances,activitySplitPersonalRecords,activitySplitPersonalLinks,saveActivitySplitEntryTest,prepareActivitySplitRequest,confirmActivitySplitRequest,readPendingActivitySplit,durableActivitySplitStorage,activitySplitPendingMatches,matchingActivitySplitEntries,fetchActivitySplitEntriesTest,activitySplitReviewRows,activitySplitAccountHistory,projectEffectiveActivitySplitReadOnly,checkActivitySplitSafetyCapability,activitySplitDuplicateConflict,cancelActivitySplitRequestTest} from "./financeActivitySplitService.js";
+import {activityAnalysisScope,effectiveActivitySplitEntries,activeActivitySplitEntries,projectActivitySplitReadOnly,withActivitySplitMethodBalances,activitySplitPersonalRecords,activitySplitPersonalLinks,saveActivitySplitEntryTest,prepareActivitySplitRequest,confirmActivitySplitRequest,readPendingActivitySplit,durableActivitySplitStorage,activitySplitPendingMatches,matchingActivitySplitEntries,fetchActivitySplitEntriesTest,activitySplitReviewRows,activitySplitAccountHistory,projectEffectiveActivitySplitReadOnly,checkActivitySplitSafetyCapability,activitySplitDuplicateConflict,cancelActivitySplitRequestTest,activitySplitRequestHash,withActivitySplitRequestLock,probeActivitySplitSafetyCapability} from "./financeActivitySplitService.js";
 import {activeActivity,activityOfRecord,visibleActivities} from "./financeActivity.js";
 import {setFinanceActivityDeletedTest,createFinanceActivity,updateFinanceActivity,linkFinanceExpense,unlinkFinanceExpense,currentActiveActivity} from "./financeActivityService.js";
 import FinanceStage2Hub from "./FinanceStage2Hub.jsx";
@@ -65,7 +65,7 @@ import { normalizeRecord, normalizeTransfer, toRecordPayload } from "./financeRe
 import { fetchFinanceSnapshot } from "./financeCloudService.js";
 import {loadSnapshotAfterWriteStability} from "./financeSnapshotReadGuard.js";
 import { getRecordRequestId, confirmRecordRequest, getTransferRequestId, confirmTransferRequest, assertRecoveredRecordMatchesPayload, assertRecoveredTransferMatchesPayload } from "./financeSaveIdempotency.js";
-import {readAtomicActivityExpense,prepareAtomicActivityExpense,confirmAtomicActivityExpense,checkAtomicActivityExpenseCapability,saveAtomicActivityExpense,resolveAtomicActivityExpense} from "./financeActivityAtomicExpense.js";
+import {readAtomicActivityExpense,prepareAtomicActivityExpense,confirmAtomicActivityExpense,checkAtomicActivityExpenseCapability,saveAtomicActivityExpense,resolveAtomicActivityExpense,probeAtomicActivityExpenseCapability} from "./financeActivityAtomicExpense.js";
 import {isCurrentFinanceOwner,matchesOpenedVersion,removeRowById,upsertUniqueVersionedRow,replaceExistingVersionedRow,hasNewerVersion} from "./financeMutationSafety.js";
 import {DEFAULT_FINANCE_BALANCE_ALERT,readFinanceBalanceAlert,saveFinanceBalanceAlert,normalizedFinanceBalanceAlert} from "./financeBalanceAlertPreference.js";
 import {heatmapScopeMonths,heatmapPageMonth,heatmapShiftMonth,heatmapMonthCalendarDays,heatmapMonthIndex} from "./financeHeatmapScope.js";
@@ -809,9 +809,23 @@ function FinanceVisualizerAppContent() {
   const [splitSafetyOwner,setSplitSafetyOwner]=useState(null);
   const [atomicExpenseOwner,setAtomicExpenseOwner]=useState(null);
   const atomicExpenseEnabled=isTestEnvironment&&!!user?.id&&atomicExpenseOwner===user.id;
-  useEffect(()=>{let active=true;setAtomicExpenseOwner(null);if(isTestEnvironment&&user?.id&&supabase)checkAtomicActivityExpenseCapability(supabase,user.id).then(ok=>{if(active&&ok)setAtomicExpenseOwner(user.id);});return()=>{active=false;};},[isTestEnvironment,user?.id]);
   const splitSafetyEnabled=isTestEnvironment&&!!user?.id&&splitSafetyOwner===user.id;
-  useEffect(()=>{let active=true;setSplitSafetyOwner(null);if(isTestEnvironment&&user?.id&&supabase)checkActivitySplitSafetyCapability(supabase,user.id).then(ok=>{if(active&&ok)setSplitSafetyOwner(user.id);});return()=>{active=false;};},[isTestEnvironment,user?.id]);
+  // Refresh on reconnect/focus as well as login. A transient probe failure
+  // cannot revoke an already observed capability and silently downgrade writes.
+  useEffect(()=>{
+    const owner=user?.id;let active=true,sequence=0;
+    setAtomicExpenseOwner(null);setSplitSafetyOwner(null);
+    if(!isTestEnvironment||!owner||!supabase)return;
+    const refresh=async()=>{const n=++sequence;const [atomic,split]=await Promise.all([probeAtomicActivityExpenseCapability(supabase,owner),probeActivitySplitSafetyCapability(supabase,owner)]);
+      if(!active||n!==sequence||liveUserIdRef.current!==owner)return;
+      if(atomic==="ready")setAtomicExpenseOwner(owner);
+      if(split==="ready")setSplitSafetyOwner(owner);
+    };
+    const visible=()=>{if(!document.hidden)void refresh();};
+    void refresh();window.addEventListener("online",refresh);window.addEventListener("focus",refresh);document.addEventListener("visibilitychange",visible);
+    const timer=window.setInterval(visible,60000);
+    return()=>{active=false;window.clearInterval(timer);window.removeEventListener("online",refresh);window.removeEventListener("focus",refresh);document.removeEventListener("visibilitychange",visible);};
+  },[isTestEnvironment,user?.id]);
   const splitPendingRef=useRef(false);
   const [claims,setClaims]=useState([]);
   const [claimRepayments,setClaimRepayments]=useState([]);
@@ -1180,11 +1194,11 @@ useEffect(() => {
       // Apply the entire verified snapshot synchronously. Receipt hashing is
       // post-commit and cannot delay or overwrite the verified ledger.
       if(isTestEnvironment&&!splitPendingRef.current){try{
-        const storage=durableActivitySplitStorage(accountId,localStorage,sessionStorage);
-        const pendingSplit=readPendingActivitySplit(accountId,storage);
+        // Read only here: marker migration/release belongs inside the write lock.
+        const pendingSplit=readPendingActivitySplit(accountId,localStorage)??readPendingActivitySplit(accountId,sessionStorage);
         const entry=pendingSplit&&snapshot.splitEntries?.find(x=>x.id===pendingSplit.id);
         if(entry)void activitySplitPendingMatches(accountId,entry,pendingSplit,crypto).then(ok=>{
-          if(ok&&isCurrent()&&!splitPendingRef.current&&readPendingActivitySplit(accountId,storage)?.id===pendingSplit.id){confirmActivitySplitRequest(accountId,pendingSplit.id,storage);setSyncStatus("Prior split save confirmed — review history before submitting again.");}
+          if(ok&&isCurrent()&&!splitPendingRef.current)setSyncStatus("Prior split save confirmed — retry the same draft to acknowledge, or review history before a different save.");
         }).catch(()=>{});
       }catch{/* verified snapshot remains usable */}}
       return snapshot;
@@ -2089,6 +2103,9 @@ function playIncomeCoinSound() {
 
 async function resolvePendingSplit(){
     const owner=user?.id;
+    try{return await withActivitySplitRequestLock(owner,navigator.locks,()=>resolvePendingSplitLocked(owner));}catch(e){localizedFinanceAlert(e.message||String(e));}
+  }
+async function resolvePendingSplitLocked(owner){
     if(!splitSafetyEnabled||!activityReady()||splitPendingRef.current||recordCreationPendingRef.current)return;
     if(!window.confirm(isChinese?"检查未确认请求。如果尚未保存，将永久取消这次请求；如果已保存，保留原交易。继续？":"Check the unconfirmed request. If not committed, cancel that request permanently; if committed, retain the original transaction. Continue?"))return;
     splitPendingRef.current=true;setSplitBusy(true);
@@ -2103,22 +2120,39 @@ async function resolvePendingSplit(){
       if(liveUserIdRef.current!==owner)return;
       // Never clear a marker based on an unverified response or a changed account.
       if(result.status==="cancelled"||refreshed?.splitEntries?.some(x=>x.id===pending.id)&&await activitySplitPendingMatches(owner,result.receipt,pending,crypto)){
-        confirmActivitySplitRequest(owner,pending.id,storage);
-        setSyncStatus(result.status==="cancelled"?"Pending request cancelled. Review the retained draft before a new save.":"Original split was saved. Review history before submitting again.");
+        if(result.status==="cancelled")confirmActivitySplitRequest(owner,pending.id,storage);
+        setSyncStatus(result.status==="cancelled"?"Pending request cancelled. Review the retained draft before a new save.":"Original split was saved. Same draft retry acknowledges it without another write; review history before a different save.");
       }else setSyncStatus("Prior split committed; cloud verification still required.");
     }catch(e){if(liveUserIdRef.current===owner)localizedFinanceAlert(e.message||String(e));}
     finally{splitPendingRef.current=false;setSplitBusy(false);}
   }
 async function saveSplitCommand(kind,payload){
     const owner=user?.id;
+    return withActivitySplitRequestLock(owner,navigator.locks,()=>saveSplitCommandLocked(owner,kind,payload));
+  }
+async function saveSplitCommandLocked(owner,kind,payload){
     if(!isTestEnvironment||!activityReady()||splitPendingRef.current||recordCreationPendingRef.current||reconciliationPendingRef.current)throw Error("Wait for verified TEST data before saving");
     splitPendingRef.current=true;setSplitBusy(true);
     let id,storage;
     try{
       storage=durableActivitySplitStorage(owner,localStorage,sessionStorage);
+      const pending=readPendingActivitySplit(owner,storage);
+      if(pending&&pending.hash!==await activitySplitRequestHash(owner,kind,payload,crypto)){
+        const latest=await fetchActivitySplitEntriesTest(supabase,owner,activities);
+        const receipt=latest.find(x=>x.id===pending.id);
+        if(liveUserIdRef.current!==owner)throw Error("Account changed");
+        if(receipt&&await activitySplitPendingMatches(owner,receipt,pending,crypto)&&window.confirm(isChinese?"上一笔已保存。确认已核对历史并解除旧请求？本次不会保存新草稿。":"The prior request was saved. Acknowledge it after reviewing history? This will NOT save the current draft.")){
+          confirmActivitySplitRequest(owner,pending.id,storage);
+          throw Error("Prior receipt acknowledged; review the current draft and submit separately if needed.");
+        }
+        throw Error("A prior split request is unconfirmed. Retry its exact draft or resolve it first.");
+      }
+      const protocol=await probeActivitySplitSafetyCapability(supabase,owner);
+      if(liveUserIdRef.current!==owner||protocol==="unknown"||splitSafetyEnabled&&protocol!=="ready")throw Error("Split server capability not verified. Reconnect and retry; nothing saved.");
+      if(protocol==="ready")setSplitSafetyOwner(owner);
       // Check current cloud entries, not just the cached screen. This is a
       // warning, not an atomic cross-device uniqueness constraint.
-      if(!splitSafetyEnabled&&(kind==="expense"||kind==="settlement")&&!readPendingActivitySplit(owner,storage)){
+      if(protocol==="legacy"&&(kind==="expense"||kind==="settlement")&&!readPendingActivitySplit(owner,storage)){
         const latest=await fetchActivitySplitEntriesTest(supabase,owner,activities);
         if(liveUserIdRef.current!==owner)throw Error("Account changed");
         if(matchingActivitySplitEntries(latest,kind,payload).length&&!window.confirm(isChinese?"云端已有相同分账或还款。确认这是另一笔实际发生的交易？":"An identical split or repayment already exists in the cloud. Confirm this is a separate real transaction?"))throw Error("Possible duplicate: nothing saved.");
@@ -2128,7 +2162,7 @@ async function saveSplitCommand(kind,payload){
       let saved;
       try{saved=await saveActivitySplitEntryTest(supabase,command);}
       catch(error){
-        const matches=splitSafetyEnabled?activitySplitDuplicateConflict(error):null;
+        const matches=protocol==="ready"?activitySplitDuplicateConflict(error):null;
         if(!matches||liveUserIdRef.current!==owner)throw error;
         if(!window.confirm(isChinese?`云端已有 ${matches.length} 笔相同记录。确认这是另一笔实际发生的交易？`:`${matches.length} identical cloud record(s) found. Confirm this is a separate real transaction?`))throw error;
         saved=await saveActivitySplitEntryTest(supabase,{...command,confirmedMatches:matches});
@@ -2174,12 +2208,22 @@ async function resolvePendingActivityExpense(){
   if(!marker){setSyncStatus("No pending Activity Expense.");return;}
   const result=await resolveAtomicActivityExpense(supabase,owner,marker,crypto);
   if(liveUserIdRef.current!==owner)return;
-  if(result.status==="committed")markLedgerWriteConfirmed();
+  if(result.status==="committed"||result.status==="committedChanged")markLedgerWriteConfirmed();
   const snapshot=await loadCloudData({background:true});
   if(liveUserIdRef.current!==owner)return;
-  if(result.status==="cancelled"||snapshot?.records?.some(r=>String(r.id)===String(result.data?.id))&&snapshot?.activityLinks?.some(l=>l.id===result.link?.id&&!l.removedAt)){
+  const committedId=result.status==="committedChanged"?result.recordId:String(result.data?.id);
+  const verifiedCommitted=[...(snapshot?.records??[]),...(snapshot?.deletedRecords??[])].some(r=>String(r.id)===committedId);
+  if(result.status==="cancelled"){
    confirmAtomicActivityExpense(owner,marker.request.requestId,localStorage);
-   setSyncStatus(result.status==="cancelled"?"Pending Activity Expense cancelled. Review draft before saving again.":"Original Activity Expense saved. Review history before submitting again.");
+   setSyncStatus("Pending Activity Expense cancelled. Review draft before saving again.");
+  }else if(verifiedCommitted){
+   // Explicit acknowledgement also discards the visible entry draft; no
+   // stale saved form can become a second Expense. Unrelated drafts are never
+   // discarded without the user's confirmation.
+   if(!window.confirm(isChinese?"原支出已保存（可能已被另一设备修改或删除）。确认核对历史、解除请求并清空当前记账草稿？":"The original Expense was saved (possibly edited or deleted later). Confirm you reviewed history and want to release the request and clear the current entry draft?"))return;
+   confirmAtomicActivityExpense(owner,marker.request.requestId,localStorage);
+   setForm(p=>({...p,amount:amountEntryMode==="rm"?"":"0.00",note:"",date:today()}));setFxForeignAmount("");
+   setSyncStatus("Original Activity Expense acknowledged. No new record created.");
   }else setSyncStatus("Activity Expense committed; full cloud verification required.");
  }catch(error){if(liveUserIdRef.current===owner)localizedFinanceAlert(error.message||String(error));}
  finally{recordCreationPendingRef.current=false;}
@@ -2205,10 +2249,17 @@ async function addRecord(e) {
     // Existing ordinary pending requests keep the legacy recovery route. New
     // TEST Activity expenses freeze the original association in a separate marker.
     const atomicPending=isTestEnvironment?readAtomicActivityExpense(user.id,localStorage):null;
-    const useAtomic=Boolean(atomicPending||atomicExpenseEnabled&&pendingActivity&&!sessionStorage.getItem("mh-finance-pending-record-v1:"+user.id));
+    let atomicProtocol="legacy";
+    if(isTestEnvironment&&(atomicPending||pendingActivity)&&!sessionStorage.getItem("mh-finance-pending-record-v1:"+user.id)){
+      atomicProtocol=await probeAtomicActivityExpenseCapability(supabase,user.id);
+      if(liveUserIdRef.current!==user.id)return;
+      if(atomicProtocol==="unknown"||atomicExpenseEnabled&&atomicProtocol!=="ready"||atomicPending&&atomicProtocol!=="ready")throw Error("Activity Expense server capability not verified. Reconnect and retry; nothing saved.");
+      if(atomicProtocol==="ready")setAtomicExpenseOwner(user.id);
+    }
+    const useAtomic=Boolean(atomicPending||atomicProtocol==="ready"&&pendingActivity&&!sessionStorage.getItem("mh-finance-pending-record-v1:"+user.id));
     let atomicResult=null;
     if(useAtomic){
-      if(!atomicExpenseEnabled||!activityReady())throw Error("Wait for verified TEST Activity Expense support; prior request remains protected");
+      if(atomicProtocol!=="ready"||!activityReady())throw Error("Wait for verified TEST Activity Expense support; prior request remains protected");
       const marker=await prepareAtomicActivityExpense(user.id,payload,pendingActivity,localStorage,crypto);
       atomicResult=await saveAtomicActivityExpense(supabase,user.id,marker,payload);
       if(liveUserIdRef.current!==user.id)return;

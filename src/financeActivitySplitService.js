@@ -156,11 +156,27 @@ export function activitySplitPersonalLinks(links,projection){
 // and UUID are stored; no financial values or names are persisted locally.
 const pendingKey=owner=>"mh-activity-split-pending:"+owner;
 export function readPendingActivitySplit(owner,storage){
- try{const v=JSON.parse(storage.getItem(pendingKey(owner))||"null");return uuid.test(v?.id??"")&&/^[a-f0-9]{64}$/.test(v?.hash??"")?v:null;}catch{return null;}
+ const raw=storage.getItem(pendingKey(owner));
+ if(raw===null)return null;
+ const v=JSON.parse(raw);
+ if(!uuid.test(v?.id??"")||!/^[a-f0-9]{64}$/.test(v?.hash??""))throw Error("Invalid pending split request marker. Do not submit another split until reviewed.");
+ return v;
+}
+export async function activitySplitRequestHash(owner,kind,payload,cryptoProvider){
+ const bytes=await cryptoProvider.subtle.digest("SHA-256",new TextEncoder().encode(canonical({owner,kind,payload})));
+ return Array.from(new Uint8Array(bytes),x=>x.toString(16).padStart(2,"0")).join("");
+}
+// A non-queued origin-wide lock covers marker migration, save, recovery and
+// release. Never replay a queued click after another tab has completed it.
+export async function withActivitySplitRequestLock(owner,locks,work){
+ if(!uuid.test(owner)||typeof locks?.request!=="function")throw Error("Secure cross-tab request tracking is unavailable. Use a supported Chrome/Edge browser.");
+ return locks.request("mh-finance-split:"+owner,{mode:"exclusive",ifAvailable:true},lock=>{
+  if(!lock)throw Error("Another tab is saving or resolving a split. Review its result first.");
+  return work();
+ });
 }
 export async function prepareActivitySplitRequest(owner,kind,payload,storage,cryptoProvider){
- const bytes=await cryptoProvider.subtle.digest("SHA-256",new TextEncoder().encode(canonical({owner,kind,payload})));
- const hash=Array.from(new Uint8Array(bytes),x=>x.toString(16).padStart(2,"0")).join("");
+ const hash=await activitySplitRequestHash(owner,kind,payload,cryptoProvider);
  const old=readPendingActivitySplit(owner,storage);
  if(old){if(old.hash!==hash)throw Error("A prior split save is unconfirmed. Retry exactly the same data or refresh to verify its receipt first.");return old.id;}
  const id=cryptoProvider.randomUUID();storage.setItem(pendingKey(owner),JSON.stringify({id,hash}));return id;
@@ -194,7 +210,7 @@ export function activitySplitParticipantHistory(entries,activityId){
 export function durableActivitySplitStorage(owner,persistent,legacy){
  const old=readPendingActivitySplit(owner,legacy),current=readPendingActivitySplit(owner,persistent);
  if(old&&current&&!same(old,current))throw Error("Two unconfirmed split requests exist. Check both original tabs before retrying.");
- if(old&&!current)persistent.setItem(pendingKey(owner),JSON.stringify(old));
+ if(old&&!current){persistent.setItem(pendingKey(owner),JSON.stringify(old));if(!same(readPendingActivitySplit(owner,persistent),old))throw Error("Pending split marker was not persisted");}
  if(old)confirmActivitySplitRequest(owner,old.id,legacy);
  return persistent;
 }
@@ -241,16 +257,18 @@ export function activitySplitDuplicateConflict(error){
   return rows;
  }catch{return null;}
 }
-export async function checkActivitySplitSafetyCapability(client,ownerId){
+export async function probeActivitySplitSafetyCapability(client,ownerId){
  try{
   const token=await verifyOwner(client,ownerId);
   const req=client.rpc("finance_split_safety_capability",{p_owner:ownerId});
-  if(typeof req?.setHeader!=="function")return false;
+  if(typeof req?.setHeader!=="function")return "unknown";
   const r=await req.setHeader("Authorization","Bearer "+token);
-  if(r.error||r.data!==true)return false;
-  await verifyOwner(client,ownerId);return true;
- }catch{return false;}
+  await verifyOwner(client,ownerId);
+  if(r.error?.code==="PGRST202"&&String(r.error.message||"").includes("finance_split_safety_capability"))return "legacy";
+  return !r.error&&r.data===true?"ready":"unknown";
+ }catch{return "unknown";}
 }
+export async function checkActivitySplitSafetyCapability(client,ownerId){return await probeActivitySplitSafetyCapability(client,ownerId)==="ready";}
 
 export async function cancelActivitySplitRequestTest(client,{ownerId,activities,pending,cryptoProvider}){
  if(!uuid.test(pending?.id??"")||!/^([a-f0-9]{64})$/.test(pending?.hash??""))throw Error("Unconfirmed split request required");

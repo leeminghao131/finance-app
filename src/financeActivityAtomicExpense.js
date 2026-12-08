@@ -47,9 +47,11 @@ async function rpc(client,owner,name,args){
  await ownerToken(client,owner);
  return result.data;
 }
-export async function checkAtomicActivityExpenseCapability(client,owner){
- try{return await rpc(client,owner,"finance_activity_atomic_capability",{p_owner:owner})===true;}catch{return false;}
+export async function probeAtomicActivityExpenseCapability(client,owner){
+ try{return await rpc(client,owner,"finance_activity_atomic_capability",{p_owner:owner})===true?"ready":"unknown";}
+ catch(e){return e?.code==="PGRST202"&&String(e.message||"").includes("finance_activity_atomic_capability")?"legacy":"unknown";}
 }
+export async function checkAtomicActivityExpenseCapability(client,owner){return await probeAtomicActivityExpenseCapability(client,owner)==="ready";}
 function verifyReceipt(data,owner,marker,payload){
  const row=data?.record,link=data?.link;
  if(row?.user_id!==owner||row.client_request_id!==marker.request.requestId||row.deleted_at||!link||link.user_id!==owner||link.activity_id!==marker.activityId||String(link.record_id)!==String(row.id)||link.removed_at)throw Error("Original Expense or Activity link differs; review cloud history");
@@ -70,6 +72,8 @@ export async function resolveAtomicActivityExpense(client,owner,marker,cryptoPro
  let serialized=JSON.stringify(marker.request);
  const temp={getItem:()=>serialized,setItem:(_k,v)=>{serialized=v;}};
  const recovered=await getRecordRequestId(owner,row,temp,cryptoProvider);
- if(recovered!==marker.request.requestId)throw Error("Committed Expense has been changed; review Transaction Records before proceeding");
+ // The immutable request identity establishes that a write happened, even if
+ // another device subsequently changed or removed the original association.
+ if(recovered!==marker.request.requestId||row.deleted_at||data.link?.user_id!==owner||data.link?.activity_id!==marker.activityId||String(data.link?.record_id)!==String(row.id)||data.link?.removed_at)return {status:"committedChanged",recordId:String(row.id)};
  return {status:"committed",...verifyReceipt(data,owner,marker,row)};
 }
