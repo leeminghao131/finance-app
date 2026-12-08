@@ -1265,7 +1265,9 @@ useEffect(() => {
       const saved=await setFinanceActivityDeletedTest(supabase,owner,activity,remove);
       if(liveUserIdRef.current!==owner)throw Error("Account changed");
       markLedgerWriteConfirmed();
-      await loadCloudData({background:true});
+      const refreshed=await loadCloudData({background:true});
+      if(liveUserIdRef.current!==owner)throw Error("Account changed");
+      if(!refreshed?.activities?.some(a=>a.id===saved.id&&a.version===saved.version))throw Error("Activity saved, but cloud refresh not confirmed. Refresh before retrying.");
       if(remove&&activityFilterId===activity.id){setActivityFilterId("");setFilterMode("month");}
       return saved;
     }catch(e){if(liveUserIdRef.current===owner)await loadCloudData({background:true});throw e;}
@@ -3499,7 +3501,7 @@ categoryOptionsFor={categoryOptionsFor}
         <FinanceRuleAssistant userId={user?.id} onOpenTool={openStage2DockTool}
           ctx={{ready:initialDataReady&&!dataLoading,records:personalRecords,totalBalance,
             methods:methodBalances,monthRows,budgets,reviewState,bills:recurringBills,
-            activities,activityLinks:personalActivityLinks,goals:savingsGoals,forecastPlans,openingBalanceTotal,
+            activities:selectableActivities,activityLinks:personalActivityLinks,goals:savingsGoals,forecastPlans,openingBalanceTotal,
              claimMovements:cashAdjustments,asOfDate:localToday,forecastMonth}}/>
         <footer className="pb-6 text-center text-xs text-slate-400">记账可视化软件 · Data synced with Supabase cloud · {records.length} total records</footer>
       </div>
