@@ -19,7 +19,8 @@ export default function FinanceHeatmapDayDetails({
   const zh=language==="zh";
   const rows=date&&date<=asOfDate?rowsForDate(records,date):[];
   const calendar=date?financeCalendarDaySummary(events,date):null;
-  const cashMovements=(calendar?.events||[]).filter(e=>!e.planned&&["claim-out","claim-in","transfer","split-payment"].includes(e.kind));
+  const cashMovements=(calendar?.events||[]).filter(e=>!e.planned&&!e.splitBill&&["claim-out","claim-in","transfer","split-payment"].includes(e.kind));
+  const splitBills=(calendar?.events||[]).filter(e=>!e.planned&&e.splitBill);
   const scheduled=(calendar?.events||[]).filter(e=>e.planned);
   const t=(cn,en)=>zh?cn:en;
   const incomes=rows.filter(row=>row.type==="income");
@@ -70,7 +71,14 @@ export default function FinanceHeatmapDayDetails({
       </div>
       <div className="mh-calendar-detail__extras">
         <section className="mh-heat-detail__section" aria-label={t("当天其他现金流","Other daily cash movements")}>
-          <header><h3>{t("资金移动 · Claim / Transfer","Cash movements · Claim / Transfer")}</h3><strong>{cashMovements.length}</strong></header>
+          <header><h3>{splitBills.length||cashMovements.some(e=>e.kind==="split-payment")?t("资金移动 · 报销／转账／分账","Cash movements · Claim / Transfer / Split"):t("资金移动 · Claim / Transfer","Cash movements · Claim / Transfer")}</h3><strong>{cashMovements.length+splitBills.length}</strong></header>
+          {splitBills.map(item=><article key={item.id} className="mh-heat-detail__record">
+            <div className="mh-heat-detail__record-head"><strong>{t("分账付款核对","Split payment breakdown")}</strong><b>{rm(item.actualDebitSen/100)}</b></div>
+            <p className="mh-heat-detail__meta"><span data-i18n-ignore>{item.title}</span>{item.method?" · "+item.method:""}</p>
+            <p>{t("个人份额","Personal share")} {rm(item.personalSen/100)} · {t("账户扣款","Account debit")} {rm(item.actualDebitSen/100)}</p>
+            <p>{t("现金调整（个人份额减扣款）","Cash adjustment (share minus debit)")} {rm((item.personalSen-item.actualDebitSen)/100)}</p>
+            {item.bankDebitConfirmed&&<p>{t("参考扣款","Reference debit")} {rm(item.referenceDebitSen/100)}</p>}
+          </article>)}
           {cashMovements.length?<div className="mh-heat-detail__records">
             {cashMovements.map(item=><article key={item.id} className="mh-heat-detail__record">
               <div className="mh-heat-detail__record-head">
@@ -82,7 +90,7 @@ export default function FinanceHeatmapDayDetails({
                 <span data-i18n-ignore>{item.title}</span>{item.method?" · "+item.method:""}
               </p>
             </article>)}
-          </div>:<p className="mh-heat-detail__empty">{t("没有其他现金流事件","No additional cash events")}</p>}
+          </div>:splitBills.length?null:<p className="mh-heat-detail__empty">{t("没有其他现金流事件","No additional cash events")}</p>}
         </section>
         <section className="mh-heat-detail__section" aria-label={t("预计和待办事项","Scheduled financial events")}>
           <header><h3>{t("预计／待处理 · 不计入真实余额","Scheduled · Excluded from real balance")}</h3><strong>{scheduled.length}</strong></header>

@@ -84,7 +84,7 @@ export function financeCalendarEventsForRange({
     const real=e.date<=asOfDate;
     if(e.kind==="expense"&&(e.personalMinor||e.cashMinor)){
       const cash=actualActivitySplitCashMinor(e);
-      push({id:"split:"+e.id,sourceId:e.id,date:e.date,kind:e.personalMinor?"expense":"split-payment",title:e.category,method:e.method||"",note:e.note||"",amountSen:e.personalMinor||cash,cashSen:real?-cash:0,planned:!real,status:real?"actual":"future-record"});
+      push({id:"split:"+e.id,sourceId:e.id,date:e.date,kind:e.personalMinor?"expense":"split-payment",title:e.category,method:e.method||"",note:e.note||"",amountSen:e.personalMinor||cash,cashSen:real?-cash:0,splitBill:true,personalSen:e.personalMinor,actualDebitSen:cash,referenceDebitSen:e.cashMinor,bankDebitConfirmed:e.actualCashMinor!==undefined,planned:!real,status:real?"actual":"future-record"});
     }else if(e.kind==="settlement"&&(e.from==="self"||e.to==="self")){
       push({id:"split-settlement:"+e.id,sourceId:e.id,date:e.date,kind:"split-payment",title:"Split settlement",method:e.method,amountSen:e.minor,cashSen:real?(e.from==="self"?-e.minor:e.minor):0,planned:!real,status:real?"actual":"future-record"});
     }
