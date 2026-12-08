@@ -60,11 +60,13 @@ export default function FinanceActivityPanel({
     if(!created)throw Error(t("未确认保存，请刷新云端再重试。","Save not confirmed. Reload cloud first."));
     setTitle("");setBudget("");setSelectedId(created.id);
   });
-  const trashActivity=(a,remove)=>run(remove?"trash":"restore",async()=>{
+  const trashActivity=(a,remove)=>{
     if(!window.confirm(remove?t("删除整个活动？所有消费、分账和还款原样保留，30 天内可恢复；活动暂时不能编辑。","Remove this Activity? All expenses, splits and repayments stay unchanged. Restore within 30 days; archived contents are read-only."):t("恢复活动及全部原始记录？","Restore this Activity with all original records?")))return;
+    return run(remove?"trash":"restore",async()=>{
     const saved=await onTrash(a,remove);if(!saved)throw Error(t("操作未确认，请刷新。","Change unconfirmed; refresh."));
     setSelectedId(remove?"":saved.id);setEditing(false);
-  });
+    });
+  };
   const status=next=>{
     if(!selected||pendingRef.current||disabled)return;
     if(next==="finished"&&!window.confirm(t("结束后不会再自动关联新支出。结束的活动保留全部历史。确认结束？",
