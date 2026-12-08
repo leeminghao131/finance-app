@@ -25,7 +25,7 @@ export function normalizeActivity(row){
   const version=Number(row.version);
   if(!Number.isSafeInteger(version)||version<1)throw Error("Invalid activity version.");
   return {id:idOf(row.id),userId:idOf(row.user_id),title:validActivityTitle(row.title),
-    budget:validActivityBudget(row.budget),status,startedOn,endedOn,version};
+    budget:validActivityBudget(row.budget),status,startedOn,endedOn,version,...(Object.hasOwn(row,"deleted_at")?{deletedAt:row.deleted_at??null}:{})};
 }
 export function validateActivities(rows){
   if(!Array.isArray(rows)||rows.length>1000)throw Error("Incomplete or invalid Activities snapshot.");
@@ -62,7 +62,11 @@ export function validateActivityLinks(rows,activities=[],records=[]){
     return link;
   });
 }
-export const activeActivity=activities=>activities.find(a=>a.status==="active")||null;
+export const activeActivity=activities=>activities.find(a=>a.status==="active"&&!a.deletedAt)||null;
+export const visibleActivities=activities=>activities.filter(a=>!a.deletedAt);
+export const ACTIVITY_RECOVERY_MS=30*24*60*60*1000;
+export function activityRecoveryDeadline(activity){return activity?.deletedAt?Date.parse(activity.deletedAt)+ACTIVITY_RECOVERY_MS:null;}
+export function canRestoreActivity(activity,now=Date.now()){const deadline=activityRecoveryDeadline(activity);return Number.isFinite(deadline)&&now<deadline;}
 export const activityOfRecord=(recordId,links,activities)=>{
   const link=links.find(l=>l.recordId===String(recordId)&&!l.removedAt);
   return link?activities.find(a=>a.id===link.activityId)||null:null;
