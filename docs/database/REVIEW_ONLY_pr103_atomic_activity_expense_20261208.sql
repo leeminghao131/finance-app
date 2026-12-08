@@ -54,4 +54,10 @@ begin
 end $f$;
 revoke all on function public.finance_activity_resolve_expense_request(uuid) from public,anon,authenticated;
 grant execute on function public.finance_activity_resolve_expense_request(uuid) to authenticated;
+create function public.finance_activity_atomic_capability(p_owner uuid) returns boolean
+language sql stable security invoker set search_path='' as $f$
+ select auth.uid() is not null and auth.uid()=p_owner
+$f$;
+revoke all on function public.finance_activity_atomic_capability(uuid) from public,anon,authenticated;
+grant execute on function public.finance_activity_atomic_capability(uuid) to authenticated;
 commit;

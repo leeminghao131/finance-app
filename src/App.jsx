@@ -65,6 +65,7 @@ import { normalizeRecord, normalizeTransfer, toRecordPayload } from "./financeRe
 import { fetchFinanceSnapshot } from "./financeCloudService.js";
 import {loadSnapshotAfterWriteStability} from "./financeSnapshotReadGuard.js";
 import { getRecordRequestId, confirmRecordRequest, getTransferRequestId, confirmTransferRequest, assertRecoveredRecordMatchesPayload, assertRecoveredTransferMatchesPayload } from "./financeSaveIdempotency.js";
+import {readAtomicActivityExpense,prepareAtomicActivityExpense,confirmAtomicActivityExpense,checkAtomicActivityExpenseCapability,saveAtomicActivityExpense,resolveAtomicActivityExpense} from "./financeActivityAtomicExpense.js";
 import {isCurrentFinanceOwner,matchesOpenedVersion,removeRowById,upsertUniqueVersionedRow,replaceExistingVersionedRow,hasNewerVersion} from "./financeMutationSafety.js";
 import {DEFAULT_FINANCE_BALANCE_ALERT,readFinanceBalanceAlert,saveFinanceBalanceAlert,normalizedFinanceBalanceAlert} from "./financeBalanceAlertPreference.js";
 import {heatmapScopeMonths,heatmapPageMonth,heatmapShiftMonth,heatmapMonthCalendarDays,heatmapMonthIndex} from "./financeHeatmapScope.js";
@@ -806,6 +807,9 @@ function FinanceVisualizerAppContent() {
   const [splitDraft,setSplitDraft]=useState(newActivitySplitDraft);
   const [splitBusy,setSplitBusy]=useState(false);
   const [splitSafetyOwner,setSplitSafetyOwner]=useState(null);
+  const [atomicExpenseOwner,setAtomicExpenseOwner]=useState(null);
+  const atomicExpenseEnabled=isTestEnvironment&&!!user?.id&&atomicExpenseOwner===user.id;
+  useEffect(()=>{let active=true;setAtomicExpenseOwner(null);if(isTestEnvironment&&user?.id&&supabase)checkAtomicActivityExpenseCapability(supabase,user.id).then(ok=>{if(active&&ok)setAtomicExpenseOwner(user.id);});return()=>{active=false;};},[isTestEnvironment,user?.id]);
   const splitSafetyEnabled=isTestEnvironment&&!!user?.id&&splitSafetyOwner===user.id;
   useEffect(()=>{let active=true;setSplitSafetyOwner(null);if(isTestEnvironment&&user?.id&&supabase)checkActivitySplitSafetyCapability(supabase,user.id).then(ok=>{if(active&&ok)setSplitSafetyOwner(user.id);});return()=>{active=false;};},[isTestEnvironment,user?.id]);
   const splitPendingRef=useRef(false);
@@ -2160,6 +2164,26 @@ async function saveSplitCommand(kind,payload){
       setFxForeignAmount("");setSplitDraft(newActivitySplitDraft());
     }catch(e){localizedFinanceAlert(e.message||String(e));}
   }
+async function resolvePendingActivityExpense(){
+ const owner=user?.id;
+ if(!atomicExpenseEnabled||!activityReady()||recordCreationPendingRef.current||splitPendingRef.current)return;
+ if(!window.confirm(isChinese?"核对未确认的活动支出：未保存则取消原请求，已保存则保留原交易。继续？":"Check the pending Activity Expense: cancel only if uncommitted, retain if committed. Continue?"))return;
+ recordCreationPendingRef.current=true;
+ try{
+  const marker=readAtomicActivityExpense(owner,localStorage);
+  if(!marker){setSyncStatus("No pending Activity Expense.");return;}
+  const result=await resolveAtomicActivityExpense(supabase,owner,marker,crypto);
+  if(liveUserIdRef.current!==owner)return;
+  if(result.status==="committed")markLedgerWriteConfirmed();
+  const snapshot=await loadCloudData({background:true});
+  if(liveUserIdRef.current!==owner)return;
+  if(result.status==="cancelled"||snapshot?.records?.some(r=>String(r.id)===String(result.data?.id))&&snapshot?.activityLinks?.some(l=>l.id===result.link?.id&&!l.removedAt)){
+   confirmAtomicActivityExpense(owner,marker.request.requestId,localStorage);
+   setSyncStatus(result.status==="cancelled"?"Pending Activity Expense cancelled. Review draft before saving again.":"Original Activity Expense saved. Review history before submitting again.");
+  }else setSyncStatus("Activity Expense committed; full cloud verification required.");
+ }catch(error){if(liveUserIdRef.current===owner)localizedFinanceAlert(error.message||String(error));}
+ finally{recordCreationPendingRef.current=false;}
+}
 async function addRecord(e) {
   e.preventDefault();
   if (!user) return localizedFinanceAlert("Please sign in first.");
@@ -2178,9 +2202,23 @@ async function addRecord(e) {
     }catch(error){localizedFinanceAlert(error.message);return;}
     const pendingActivity=form.type==="expense"?activeActivity(activities):null;
     const payload={...toRecordPayload({...form,amount,note:form.note.trim()},user.id),...(fxMeta||{})};
-    const requestId = await getRecordRequestId(user.id, payload, sessionStorage, crypto);
+    // Existing ordinary pending requests keep the legacy recovery route. New
+    // TEST Activity expenses freeze the original association in a separate marker.
+    const atomicPending=isTestEnvironment?readAtomicActivityExpense(user.id,localStorage):null;
+    const useAtomic=Boolean(atomicPending||atomicExpenseEnabled&&pendingActivity&&!sessionStorage.getItem("mh-finance-pending-record-v1:"+user.id));
+    let atomicResult=null;
+    if(useAtomic){
+      if(!atomicExpenseEnabled||!activityReady())throw Error("Wait for verified TEST Activity Expense support; prior request remains protected");
+      const marker=await prepareAtomicActivityExpense(user.id,payload,pendingActivity,localStorage,crypto);
+      atomicResult=await saveAtomicActivityExpense(supabase,user.id,marker,payload);
+      if(liveUserIdRef.current!==user.id)return;
+      markLedgerWriteConfirmed();
+      confirmAtomicActivityExpense(user.id,marker.request.requestId,localStorage);
+      setActivityLinks(rows=>[...rows.filter(r=>r.recordId!==atomicResult.link.recordId),atomicResult.link]);
+    }
+    const requestId = useAtomic?null:await getRecordRequestId(user.id, payload, sessionStorage, crypto);
     const columns = "id,type,amount,category,method,note,date,created_at,updated_at,version,deleted_at,fx_currency,fx_amount,fx_rate,fx_rate_date,fx_provider";
-    let { data, error } = await supabase
+    let { data, error } = useAtomic?{data:atomicResult.data,error:null}:await supabase
       .from("records")
       .insert({ ...payload, client_request_id: requestId })
       .select(columns)
@@ -2197,7 +2235,7 @@ async function addRecord(e) {
     if (!data) throw new Error("The database did not acknowledge this record.");
     if (data.deleted_at) throw new Error("A prior matching transaction is in the Recycle Bin. Review before retrying.");
     if (liveUserIdRef.current !== user.id) return;
-    confirmRecordRequest(user.id, requestId, sessionStorage);
+    if(!useAtomic)confirmRecordRequest(user.id, requestId, sessionStorage);
     const insertedRecord = normalizeRecord(data);
       markLedgerWriteConfirmed();
     setRecords((p) => p.some(row => row.id === insertedRecord.id) ? p : [insertedRecord, ...p]);
@@ -2205,7 +2243,7 @@ async function addRecord(e) {
     if(typeof setFxForeignAmount==="function")setFxForeignAmount("");
     // This secondary association is not a second Expense. Never report a
     // saved Expense as lost if Activity tagging needs manual recovery.
-    if(insertedRecord.type==="expense"&&pendingActivity){
+    if(!useAtomic&&insertedRecord.type==="expense"&&pendingActivity){
       try{
         const stillActive=await currentActiveActivity(supabase,user.id,pendingActivity.id);
         if(stillActive&&liveUserIdRef.current===user.id){
@@ -2820,6 +2858,7 @@ return (
           Signed in as <b data-i18n-ignore>{user?.email}</b> · {dataLoading ? "Syncing..." : syncStatus || "Cloud ready"}
           {syncProgress && <span className="ml-2 font-semibold text-blue-700">{syncProgress}</span>}
           {splitSafetyEnabled&&<button type="button" className="ml-2 rounded-lg border px-2 py-1 text-xs" disabled={splitBusy||dataLoading} onClick={resolvePendingSplit}>{isChinese?"核对未确认分账":"Resolve pending split"}</button>}
+          {atomicExpenseEnabled&&<button type="button" className="ml-2 rounded-lg border px-2 py-1 text-xs" disabled={splitBusy||dataLoading} onClick={resolvePendingActivityExpense}>{isChinese?"核对未确认活动支出":"Resolve pending Activity Expense"}</button>}
         </div>
         {isTestEnvironment && (
           <div className="rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-900">
