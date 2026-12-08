@@ -1,7 +1,7 @@
 // Split fields for the EXISTING Expense form. No second page or separate ledger UI.
 import React,{useState} from "react";
 import {useFinanceLanguage} from "./FinanceLanguageLayer.jsx";
-import {calculateActivitySplit,splitMinorText,completeSplitAmounts} from "./financeActivitySplit.js";
+import {calculateActivitySplit,splitMinorText,completeSplitAmounts,editSplitAmountDraft} from "./financeActivitySplit.js";
 import {currencyDigits} from "./financeFx.js";
 const input="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm";
 const button="min-h-10 rounded-xl border px-3 py-2 text-xs font-bold disabled:opacity-50";
@@ -46,7 +46,7 @@ export default function FinanceActivitySplitFields({activity,form,currency,forei
   {error&&<p role="alert" className="text-xs text-red-700">{error}</p>}
   <label className="block text-sm">{t("付款人","Paid by")}<select className={input} value={draft.payerId} onChange={e=>edit({payerId:e.target.value})}>{selected.map(p=><option key={p.id} value={p.id}>{display(p)}</option>)}</select></label>
   <label className="block text-sm">{t("分摊方式","Split method")}<select className={input} value={draft.mode} onChange={e=>edit({mode:e.target.value,values:{},remainderId:null})}><option value="">{t("请选择","Choose")}</option><option value="equal">{t("平均分摊","Equal")}</option><option value="amount">{t("指定金额","Exact amounts")}</option><option value="percent">{t("百分比","Percentages")}</option><option value="ratio">{t("比例份数","Ratio weights")}</option></select></label>
-  {draft.mode&&draft.mode!=="equal"&&<div className="grid gap-2 sm:grid-cols-2">{selected.map(p=><label className="text-sm" key={p.id}><span data-i18n-ignore>{display(p)}</span> · {draft.mode==="amount"?currency:draft.mode==="percent"?"%":t("份","parts")}<input className={input} inputMode="decimal" value={remainder.values[p.id]??""} onChange={e=>{const values={...draft.values,[p.id]:e.target.value};if(remainder.autoId===p.id){if(selected.length===2){const other=selected.find(x=>x.id!==p.id).id;edit({values:{...values,[other]:""},remainderId:other});}else edit({values,remainderId:null});}else edit({values,remainderId:remainder.autoId});}}/></label>)}</div>}
+  {draft.mode&&draft.mode!=="equal"&&<div className="grid gap-2 sm:grid-cols-2">{selected.map(p=><label className="text-sm" key={p.id}><span data-i18n-ignore>{display(p)}</span> · {draft.mode==="amount"?currency:draft.mode==="percent"?"%":t("份","parts")}<input className={input} inputMode="decimal" value={remainder.values[p.id]??""} onChange={e=>onChange(editSplitAmountDraft({...draft,values:remainder.values,remainderId:remainder.autoId},selected.map(x=>x.id),p.id,e.target.value))}/></label>)}</div>}
   {remainder.autoId&&<p className="text-xs text-slate-500">{t("自动补足剩余金额：","Automatically fills remainder: ")}{display(selected.find(p=>p.id===remainder.autoId))}</p>}
   {preview?<div className="space-y-1 rounded-lg bg-slate-50 p-2 text-sm">
    {preview.shares.map(p=><div key={p.id} className="flex justify-between gap-2"><span data-i18n-ignore>{display(p)}</span><span>{currency!=="MYR"?currency+" "+splitMinorText(p.foreignMinor,currencyDigits(currency))+" / ":""}RM {splitMinorText(p.myrMinor)}</span></div>)}
