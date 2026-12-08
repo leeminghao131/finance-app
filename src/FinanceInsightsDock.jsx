@@ -35,7 +35,7 @@ export default function FinanceInsightsDock({
   goals=[],onSaveSavingsGoals,savingsAvailability,budgetMonth,calculationError,
   disabled=false,onOpenStage2Tool=()=>{},onOpenDataTool=()=>{},
   ordinaryRecords=records,personalActivityLinks,splitEntries=[],onSaveSplit,splitEnabled=false,splitBusy=false,splitCategories=[],
-  activities=[],activityLinks=[],onCreateActivity,onUpdateActivity,onLinkActivity,onUnlinkActivity,
+  activities=[],activityLinks=[],onCreateActivity,onUpdateActivity,onTrashActivity,onLinkActivity,onUnlinkActivity,
   claims=[],claimRepayments=[],methodsForClaims=[],onCreateClaim,onSubmitClaim,onCancelClaim,
   onRepayClaim,onVoidClaimRepayment,claimOpenRequest=null,onClaimOpenRequestHandled=()=>{},
   activityOpenRequest=0,openSplitRequest=null,onOpenSplitHandled=()=>{},activityStatusTriggerRef=null,onActivityOpenRequestHandled=()=>{},
@@ -138,7 +138,7 @@ export default function FinanceInsightsDock({
         disabled={disabled} dockButton/>},
     {id:"activity",label:zh?"旅行／活动记账":"Activity Mode",icon:"🎒",node:
       <FinanceActivityPanel activities={activities} links={activityLinks}
-        records={ordinaryRecords} personalRecords={records} personalLinks={personalActivityLinks??activityLinks} splitEntries={splitEntries} splitEnabled={splitEnabled} splitBusy={splitBusy} splitMethods={methodsForClaims} splitCategories={splitCategories} onSaveSplit={onSaveSplit} onCreate={onCreateActivity} onUpdate={onUpdateActivity}
+        records={ordinaryRecords} personalRecords={records} personalLinks={personalActivityLinks??activityLinks} splitEntries={splitEntries} splitEnabled={splitEnabled} splitBusy={splitBusy} splitMethods={methodsForClaims} splitCategories={splitCategories} onSaveSplit={onSaveSplit} onCreate={onCreateActivity} onUpdate={onUpdateActivity} onTrash={onTrashActivity}
         onLink={onLinkActivity} onUnlink={onUnlinkActivity} disabled={disabled} dockButton
         activityOpenRequest={activityOpenRequest} activityStatusTriggerRef={activityStatusTriggerRef} openSplitRequest={openSplitRequest} onOpenSplitHandled={onOpenSplitHandled}
         onActivityOpenRequestHandled={onActivityOpenRequestHandled}/>},
