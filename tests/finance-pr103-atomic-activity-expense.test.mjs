@@ -28,3 +28,24 @@ test("Atomic Expense verifies original record/link and rejects old or wrong-owne
  response={data:{status:"cancelled",id:p.request.requestId},error:null};assert.equal((await resolveAtomicActivityExpense(client,owner,p,webcrypto)).status,"cancelled");
  assert.ok(readAtomicActivityExpense(owner,store));
 });
+
+import {probeAtomicActivityExpenseCapability} from "../src/financeActivityAtomicExpense.js";
+test("B08: committed original request can be acknowledged after another device edits, trashes or unlinks it",async()=>{
+ const store=storage(),p=await prepareAtomicActivityExpense(owner,payload,a,store,webcrypto);
+ const record={...payload,id:12,version:2,client_request_id:p.request.requestId,deleted_at:null};
+ const link={id:lid,user_id:owner,activity_id:aid,record_id:12,version:1,removed_at:null,created_at:"2026-12-08T00:00:00Z",updated_at:"2026-12-08T00:00:00Z"};
+ let response={data:{status:"committed",id:p.request.requestId,record:{...record,amount:120},link},error:null};
+ const client={supabaseUrl:FINANCE_TEST_PROJECT_URL,auth:{getSession:async()=>({data:{session:{user:{id:owner},access_token:"synthetic"}}}),getUser:async()=>({data:{user:{id:owner}}})},rpc:()=>({setHeader:async()=>response})};
+ assert.deepEqual(await resolveAtomicActivityExpense(client,owner,p,webcrypto),{status:"committedChanged",recordId:"12"});
+ response.data.record={...record,deleted_at:"2026-12-08T01:00:00Z"};
+ assert.equal((await resolveAtomicActivityExpense(client,owner,p,webcrypto)).status,"committedChanged");
+ response.data.record=record;response.data.link={...link,removed_at:"2026-12-08T01:00:00Z"};
+ assert.equal((await resolveAtomicActivityExpense(client,owner,p,webcrypto)).status,"committedChanged");
+ assert.ok(readAtomicActivityExpense(owner,store));
+ response.data.record={...record,client_request_id:lid};
+ await assert.rejects(()=>resolveAtomicActivityExpense(client,owner,p,webcrypto),/identity differs/);
+ response={error:{code:"PGRST202",message:"Could not find finance_activity_atomic_capability"}};
+ assert.equal(await probeAtomicActivityExpenseCapability(client,owner),"legacy");
+ response={error:{code:"42501",message:"Permission denied"}};assert.equal(await probeAtomicActivityExpenseCapability(client,owner),"unknown");
+ response={data:true,error:null};assert.equal(await probeAtomicActivityExpenseCapability(client,owner),"ready");
+});

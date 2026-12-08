@@ -116,9 +116,10 @@ async function atomicOwnerToken(client,owner){
  if(u.error||u.data?.user?.id!==owner)throw Error("Snapshot owner changed");
  return token;
 }
-export async function tryAtomicFinanceSnapshotTest(client,userId){
+export async function tryAtomicFinanceSnapshotTest(client,userId,now=Date.now){
  if(client?.supabaseUrl!==FINANCE_TEST_PROJECT_URL||typeof client.rpc!=="function")return null;
- if(unsupportedAtomic.get(client)?.has(userId))return null;
+ const missingUntil=unsupportedAtomic.get(client)?.get(userId)??0;
+ if(now()<missingUntil)return null;
  const token=await atomicOwnerToken(client,userId);
  const rpc=client.rpc("finance_pr103_verified_snapshot",{p_owner:userId});
  if(typeof rpc?.setHeader!=="function")throw Error("Cannot bind original snapshot login");
@@ -126,7 +127,7 @@ export async function tryAtomicFinanceSnapshotTest(client,userId){
  await atomicOwnerToken(client,userId);
  if(error){
   if(error.code==="PGRST202"&&String(error.message||"").includes("finance_pr103_verified_snapshot")){
-   let owners=unsupportedAtomic.get(client);if(!owners){owners=new Set();unsupportedAtomic.set(client,owners);}owners.add(userId);return null;
+   let owners=unsupportedAtomic.get(client);if(!owners){owners=new Map();unsupportedAtomic.set(client,owners);}owners.set(userId,now()+60000);return null;
   }
   if(error.code==="54000"&&error.message==="PR103 atomic snapshot capacity exceeded")return null;
   throw error;

@@ -2201,6 +2201,9 @@ async function saveSplitCommandLocked(owner,kind,payload){
   }
 async function resolvePendingActivityExpense(){
  const owner=user?.id;
+ try{return await withActivitySplitRequestLock(owner,navigator.locks,()=>resolvePendingActivityExpenseLocked(owner));}catch(e){localizedFinanceAlert(e.message||String(e));}
+}
+async function resolvePendingActivityExpenseLocked(owner){
  if(!atomicExpenseEnabled||!activityReady()||recordCreationPendingRef.current||splitPendingRef.current)return;
  if(!window.confirm(isChinese?"核对未确认的活动支出：未保存则取消原请求，已保存则保留原交易。继续？":"Check the pending Activity Expense: cancel only if uncommitted, retain if committed. Continue?"))return;
  recordCreationPendingRef.current=true;
@@ -2261,10 +2264,17 @@ async function addRecord(e) {
     let atomicResult=null;
     if(useAtomic){
       if(atomicProtocol!=="ready"||!activityReady())throw Error("Wait for verified TEST Activity Expense support; prior request remains protected");
-      const marker=await prepareAtomicActivityExpense(user.id,payload,pendingActivity,localStorage,crypto);
-      atomicResult=await saveAtomicActivityExpense(supabase,user.id,marker,payload);
+      atomicResult=await withActivitySplitRequestLock(user.id,navigator.locks,async()=>{
+        if(liveUserIdRef.current!==user.id)throw Error("Account changed");
+        const marker=await prepareAtomicActivityExpense(user.id,payload,pendingActivity,localStorage,crypto);
+        const result=await saveAtomicActivityExpense(supabase,user.id,marker,payload);
+        if(liveUserIdRef.current!==user.id)throw Error("Account changed");
+        normalizeRecord(result.data);
+        markLedgerWriteConfirmed();
+        confirmAtomicActivityExpense(user.id,marker.request.requestId,localStorage);
+        return result;
+      });
       if(liveUserIdRef.current!==user.id)return;
-      atomicResult={...atomicResult,requestId:marker.request.requestId};
     }
     const requestId = useAtomic?null:await getRecordRequestId(user.id, payload, sessionStorage, crypto);
     const columns = "id,type,amount,category,method,note,date,created_at,updated_at,version,deleted_at,fx_currency,fx_amount,fx_rate,fx_rate_date,fx_provider";
@@ -2287,9 +2297,8 @@ async function addRecord(e) {
     if (liveUserIdRef.current !== user.id) return;
     if(!useAtomic)confirmRecordRequest(user.id, requestId, sessionStorage);
     const insertedRecord = normalizeRecord(data);
-    markLedgerWriteConfirmed();
+    if(!useAtomic)markLedgerWriteConfirmed();
     if(useAtomic){
-      confirmAtomicActivityExpense(user.id,atomicResult.requestId,localStorage);
       setActivityLinks(rows=>[...rows.filter(r=>r.recordId!==atomicResult.link.recordId),atomicResult.link]);
     }
     setRecords((p) => p.some(row => row.id === insertedRecord.id) ? p : [insertedRecord, ...p]);
@@ -3673,7 +3682,7 @@ categoryOptionsFor={categoryOptionsFor}
             methods:methodBalances,monthRows,budgets,reviewState,bills:recurringBills,
             activities:selectableActivities,activityLinks:personalActivityLinks,goals:savingsGoals,forecastPlans,openingBalanceTotal,
              claimMovements:cashAdjustments,asOfDate:localToday,forecastMonth}}/>
-        <footer className="pb-6 text-center text-xs text-slate-400">记账可视化软件 · Data synced with Supabase cloud · {personalRecords.length+cashOnlySplits.length} total records{isTestEnvironment&&<span> · {isChinese?"TEST：手机电脑请使用同一版本":"TEST: use the same Preview on both devices"}</span>}</footer>
+        <footer className="pb-6 text-center text-xs text-slate-400">记账可视化软件 · Data synced with Supabase cloud · {personalRecords.length+cashOnlySplits.length} total records{isTestEnvironment&&<span> · {isChinese?"TEST：手机电脑请使用同一 Preview；旧版本不能读取新协议记录":"TEST: use the same Preview on both devices; old versions cannot read new protocol records"}</span>}</footer>
       </div>
     </div>
   </FinanceOverlaySuspensionContext.Provider>

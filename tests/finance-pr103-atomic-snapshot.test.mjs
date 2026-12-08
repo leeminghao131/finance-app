@@ -27,3 +27,12 @@ test("Atomic snapshot uses verified TEST owner and falls back only for old serve
  response={error:{code:"PGRST202",message:"Could not find finance_pr103_verified_snapshot"}};assert.equal(await tryAtomicFinanceSnapshotTest(client,owner),null);
  assert.equal(await tryAtomicFinanceSnapshotTest(client,owner),null);assert.equal(calls,4);
 });
+
+test("B10: absent snapshot capability is retried after bounded cache, not until page reload",async()=>{
+ let response={error:{code:"PGRST202",message:"Could not find finance_pr103_verified_snapshot"}},clock=1000,calls=0;
+ const client={supabaseUrl:FINANCE_TEST_PROJECT_URL,auth:{getSession:async()=>({data:{session:{user:{id:owner},access_token:"synthetic"}}}),getUser:async()=>({data:{user:{id:owner}}})},rpc:()=>{calls++;return {setHeader:async()=>response};}};
+ assert.equal(await tryAtomicFinanceSnapshotTest(client,owner,()=>clock),null);
+ response={data:wire(),error:null};clock+=59000;
+ assert.equal(await tryAtomicFinanceSnapshotTest(client,owner,()=>clock),null);
+ clock+=1001;assert.equal((await tryAtomicFinanceSnapshotTest(client,owner,()=>clock)).records.length,1);assert.equal(calls,2);
+});

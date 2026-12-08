@@ -82,7 +82,10 @@ test("entry form restores currency on login, persists only direct currency selec
   const currency=source("FinanceCurrencyInput.jsx");
   assert.match(app,/setFxCurrency\(readFxCurrencyPreference\(user\?\.id,localStorage\)\)/);
   assert.match(app,/onCurrency=\{code=>\{setFxCurrency\(code\);setFxQuote\(null\);setFxForeignAmount\(""\);writeFxCurrencyPreference\(user\?\.id,code,localStorage\);\}\}/);
-  const save=app.slice(app.indexOf("async function addRecord("),app.indexOf("async function addRecord(")+4200);
+  const start=app.indexOf("async function addRecord(");
+  const end=app.indexOf("\nasync function ",start+1);
+  assert.ok(start>=0&&end>start);
+  const save=app.slice(start,end);
   assert.match(save,/setFxForeignAmount\(""\)/);
   assert.doesNotMatch(save,/setFxCurrency\("MYR"\)/);
   assert.doesNotMatch(save,/writeFxCurrencyPreference/);

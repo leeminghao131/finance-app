@@ -417,3 +417,64 @@ test("PR103 voided settlement exports safely in separate trash sheet",()=>{
  const {workbook,stats}=buildFinanceWorkbook({records:[],splitEntries:entries,includeRecycleBin:true,exportedOn:date});
  assert.ok(workbook.Sheets["Activity Payment Trash"]);verifyFinanceWorkbook(workbook,stats);
 });
+
+import {activitySplitRequestHash,withActivitySplitRequestLock,probeActivitySplitSafetyCapability,readPendingActivitySplit} from "../src/financeActivitySplitService.js";
+import {preserveOriginalSplitMethod,activitySplitPositionsOnDate} from "../src/financeActivitySplit.js";
+test("B01: acknowledged immutable receipt retains pending ID until same draft is safely retried",async()=>{
+ const storage=testStorage(),p=split({}),id=await prepareActivitySplitRequest(owner,"expense",p,storage,webcrypto);
+ const marker=readPendingActivitySplit(owner,storage);
+ const receipt=verifyActivitySplitEntry(wire(id,"expense",p),owner,activities);
+ assert.equal(await activitySplitPendingMatches(owner,receipt,marker,webcrypto),true);
+ assert.equal(await activitySplitRequestHash(owner,"expense",p,webcrypto),marker.hash);
+ assert.equal(await prepareActivitySplitRequest(owner,"expense",p,storage,webcrypto),id);
+ await assert.rejects(()=>prepareActivitySplitRequest(owner,"expense",{...p,note:"new draft"},storage,webcrypto),/unconfirmed/);
+ assert.equal(readPendingActivitySplit(owner,storage).id,id);
+ const app=readFileSync(new URL("../src/App.jsx",import.meta.url),"utf8");
+ const recovery=app.slice(app.indexOf("// Read only here: marker migration"),app.indexOf("return snapshot;",app.indexOf("// Read only here: marker migration")));
+ assert.doesNotMatch(recovery,/confirmActivitySplitRequest\(/);
+ assert.match(app,/This will NOT save the current draft/);
+});
+test("B03: origin-wide exclusive request lock rejects a second tab without queueing a stale click",async()=>{
+ let held=false,release;const locks={request:async(name,opts,cb)=>{
+  assert.equal(name,"mh-finance-split:"+owner);assert.deepEqual(opts,{mode:"exclusive",ifAvailable:true});
+  if(held)return cb(null);held=true;try{return await cb({name});}finally{held=false;}
+ }};
+ const first=withActivitySplitRequestLock(owner,locks,()=>new Promise(r=>release=r));
+ await assert.rejects(()=>withActivitySplitRequestLock(owner,locks,()=>{throw Error("must not execute");}),/Another tab/);
+ release(1);assert.equal(await first,1);
+ assert.equal(await withActivitySplitRequestLock(owner,locks,()=>2),2);
+ await assert.rejects(()=>withActivitySplitRequestLock(owner,null,()=>3),/unavailable/);
+ const broken=testStorage();broken.setItem("mh-activity-split-pending:"+owner,"not-json");
+ assert.throws(()=>readPendingActivitySplit(owner,broken));
+});
+test("B04: metadata-only edit preserves original method; changing shares or explicitly choosing a method does not",()=>{
+ const original=split({mode:"percent",values:{self:"70",[friend]:"30"}});
+ const exact={...original,mode:"amount",note:"updated"};
+ assert.equal(preserveOriginalSplitMethod(original,exact,true).mode,"percent");
+ assert.equal(preserveOriginalSplitMethod(original,exact,false).mode,"amount");
+ assert.equal(preserveOriginalSplitMethod(original,{...exact,shares:exact.shares.map((p,i)=>({...p,foreignMinor:p.foreignMinor+(i?1:-1)}))},true).mode,"amount");
+});
+test("B05: earlier repayment suggestions exclude later expenses and repayments",()=>{
+ const old=split({date:"2026-12-01"}),later=split({date:"2026-12-03"});
+ const pay={activityId,date:"2026-12-04",from:friend,to:"self",minor:5000,method:"BANK"};
+ assert.equal(activitySplitPositionsOnDate([old,later],[pay],"2026-12-01").payments[0].minor,10000);
+ assert.equal(activitySplitPositionsOnDate([old,later],[pay],"2026-12-04").payments[0].minor,15000);
+ assert.equal(activitySplitPositionsOnDate([old,later],[pay],"2026-11-30").payments.length,0);
+});
+test("B06: recycle-bin deep link focuses matching voided bill rather than editing or auto-restoring",()=>{
+ const ui=readFileSync(new URL("../src/FinanceActivitySplitHistory.jsx",import.meta.url),"utf8");
+ assert.match(ui,/if\(b\?\.voided\)\{setEditing\(null\);setTrashTarget\(b.id\);\}/);
+ assert.match(ui,/trashTargetRef\.current\?\.scrollIntoView/);
+ assert.match(ui,/ref=\{trashTarget===b.id\?trashTargetRef:null\}/);
+});
+test("B07/B10: capability probe distinguishes old server, temporary failure, and subsequent success",async()=>{
+ const target=(await import("../src/financeSupabaseTarget.js")).FINANCE_TEST_PROJECT_URL;
+ let response={error:{code:"PGRST202",message:"Could not find finance_split_safety_capability"}};
+ const client={supabaseUrl:target,auth:{getSession:async()=>({data:{session:{user:{id:owner},access_token:"synthetic"}}}),getUser:async()=>({data:{user:{id:owner}}})},rpc:()=>({setHeader:async()=>response})};
+ assert.equal(await probeActivitySplitSafetyCapability(client,owner),"legacy");
+ response={error:{code:"503",message:"temporary failure"}};assert.equal(await probeActivitySplitSafetyCapability(client,owner),"unknown");
+ response={data:true,error:null};assert.equal(await probeActivitySplitSafetyCapability(client,owner),"ready");
+ const app=readFileSync(new URL("../src/App.jsx",import.meta.url),"utf8");
+ assert.match(app,/protocol==="unknown"\|\|splitSafetyEnabled&&protocol!=="ready"/);
+ assert.match(app,/window.addEventListener\("online",refresh\)/);
+});
