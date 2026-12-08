@@ -243,3 +243,34 @@ test("Activity delete and restore service does not even contact production",asyn
  await assert.rejects(()=>setFinanceActivityDeletedTest(client,owner,activities[0],true),/TEST/);
  assert.equal(calls,0);
 });
+
+import {splitPercentValues,adjustSplitPercent} from "../src/financeActivitySplit.js";
+test("Two-person percentage slider sets both shares automatically, including 0 and 100 percent",()=>{
+ const ids=["self",friend];
+ assert.deepEqual(splitPercentValues(ids),{self:"50.00",[friend]:"50.00"});
+ for(const bp of [0,100,7000,10000]){
+  const values=adjustSplitPercent(ids,{},"self",bp);
+  assert.equal(Number(values.self),bp/100);
+  assert.equal(Math.round(Number(values[friend])*100),10000-bp);
+  const bill=split({amount:"100",mode:"percent",values,payerId:friend,method:null});
+  assert.equal(bill.personalMinor,bp);
+  assert.equal(bill.cashMinor,0);
+  assert.equal(bill.shares.reduce((n,p)=>n+p.myrMinor,0),10000);
+ }
+});
+test("Multi-person percentage sliders conserve 100%, rebalance other shares proportionally and handle zero remainder",()=>{
+ const third="00000000-0000-4000-8000-000000000021",ids=["self",friend,third];
+ let values=splitPercentValues(ids);
+ assert.deepEqual(Object.values(values),["33.34","33.33","33.33"]);
+ values=adjustSplitPercent(ids,values,"self",7000);
+ assert.deepEqual(Object.values(values),["70.00","15.00","15.00"]);
+ values=adjustSplitPercent(ids,values,friend,10000);
+ assert.deepEqual(Object.values(values),["0.00","100.00","0.00"]);
+ values=adjustSplitPercent(ids,values,friend,5000);
+ assert.deepEqual(Object.values(values),["25.00","50.00","25.00"]);
+ for(const bp of [1,3333,9999,0,10000]){
+  values=adjustSplitPercent(ids,values,third,bp);
+  assert.equal(Object.values(values).reduce((a,v)=>a+Math.round(Number(v)*100),0),10000);
+ }
+ assert.deepEqual(splitPercentValues(ids.slice(0,2),{}),{self:"50.00",[friend]:"50.00"});
+});
