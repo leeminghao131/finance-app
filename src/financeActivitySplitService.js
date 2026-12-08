@@ -205,3 +205,20 @@ export async function activitySplitPendingMatches(owner,entry,pending,cryptoProv
  const hash=Array.from(new Uint8Array(bytes),x=>x.toString(16).padStart(2,"0")).join("");
  return hash===pending.hash;
 }
+
+// Separate read-only review and account history, never insert these projections
+// in original records or feed actual cash amounts into personal expense charts.
+export function activitySplitReviewRows(effective){
+ return effective.filter(b=>b.kind==="expense"&&!b.voided).map(b=>({
+  id:"activity-split:"+b.id,splitId:b.id,activityId:b.activityId,source:"activity-split",
+  type:"expense",amount:Math.max(b.personalMinor,b.cashMinor)/100,category:b.category,note:b.note,date:b.date,version:b.version,
+  method:b.payerId==="self"?b.method:"Split · Friend paid",deleted_at:null
+ })).filter(b=>b.amount>0);
+}
+export function activitySplitAccountHistory(effective,asOfDate){
+ return effective.filter(e=>!e.voided&&e.date<=asOfDate).flatMap(e=>{
+  if(e.kind==="expense"&&e.cashMinor)return [{id:"split-cash:"+e.id,date:e.date,kind:"split-purchase",method:e.method,sen:-e.cashMinor,note:e.note||e.category}];
+  if(e.kind==="settlement"&&(e.from==="self"||e.to==="self"))return [{id:"split-cash:"+e.id,date:e.date,kind:"split-settlement",method:e.method,sen:e.from==="self"?-e.minor:e.minor,note:"Split settlement"}];
+  return [];
+ });
+}

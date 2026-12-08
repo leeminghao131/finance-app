@@ -191,6 +191,16 @@ export function buildFinanceWorkbook({
     makeSheet(wb,"Activity Split Shares",["Split ID","Activity ID","Participant ID","Name","Currency","Original share","Share RM"],
       splitBills.flatMap(b=>b.shares.map(p=>[safeExcelText(b.id),safeExcelText(b.activityId),safeExcelText(p.id),safeExcelText(p.name),b.currency,splitMinorText(p.foreignMinor,b.foreignDigits),rm(p.myrMinor)])),[],[6]);
     if(includeRecycleBin){makeSheet(wb,"Activity Split Trash",["Split ID","Activity ID","Date","Category","Note","Currency","Original amount","Bill RM","My share RM","Version"],effective.filter(r=>r.voided&&inMonth(r,scope,month)).map(b=>[safeExcelText(b.id),safeExcelText(b.activityId),excelDateNumber(b.date),safeExcelText(b.category),safeExcelText(b.note),b.currency,splitMinorText(b.foreignMinor,b.foreignDigits),rm(b.totalMinor),rm(b.personalMinor),b.version]),[2],[7,8]);}
+    const auditRows=[];
+    for(const event of splitEntries.filter(e=>inMonth(e,scope,month))){
+      const json=JSON.stringify(event);
+      for(let index=0,part=1;index<json.length;part++){
+        let end=Math.min(json.length,index+25000);
+        if(end<json.length&&json.charCodeAt(end-1)>=0xD800&&json.charCodeAt(end-1)<=0xDBFF)end--;
+        auditRows.push([safeExcelText(event.id),safeExcelText(event.activityId),event.kind,excelDateNumber(event.date),safeExcelText(event.targetId),part,"json:"+json.slice(index,end)]);index=end;
+      }
+    }
+    makeSheet(wb,"Activity Split Audit",["Event ID","Activity ID","Kind","Event date","Target ID","Part","JSON fragment (event-date scope)"],auditRows,[3]);
     makeSheet(wb,"Activity Split Payments",["Payment ID","Activity ID","Date","From participant","To participant","My payment account","Amount RM"],
       splitPayments.map(p=>[safeExcelText(p.id),safeExcelText(p.activityId),excelDateNumber(p.date),safeExcelText(p.from),safeExcelText(p.to),safeExcelText(p.method),rm(p.minor)]),[2],[6]);
   }
