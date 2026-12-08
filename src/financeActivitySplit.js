@@ -50,7 +50,7 @@ export function editSplitAmountDraft(draft,ids,id,value){
   return {...draft,values:{...values,[other]:""},remainderId:other};
  }
  const previous=ids.includes(draft.remainderId)?draft.remainderId:null;
- const remainderId=previous===id?ids.find(x=>x!==id&&String(values[x]??"").trim()==="")??null:previous;
+ const remainderId=previous===id?(ids.find(x=>x!==id&&String(values[x]??"").trim()==="")??ids.filter(x=>x!==id).at(-1)??null):previous;
  return {...draft,values,remainderId};
 }
 export function calculateActivitySplit({activityId,date,currency="MYR",amount,quote=null,category,note="",payerId,method=null,participants,mode,values={}}){
