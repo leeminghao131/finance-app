@@ -274,3 +274,63 @@ test("Multi-person percentage sliders conserve 100%, rebalance other shares prop
  }
  assert.deepEqual(splitPercentValues(ids.slice(0,2),{}),{self:"50.00",[friend]:"50.00"});
 });
+
+import {durableActivitySplitStorage,activitySplitPendingMatches,matchingActivitySplitEntries,activitySplitParticipantHistory,activitySplitReviewRows,activitySplitAccountHistory,projectEffectiveActivitySplitReadOnly} from "../src/financeActivitySplitService.js";
+import {resizeSplitPercent,percentFromSavedShares} from "../src/financeActivitySplit.js";
+import {reconciliationRecentActivity} from "../src/financeReconciliationActivity.js";
+function testStorage(){const m=new Map();return {getItem:k=>m.get(k)??null,setItem:(k,v)=>m.set(k,v),removeItem:k=>m.delete(k)};}
+test("PR102 persistent split receipt survives tab closure and verifies complete payload before confirmation",async()=>{
+ const legacy=testStorage(),persistent=testStorage(),p=split({});
+ const id=await prepareActivitySplitRequest(owner,"expense",p,legacy,webcrypto);
+ const storage=durableActivitySplitStorage(owner,persistent,legacy);
+ assert.equal(await prepareActivitySplitRequest(owner,"expense",p,storage,webcrypto),id);
+ const saved=verifyActivitySplitEntry(wire(id,"expense",p),owner,activities);
+ const pending=JSON.parse(persistent.getItem("mh-activity-split-pending:"+owner));
+ assert.equal(await activitySplitPendingMatches(owner,saved,pending,webcrypto),true);
+ assert.equal(await activitySplitPendingMatches(owner,{...saved,note:"changed"},pending,webcrypto),false);
+ assert.equal(legacy.getItem("mh-activity-split-pending:"+owner),null);
+ await assert.rejects(()=>prepareActivitySplitRequest(owner,"expense",{...p,note:"other"},persistent,webcrypto),/unconfirmed/);
+});
+test("PR102 duplicate warning uses effective immutable bills and settlement receipts",()=>{
+ const p=split({}),pay={activityId,date,from:friend,to:"self",minor:3000,method:"BANK"};
+ const entries=validateActivitySplitEntries([wire(entry1,"expense",p),wire(entry2,"settlement",pay)],owner,activities);
+ assert.equal(matchingActivitySplitEntries(entries,"expense",p).length,1);
+ assert.equal(matchingActivitySplitEntries(entries,"expense",{...p,note:"another"}).length,0);
+ assert.equal(matchingActivitySplitEntries(entries,"settlement",pay).length,1);
+ const voided=validateActivitySplitEntries([wire(entry1,"expense",p),wire(entry2,"settlement",pay),wire(entry3,"correction",buildActivitySplitCorrection(entries[0],"void",null,date,entries))],owner,activities);
+ assert.equal(matchingActivitySplitEntries(voided,"expense",p).length,0);
+ assert.equal(matchingActivitySplitEntries(voided,"settlement",pay).length,1);
+ assert.ok(activitySplitParticipantHistory(voided,activityId).some(p=>p.id===friend));
+});
+test("PR102 preserves original relative slider allocations when roster changes",()=>{
+ const ids=["self",friend],v=adjustSplitPercent(ids,{},"self",7000),third=[...ids,other];
+ const expanded=resizeSplitPercent(ids,third,v);
+ assert.deepEqual(Object.values(expanded),["46.67","20.00","33.33"]);
+ const restored=resizeSplitPercent(third,ids,expanded);
+ assert.deepEqual(Object.values(restored),["70.00","30.00"]);
+ const bill=split({mode:"percent",amount:"100",values:v});
+ assert.deepEqual(percentFromSavedShares(bill.shares),v);
+});
+test("PR102 cash-only advance is not personal spending but is reviewable and reconciles actual account",()=>{
+ const p=split({mode:"percent",values:{self:"0",[friend]:"100"}});
+ const pay={activityId,date,from:friend,to:"self",minor:3000,method:"BANK"};
+ const entries=validateActivitySplitEntries([wire(entry1,"expense",p),wire(entry2,"settlement",pay)],owner,activities);
+ const active=activeActivitySplitEntries(entries);
+ const proj=projectEffectiveActivitySplitReadOnly(active,date);
+ assert.deepEqual(proj,projectActivitySplitReadOnly(entries,date));
+ assert.equal(proj.personalRows.length,0);assert.equal(proj.cashDeltaMinor,-17000);
+ assert.equal(activitySplitReviewRows(active)[0].amount,200);
+ const history=reconciliationRecentActivity([],[],[],"BANK",date,12,activitySplitAccountHistory(active,date));
+ assert.equal(history.reduce((n,r)=>n+r.amount,0),-170);
+ assert.ok(history.some(r=>r.kind==="split-settlement"));
+});
+test("PR102 audit workbook includes immutable correction history without altering source ledger",()=>{
+ const p=split({}),original=wire(entry1,"expense",p);
+ const rows=validateActivitySplitEntries([original],owner,activities);
+ const correction=wire(entry2,"correction",buildActivitySplitCorrection(rows[0],"edit",split({amount:"240"}),date,rows));
+ const entries=validateActivitySplitEntries([original,correction],owner,activities);
+ const {workbook,stats}=buildFinanceWorkbook({records:[],splitEntries:entries,exportedOn:date});
+ const audit=XLSX.utils.sheet_to_json(workbook.Sheets["Activity Split Audit"],{header:1});
+ assert.equal(audit.length,3);assert.equal(JSON.parse(audit[2][6].slice(5)).targetId,entry1);
+ verifyFinanceWorkbook(workbook,stats);assert.equal(original.payload.totalMinor,20000);
+});

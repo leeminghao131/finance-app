@@ -36,8 +36,19 @@ export default function FinanceActivitySplitFields({activity,form,currency,forei
   const clean=name.trim();setError("");
   if(!clean||clean.length>80||/[\u0000-\u001f\u007f]/.test(clean)){setError(t("请输入有效名字","Enter a valid name"));return;}
   if(["我","me","self"].includes(clean.toLowerCase())){setError(t("此参与者已经存在","Participant already exists"));return;}
-  const historical=activitySplitParticipantHistory(splits,activity.id).find(p=>p.name.toLowerCase()===clean.toLowerCase());
-  if(historical){if(!draft.selectedIds.includes(historical.id))toggle(historical.id,true);setName("");return;}
+  const matches=activitySplitParticipantHistory(splits,activity.id).filter(p=>p.name.toLowerCase()===clean.toLowerCase());
+  if(matches.length>1){setError(t("历史中存在同名不同身份，请核对原有参与者。","Multiple historical identities have this name; review existing participants."));return;}
+  const historical=matches[0];
+  if(historical){
+   const duplicate=draft.added?.find(p=>p.name.toLowerCase()===clean.toLowerCase()&&p.id!==historical.id);
+   if(duplicate){
+    if(!window.confirm(t("使用云端已保存的同名参与者，保留当前份额？","Use the matching saved cloud participant and retain the current share?")))return;
+    if(draft.selectedIds.includes(historical.id)&&draft.selectedIds.includes(duplicate.id)){setError(t("请先取消其中一个同名参与者。","Deselect one duplicate participant first."));return;}
+    const values={...draft.values};if(Object.hasOwn(values,duplicate.id)){values[historical.id]=values[duplicate.id];delete values[duplicate.id];}
+    edit({added:draft.added.filter(p=>p.id!==duplicate.id),selectedIds:[...new Set(draft.selectedIds.map(id=>id===duplicate.id?historical.id:id))],payerId:draft.payerId===duplicate.id?historical.id:draft.payerId,remainderId:draft.remainderId===duplicate.id?historical.id:draft.remainderId,values});
+   }else if(!draft.selectedIds.includes(historical.id))toggle(historical.id,true);
+   setName("");return;
+  }
   if(roster.some(p=>p.name.toLowerCase()===clean.toLowerCase())){setError(t("此参与者已经存在","Participant already exists"));return;}
   if(roster.length>=30){setError(t("最多30位参与者","Maximum 30 participants"));return;}
   const p={id:crypto.randomUUID(),name:clean};

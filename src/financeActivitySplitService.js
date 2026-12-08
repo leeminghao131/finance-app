@@ -101,8 +101,11 @@ export async function saveActivitySplitEntryTest(client,{ownerId,activities,id,k
 // Read-only personal-expense rows for existing charts/filters. These IDs must NEVER
 // be sent to the original Records/Activity link writers.
 export function projectActivitySplitReadOnly(entries,asOfDate){
+ return projectEffectiveActivitySplitReadOnly(activeActivitySplitEntries(entries),asOfDate);
+}
+// Already folded active rows; no changes to authoritative input.
+export function projectEffectiveActivitySplitReadOnly(active,asOfDate){
  requireCalendarDate(asOfDate);
- const active=activeActivitySplitEntries(entries);
  const bills=active.filter(e=>e.kind==="expense"),settlements=active.filter(e=>e.kind==="settlement");
  const personalRows=bills.filter(s=>s.personalMinor>0).map(s=>({
   id:"activity-split:"+s.id,splitId:s.id,activityId:s.activityId,type:"expense",amount:s.personalMinor/100,category:s.category,
@@ -163,7 +166,7 @@ export function activityAnalysisScope(activityId,records,links,entries,asOfDate)
  const ids=new Set(links.filter(l=>l.activityId===activityId&&!l.removedAt).map(l=>String(l.recordId)));
  const ordinary=records.filter(r=>r.type==="expense"&&!r.deleted_at&&ids.has(String(r.id)));
  const events=activeActivitySplitEntries(entries).filter(e=>e.activityId===activityId);
- const projection=projectActivitySplitReadOnly(events,asOfDate);
+ const projection=projectEffectiveActivitySplitReadOnly(events,asOfDate);
  const actualCashMinor=projection.cashDeltaMinor-ordinary.filter(r=>r.date<=asOfDate).reduce((n,r)=>n+Math.round(Number(r.amount)*100),0);
  return {ordinary,events,records:activitySplitPersonalRecords(ordinary,projection),adjustments:projection.adjustments,actualCashMinor};
 }

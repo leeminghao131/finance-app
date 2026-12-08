@@ -21,7 +21,7 @@ import FinanceInsightsDock from "./FinanceInsightsDock.jsx";
 import {claimCashMovements,claimCashSenUntil,claimSummary,withClaimMethodBalances} from "./financeClaims.js";
 import {createFinanceClaim,createFinanceClaimRepayment,submitFinanceClaim,cancelFinanceClaim,voidFinanceClaimRepayment} from "./financeClaimService.js";
 import FinanceActivitySplitFields,{newActivitySplitDraft,previewActivitySplitForm} from "./FinanceActivitySplitFields.jsx";
-import {activityAnalysisScope,effectiveActivitySplitEntries,activeActivitySplitEntries,projectActivitySplitReadOnly,withActivitySplitMethodBalances,activitySplitPersonalRecords,activitySplitPersonalLinks,saveActivitySplitEntryTest,prepareActivitySplitRequest,confirmActivitySplitRequest,readPendingActivitySplit,durableActivitySplitStorage,activitySplitPendingMatches,matchingActivitySplitEntries,fetchActivitySplitEntriesTest,activitySplitReviewRows,activitySplitAccountHistory} from "./financeActivitySplitService.js";
+import {activityAnalysisScope,effectiveActivitySplitEntries,activeActivitySplitEntries,projectActivitySplitReadOnly,withActivitySplitMethodBalances,activitySplitPersonalRecords,activitySplitPersonalLinks,saveActivitySplitEntryTest,prepareActivitySplitRequest,confirmActivitySplitRequest,readPendingActivitySplit,durableActivitySplitStorage,activitySplitPendingMatches,matchingActivitySplitEntries,fetchActivitySplitEntriesTest,activitySplitReviewRows,activitySplitAccountHistory,projectEffectiveActivitySplitReadOnly} from "./financeActivitySplitService.js";
 import {activeActivity,activityOfRecord,visibleActivities} from "./financeActivity.js";
 import {setFinanceActivityDeletedTest,createFinanceActivity,updateFinanceActivity,linkFinanceExpense,unlinkFinanceExpense,currentActiveActivity} from "./financeActivityService.js";
 import FinanceStage2Hub from "./FinanceStage2Hub.jsx";
@@ -1815,18 +1815,18 @@ const methodOptionsFor = () => expenseMethodOptions;
   useEffect(()=>{if(splitForActivity){setForm(p=>({...p,amount:"",note:""}));setFxForeignAmount("");}setSplitForActivity(null);setSplitDraft(newActivitySplitDraft());},[user?.id]);
   const effectiveSplits=useMemo(()=>effectiveActivitySplitEntries(splitEntries),[splitEntries]);
   const activeSplits=useMemo(()=>effectiveSplits.filter(e=>!e.voided),[effectiveSplits]);
-  const splitProjection=useMemo(()=>projectActivitySplitReadOnly(splitEntries,localToday),[splitEntries,localToday]);
+  const splitProjection=useMemo(()=>projectEffectiveActivitySplitReadOnly(activeSplits,localToday),[activeSplits,localToday]);
   const personalRecords=useMemo(()=>activitySplitPersonalRecords(records,splitProjection),[records,splitProjection]);
   const splitReviewRecords=useMemo(()=>{const rows=activitySplitReviewRows(effectiveSplits);return rows.length?[...records,...rows]:records;},[records,effectiveSplits]);
   const splitAccountHistory=useMemo(()=>activitySplitAccountHistory(effectiveSplits,localToday),[effectiveSplits,localToday]);
   const cashOnlySplits=useMemo(()=>activeSplits.filter(e=>e.kind==="expense"&&e.personalMinor===0&&e.cashMinor>0),[activeSplits]);
   const removedSplitBills=useMemo(()=>effectiveSplits.filter(e=>e.kind==="expense"&&e.voided),[effectiveSplits]);
   const personalActivityLinks=useMemo(()=>activitySplitPersonalLinks(activityLinks,splitProjection),[activityLinks,splitProjection]);
-  const selectableActivities=visibleActivities(activities);
+  const selectableActivities=useMemo(()=>visibleActivities(activities),[activities]);
   const scopedActivity=filterMode==="activity"?(selectableActivities.find(a=>a.id===activityFilterId)||null):null;
   const activityView=filterMode==="activity";
   useEffect(()=>{if(isTestEnvironment&&activityView&&activityFilterId&&!scopedActivity){setActivityFilterId("");setFilterMode("month");}},[isTestEnvironment,activityView,activityFilterId,scopedActivity?.id]);
-  const activityScope=useMemo(()=>activityView?activityAnalysisScope(scopedActivity?.id??"",records,activityLinks,splitEntries,localToday):null,[activityView,scopedActivity?.id,records,activityLinks,splitEntries,localToday]);
+  const activityScope=useMemo(()=>activityView?activityAnalysisScope(scopedActivity?.id??"",records,activityLinks,activeSplits,localToday):null,[activityView,scopedActivity?.id,records,activityLinks,activeSplits,localToday]);
   // The time period is the immutable baseline for real period net movement.
   // Category and text search are read-only analysis filters, not account balances.
   const periodRecords = useMemo(() => activityView?filterRecords(activityScope.records,"all",selectedMonth,selectedYear,"",localToday):filterRecords(personalRecords, filterMode, selectedMonth, selectedYear, "", localToday),
@@ -2116,7 +2116,7 @@ async function saveSplitCommand(kind,payload){
   }
   async function submitActivitySplit(e){
     e.preventDefault();
-    if(!splitMode||splitBusy)return;
+    if(!splitMode||splitBusy||splitPendingRef.current)return;
     if(splitActivityChanged){localizedFinanceAlert(isChinese?"活动已在另一设备变更。草稿已保留；恢复原活动或主动取消后继续。":"Activity changed on another device. Draft retained; resume the original Activity or explicitly cancel.");return;}
     try{
       const payload=previewActivitySplitForm({activity:splitActivity,form,currency:fxCurrency,foreignAmount:fxForeignAmount,quote:fxQuote,draft:splitDraft,splits:splitEntries});
@@ -2919,6 +2919,7 @@ return (
     </span>
   </span>
   <input
+    disabled={splitBusy}
     value={form.amount === "0.00" ? "" : form.amount}
     onChange={(event) =>
       setForm((previous) => ({
@@ -2937,6 +2938,7 @@ return (
               <label className="mh-entry-category block">
   <span className="text-sm font-medium text-slate-600">Category</span>
   <select
+    disabled={splitBusy}
     value={form.category}
     onChange={(event) => {
       const value = event.target.value;
@@ -2972,6 +2974,7 @@ return (
 <label className={"mh-entry-method "+(splitMode&&splitDraft.payerId!=="self"?"hidden":"block")}>
   <span className="text-sm font-medium text-slate-600">Method</span>
   <select
+    disabled={splitBusy}
     value={form.method}
     onChange={(event) => {
       const value = event.target.value;
@@ -3004,18 +3007,18 @@ return (
 
   {renderDeleteCustomOptionPanel("method", form.type)}
 </label>
-              <label className="mh-entry-date block"><span className="text-sm font-medium text-slate-600">Date</span><DateInput value={form.date} onChange={(date) => setForm((p) => ({ ...p, date }))} /></label>
-              <label className="mh-entry-note block"><span className="text-sm font-medium text-slate-600">Note</span><input value={form.note} onChange={(e) => setForm((p) => ({ ...p, note: e.target.value }))} className="mt-1 w-full rounded-2xl border border-slate-200 px-4 py-3 outline-none" /></label>
+              <label className="mh-entry-date block"><span className="text-sm font-medium text-slate-600">Date</span><DateInput value={form.date} onChange={(date) => {if(!splitBusy)setForm((p) => ({ ...p, date }));}} /></label>
+              <label className="mh-entry-note block"><span className="text-sm font-medium text-slate-600">Note</span><input disabled={splitBusy} value={form.note} onChange={(e) => setForm((p) => ({ ...p, note: e.target.value }))} className="mt-1 w-full rounded-2xl border border-slate-200 px-4 py-3 outline-none" /></label>
 <div className="mh-entry-note-quick">
   <FinanceQuickNotes records={isTestEnvironment?personalRecords:records} type={form.type} category={form.category}
-    onChoose={note=>setForm(previous=>({...previous,note}))} />
+    onChoose={note=>{if(!splitBusy)setForm(previous=>({...previous,note}));}} />
 </div>
 <div className="mh-entry-tools">
 <section className={"mh-entry-currency" + (fxCurrency !== "MYR" ? " mh-entry-currency--active" : "")}>
   <FinanceCurrencyInput compact date={form.date} currency={fxCurrency}
     onCurrency={code=>{setFxCurrency(code);setFxQuote(null);setFxForeignAmount("");writeFxCurrencyPreference(user?.id,code,localStorage);}}
     foreignAmount={fxForeignAmount} onForeignAmount={setFxForeignAmount}
-    quote={fxQuote} onQuote={setFxQuote} disabled={!initialDataReady||dataLoading}/>
+    quote={fxQuote} onQuote={setFxQuote} disabled={!initialDataReady||dataLoading||splitBusy}/>
 </section>
 <section className="mh-entry-calculator">
   <button type="button" ref={calculatorTriggerRef} className="mh-entry-aux-toggle mh-entry-calculator-button mh-modal-trigger"
@@ -3288,7 +3291,7 @@ return (
 
   </div>
 
-  {isTestEnvironment&&cashOnlySplits.some(b=>(!activityView||b.activityId===activityFilterId))&&<details className="mt-2 rounded-xl border p-2 text-sm"><summary className="cursor-pointer">{isChinese?"个人份额为零的垫付记录（不计个人支出）":"Zero-share advances (not personal expense)"}</summary>{cashOnlySplits.filter(b=>!activityView||b.activityId===activityFilterId).map(b=><div key={b.id} className="flex flex-wrap items-center justify-between gap-2 border-t py-2"><span data-i18n-ignore>{b.date} · {b.category} · {money(b.cashMinor/100)} · {b.method}</span><button type="button" className="rounded-lg border px-2 py-1 text-xs" onClick={()=>openSplitRecord({activityId:b.activityId,splitId:b.id})}>{isChinese?"查看分账":"View split"}</button></div>)}</details>}
+  {isTestEnvironment&&cashOnlySplits.some(b=>(!activityView||b.activityId===activityFilterId))&&<details className="mt-2 rounded-xl border p-2 text-sm"><summary className="cursor-pointer">{isChinese?"全部零份额垫付记录（不计个人支出，不受日期筛选影响）":"All zero-share advances (not personal expense; outside date filter)"}</summary>{cashOnlySplits.filter(b=>!activityView||b.activityId===activityFilterId).map(b=><div key={b.id} className="flex flex-wrap items-center justify-between gap-2 border-t py-2"><span data-i18n-ignore>{b.date} · {b.category} · {money(b.cashMinor/100)} · {b.method}</span><button type="button" className="rounded-lg border px-2 py-1 text-xs" onClick={()=>openSplitRecord({activityId:b.activityId,splitId:b.id})}>{isChinese?"查看分账":"View split"}</button></div>)}</details>}
   <FinanceAdvancedFilters
     active={advancedFilter} onApply={setAdvancedFilter}
     savedFilters={savedFilters} onSave={saveSavedFilters}
@@ -3470,7 +3473,7 @@ categoryOptionsFor={categoryOptionsFor}
             <div>
               <h2 className="text-xl font-bold">Recycle Bin / 回收站</h2>
               <p className="mt-1 text-sm text-slate-500">
-                {deletedRecords.length} saved deleted records · Deleted entries are excluded from all balances and reports.
+                {deletedRecords.length+removedSplitBills.length} saved deleted records · Deleted entries are excluded from all balances and reports.
               </p>
             </div>
             <button type="button" onClick={() => setTrashOpen((value) => !value)}

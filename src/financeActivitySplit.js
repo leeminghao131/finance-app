@@ -141,5 +141,6 @@ export function resizeSplitPercent(oldIds,newIds,values){
 export function percentFromSavedShares(shares){
  const weights=shares.map(p=>p.foreignMinor);
  if(!weights.some(Boolean))return splitPercentValues(shares.map(p=>p.id));
- return Object.fromEntries(shares.map((p,i)=>[p.id,splitMinorText(allocateSplitMinor(10000,weights)[i])]));
+ const allocated=allocateSplitMinor(10000,weights);
+ return Object.fromEntries(shares.map((p,i)=>[p.id,splitMinorText(allocated[i])]));
 }
