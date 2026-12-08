@@ -124,3 +124,22 @@ export function activitySplitTotals(splits,settlements=[],asOfDate){
  if(!Number.isSafeInteger(cashDeltaMinor)||Math.abs(cashDeltaMinor)>MAX)throw Error("Split cash exceeds safe range");
  return {personalMinor,cashDeltaMinor,movements};
 }
+
+// Changing a roster preserves existing relative shares; a newly selected
+// person receives an equal-headcount starting share. Exact 100% always holds.
+export function resizeSplitPercent(oldIds,newIds,values){
+ if(!newIds.length)return {};
+ const old=splitPercentValues(oldIds,values),retained=newIds.filter(id=>oldIds.includes(id)),added=newIds.filter(id=>!oldIds.includes(id));
+ if(!retained.length)return splitPercentValues(newIds);
+ const weights=retained.map(id=>minor(old[id],2,true));
+ const fresh=added.length?allocateSplitMinor(Math.round(10000*added.length/newIds.length),added.map(()=>1)):[];
+ const remaining=10000-fresh.reduce((a,b)=>a+b,0);
+ const scaled=allocateSplitMinor(remaining,weights.some(Boolean)?weights:retained.map(()=>1));
+ const result=new Map([...retained.map((id,i)=>[id,scaled[i]]),...added.map((id,i)=>[id,fresh[i]])]);
+ return Object.fromEntries(newIds.map(id=>[id,splitMinorText(result.get(id))]));
+}
+export function percentFromSavedShares(shares){
+ const weights=shares.map(p=>p.foreignMinor);
+ if(!weights.some(Boolean))return splitPercentValues(shares.map(p=>p.id));
+ return Object.fromEntries(shares.map((p,i)=>[p.id,splitMinorText(allocateSplitMinor(10000,weights)[i])]));
+}

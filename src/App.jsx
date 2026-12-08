@@ -1140,6 +1140,17 @@ useEffect(() => {
         ()=>ledgerMutationEpochRef.current,isCurrent
       );
       if(!snapshot||!isCurrent())return;
+      // Recover the exact acknowledged request without clearing unrelated drafts.
+      let recoveredPending=false;
+      if(isTestEnvironment&&!splitPendingRef.current){try{
+        const storage=durableActivitySplitStorage(accountId,localStorage,sessionStorage);
+        const pendingSplit=readPendingActivitySplit(accountId,storage);
+        const entry=pendingSplit&&snapshot.splitEntries?.find(x=>x.id===pendingSplit.id);
+        if(entry&&await activitySplitPendingMatches(accountId,entry,pendingSplit,crypto)&&isCurrent()&&!splitPendingRef.current){
+          confirmActivitySplitRequest(accountId,pendingSplit.id,storage);recoveredPending=true;
+        }
+      }catch{/* Storage failure must not hide a verified financial snapshot. */}}
+      if(!isCurrent())return;
       setRecords(snapshot.records);
       setDeletedRecords(snapshot.deletedRecords);
       setTransfers(snapshot.transfers);
@@ -1161,17 +1172,6 @@ useEffect(() => {
       setSavedFilters(validateSavedFilters(settingsRow?.saved_filters || []));
       setActivities(snapshot.activities);setActivityLinks(snapshot.activityLinks);
       setSplitEntries(snapshot.splitEntries??[]);
-      // Recover the exact acknowledged request without clearing unrelated drafts.
-      let recoveredPending=false;
-      if(isTestEnvironment&&!splitPendingRef.current){try{
-        const storage=durableActivitySplitStorage(accountId,localStorage,sessionStorage);
-        const pendingSplit=readPendingActivitySplit(accountId,storage);
-        const entry=pendingSplit&&snapshot.splitEntries?.find(x=>x.id===pendingSplit.id);
-        if(entry&&await activitySplitPendingMatches(accountId,entry,pendingSplit,crypto)&&isCurrent()&&!splitPendingRef.current){
-          confirmActivitySplitRequest(accountId,pendingSplit.id,storage);recoveredPending=true;
-        }
-      }catch{/* Storage failure must not hide a verified financial snapshot. */}}
-      if(!isCurrent())return;
       setClaims(snapshot.claims);setClaimRepayments(snapshot.repayments);
       setRecurringBills(validateBills(settingsRow?.recurring_bills || []));
       setReviewState(validateReviewState(settingsRow?.review_state || {threshold:500,decisions:[]}));
@@ -2173,8 +2173,10 @@ async function addRecord(e) {
         const stillActive=await currentActiveActivity(supabase,user.id,pendingActivity.id);
         if(stillActive&&liveUserIdRef.current===user.id){
           const linked=await linkFinanceExpense(supabase,user.id,String(insertedRecord.id),pendingActivity.id);
-          if(liveUserIdRef.current===user.id)
+          if(liveUserIdRef.current===user.id){
+            if(isTestEnvironment)markLedgerWriteConfirmed();
             setActivityLinks(rows=>[...rows.filter(r=>r.recordId!==linked.recordId),linked]);
+          }
         }else if(liveUserIdRef.current===user.id){
           localizedFinanceAlert("Expense saved. Activity changed while saving; link the record manually if needed.");
         }
