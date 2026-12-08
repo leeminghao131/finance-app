@@ -34,11 +34,12 @@ export default function FinanceActivitySplitFields({activity,form,currency,forei
   if(["我","me","self"].includes(clean.toLowerCase())||roster.some(p=>p.name.toLowerCase()===clean.toLowerCase())){setError(t("此参与者已经存在","Participant already exists"));return;}
   if(roster.length>=30){setError(t("最多30位参与者","Maximum 30 participants"));return;}
   const p={id:crypto.randomUUID(),name:clean};
-  edit({added:[...draft.added,p],selectedIds:[...draft.selectedIds,p.id]});setName("");
+  const nextIds=[...draft.selectedIds,p.id];
+  edit({added:[...draft.added,p],selectedIds:nextIds,...(draft.mode==="percent"?{values:splitPercentValues(nextIds)}:{})});setName("");
  }
  function toggle(id,checked){
   const ids=checked?[...draft.selectedIds,id]:draft.selectedIds.filter(x=>x!==id);
-  edit({selectedIds:ids,payerId:ids.includes(draft.payerId)?draft.payerId:"self"});
+  edit({selectedIds:ids,payerId:ids.includes(draft.payerId)?draft.payerId:"self",...(draft.mode==="percent"?{values:splitPercentValues(ids)}:{})});
  }
  return <fieldset disabled={disabled} style={{gridColumn:"1 / -1"}} className="mh-entry-split space-y-3 rounded-xl border border-slate-200 p-3">
   <legend className="px-2 text-sm font-bold">{t("分账","Split Expense")} · <span data-i18n-ignore>{activity.title}</span></legend>
@@ -50,7 +51,7 @@ export default function FinanceActivitySplitFields({activity,form,currency,forei
   <label className="block text-sm">{t("分摊方式","Split method")}<select className={input} value={draft.mode} onChange={e=>edit({mode:e.target.value,values:{},remainderId:null})}><option value="">{t("请选择","Choose")}</option><option value="equal">{t("平均分摊","Equal")}</option><option value="amount">{t("指定金额","Exact amounts")}</option><option value="percent">{t("百分比","Percentages")}</option><option value="ratio">{t("比例份数","Ratio weights")}</option></select></label>
   {draft.mode==="percent"&&selected.length>=2&&<div className="space-y-3 rounded-xl border border-slate-200 p-3">
    <div className="flex flex-wrap justify-between gap-2 text-sm font-bold">{selected.map(p=><span key={p.id}><span data-i18n-ignore>{display(p)}</span> · {Number(percentValues[p.id])}%</span>)}</div>
-   {(selected.length===2?selected.filter(p=>p.id==="self"):selected).map(p=><label key={p.id} className="block text-sm"><span data-i18n-ignore>{display(p)}</span> · {Number(percentValues[p.id])}%<input type="range" min={0} max={10000} step={1} value={Math.round(Number(percentValues[p.id])*100)} aria-label={display(p)+(language==="zh"?" 的分摊百分比":" share percentage")} aria-valuetext={percentValues[p.id]+"%"} onChange={e=>edit({values:adjustSplitPercent(ids,percentValues,p.id,Number(e.target.value))})} className="block min-h-11 w-full cursor-pointer accent-teal-500 touch-pan-y"/><span className="flex justify-between text-xs text-slate-500"><span>0%</span><span>50%</span><span>100%</span></span></label>)}
+   {(selected.length===2?selected.filter(p=>p.id==="self"):selected).map(p=><label key={p.id} className="block text-sm"><span data-i18n-ignore>{display(p)}</span> · {Number(percentValues[p.id])}%<input type="range" min={0} max={10000} step={selected.length===2?100:1} value={Math.round(Number(percentValues[p.id])*100)} aria-label={display(p)+(language==="zh"?" 的分摊百分比":" share percentage")} aria-valuetext={percentValues[p.id]+"%"} onChange={e=>edit({values:adjustSplitPercent(ids,percentValues,p.id,Number(e.target.value))})} style={{accentColor:"#14b8a6",touchAction:"pan-y"}} className="block min-h-11 w-full cursor-pointer"/><span className="flex justify-between text-xs text-slate-500"><span>0%</span><span>50%</span><span>100%</span></span></label>)}
    <p className="text-xs text-slate-500">{t("总计 100%，拖动滑条自动调整其他人的份额。","Total 100%. Drag to adjust the other shares automatically.")}</p>
   </div>}
   {draft.mode==="percent"&&selected.length<2&&<p className="text-xs text-slate-500">{t("请至少选择两位参与者。","Choose at least two participants.")}</p>}
