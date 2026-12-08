@@ -35,7 +35,7 @@ export default function FinanceActivitySplitHistory({activity,entries,methods,ca
  function beginEdit(b){
   setError("");setSelection(null);setEditing(b);
   setEditForm({date:b.date,category:b.category,note:b.note,method:b.method??methods[0]??"",amount:splitMinorText(b.foreignMinor,b.foreignDigits)});
-  setEditDraft({payerId:b.payerId,selectedIds:b.shares.map(p=>p.id),mode:"amount",values:Object.fromEntries(b.shares.map(p=>[p.id,splitMinorText(p.foreignMinor,b.foreignDigits)])),added:[]});
+  setEditDraft({payerId:b.payerId,selectedIds:b.shares.map(p=>p.id),mode:"amount",values:Object.fromEntries(b.shares.map(p=>[p.id,splitMinorText(p.foreignMinor,b.foreignDigits)])),remainderId:b.shares.length===2?b.shares.find(p=>p.id!=="self").id:b.shares.at(-1).id,added:[]});
  }
  useEffect(()=>{if(editing)editSection.current?.scrollIntoView({block:"nearest",behavior:"auto"});},[editing?.id]);
  const editQuote=editing&&editing.currency!=="MYR"?{currency:editing.currency,requestedDate:editing.date,date:editing.rateDate,rate:editing.rate,source:editing.rateSource}:null;
