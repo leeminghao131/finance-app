@@ -1,7 +1,7 @@
 // Split fields for the EXISTING Expense form. No second page or separate ledger UI.
 import React,{useState} from "react";
 import {useFinanceLanguage} from "./FinanceLanguageLayer.jsx";
-import {calculateActivitySplit,splitMinorText,completeSplitAmounts,editSplitAmountDraft} from "./financeActivitySplit.js";
+import {calculateActivitySplit,splitMinorText,completeSplitAmounts,editSplitAmountDraft,splitPercentValues,adjustSplitPercent} from "./financeActivitySplit.js";
 import {currencyDigits} from "./financeFx.js";
 const input="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm";
 const button="min-h-10 rounded-xl border px-3 py-2 text-xs font-bold disabled:opacity-50";
@@ -14,7 +14,7 @@ export function activitySplitRoster(splits=[],activityId,draft){
 }
 export function previewActivitySplitForm({activity,form,currency,foreignAmount,quote,draft,splits}){
  const participants=activitySplitRoster(splits,activity.id,draft).filter(p=>draft.selectedIds.includes(p.id));
- const values=draft.mode==="amount"?completeSplitAmounts(currency==="MYR"?form.amount:foreignAmount,currency,participants.map(p=>p.id),draft.values,draft.remainderId).values:draft.values;
+ const values=draft.mode==="amount"?completeSplitAmounts(currency==="MYR"?form.amount:foreignAmount,currency,participants.map(p=>p.id),draft.values,draft.remainderId).values:draft.mode==="percent"?splitPercentValues(participants.map(p=>p.id),draft.values):draft.values;
  return calculateActivitySplit({activityId:activity.id,date:form.date,category:form.category,note:form.note.trim(),currency,amount:currency==="MYR"?form.amount:foreignAmount,quote,payerId:draft.payerId,method:draft.payerId==="self"?form.method:null,participants,mode:draft.mode,values});
 }
 export default function FinanceActivitySplitFields({activity,form,currency,foreignAmount,quote,draft,onChange,splits=[],disabled=false}){
@@ -22,6 +22,8 @@ export default function FinanceActivitySplitFields({activity,form,currency,forei
  const [name,setName]=useState(""),[error,setError]=useState("");
  const roster=activitySplitRoster(splits,activity.id,draft),selected=roster.filter(p=>draft.selectedIds.includes(p.id));
  const remainder=draft.mode==="amount"?completeSplitAmounts(currency==="MYR"?form.amount:foreignAmount,currency,selected.map(p=>p.id),draft.values,draft.remainderId):{values:draft.values,autoId:null};
+ const ids=selected.map(p=>p.id);
+ const percentValues=draft.mode==="percent"?splitPercentValues(ids,draft.values):{};
  const display=p=>p.id==="self"?t("我","Me"):p.name;
  const edit=patch=>onChange({...draft,...patch});
  let preview=null,previewError="";
@@ -46,7 +48,13 @@ export default function FinanceActivitySplitFields({activity,form,currency,forei
   {error&&<p role="alert" className="text-xs text-red-700">{error}</p>}
   <label className="block text-sm">{t("付款人","Paid by")}<select className={input} value={draft.payerId} onChange={e=>edit({payerId:e.target.value})}>{selected.map(p=><option key={p.id} value={p.id}>{display(p)}</option>)}</select></label>
   <label className="block text-sm">{t("分摊方式","Split method")}<select className={input} value={draft.mode} onChange={e=>edit({mode:e.target.value,values:{},remainderId:null})}><option value="">{t("请选择","Choose")}</option><option value="equal">{t("平均分摊","Equal")}</option><option value="amount">{t("指定金额","Exact amounts")}</option><option value="percent">{t("百分比","Percentages")}</option><option value="ratio">{t("比例份数","Ratio weights")}</option></select></label>
-  {draft.mode&&draft.mode!=="equal"&&<div className="grid gap-2 sm:grid-cols-2">{selected.map(p=><label className="text-sm" key={p.id}><span data-i18n-ignore>{display(p)}</span> · {draft.mode==="amount"?currency:draft.mode==="percent"?"%":t("份","parts")}<input className={input} inputMode="decimal" value={remainder.values[p.id]??""} onChange={e=>onChange(editSplitAmountDraft({...draft,values:remainder.values,remainderId:remainder.autoId},selected.map(x=>x.id),p.id,e.target.value))}/></label>)}</div>}
+  {draft.mode==="percent"&&selected.length>=2&&<div className="space-y-3 rounded-xl border border-slate-200 p-3">
+   <div className="flex flex-wrap justify-between gap-2 text-sm font-bold">{selected.map(p=><span key={p.id}><span data-i18n-ignore>{display(p)}</span> · {Number(percentValues[p.id])}%</span>)}</div>
+   {(selected.length===2?selected.filter(p=>p.id==="self"):selected).map(p=><label key={p.id} className="block text-sm"><span data-i18n-ignore>{display(p)}</span> · {Number(percentValues[p.id])}%<input type="range" min={0} max={10000} step={1} value={Math.round(Number(percentValues[p.id])*100)} aria-label={display(p)+(language==="zh"?" 的分摊百分比":" share percentage")} aria-valuetext={percentValues[p.id]+"%"} onChange={e=>edit({values:adjustSplitPercent(ids,percentValues,p.id,Number(e.target.value))})} className="block min-h-11 w-full cursor-pointer accent-teal-500 touch-pan-y"/><span className="flex justify-between text-xs text-slate-500"><span>0%</span><span>50%</span><span>100%</span></span></label>)}
+   <p className="text-xs text-slate-500">{t("总计 100%，拖动滑条自动调整其他人的份额。","Total 100%. Drag to adjust the other shares automatically.")}</p>
+  </div>}
+  {draft.mode==="percent"&&selected.length<2&&<p className="text-xs text-slate-500">{t("请至少选择两位参与者。","Choose at least two participants.")}</p>}
+  {draft.mode&&draft.mode!=="equal"&&draft.mode!=="percent"&&<div className="grid gap-2 sm:grid-cols-2">{selected.map(p=><label className="text-sm" key={p.id}><span data-i18n-ignore>{display(p)}</span> · {draft.mode==="amount"?currency:t("份","parts")}<input className={input} inputMode="decimal" value={remainder.values[p.id]??""} onChange={e=>onChange(editSplitAmountDraft({...draft,values:remainder.values,remainderId:remainder.autoId},selected.map(x=>x.id),p.id,e.target.value))}/></label>)}</div>}
   {remainder.autoId&&<p className="text-xs text-slate-500">{t("自动补足剩余金额：","Automatically fills remainder: ")}{display(selected.find(p=>p.id===remainder.autoId))}</p>}
   {preview?<div className="space-y-1 rounded-lg bg-slate-50 p-2 text-sm">
    {preview.shares.map(p=><div key={p.id} className="flex justify-between gap-2"><span data-i18n-ignore>{display(p)}</span><span>{currency!=="MYR"?currency+" "+splitMinorText(p.foreignMinor,currencyDigits(currency))+" / ":""}RM {splitMinorText(p.myrMinor)}</span></div>)}
