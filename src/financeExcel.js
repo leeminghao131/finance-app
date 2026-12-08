@@ -231,12 +231,13 @@ export function buildFinanceWorkbook({
       safeExcelText(b.category),safeExcelText(b.method),safeExcelText(b.cycle),
       safeExcelText(b.anchorDate),Number(b.leadDays||0),b.active!==false?"Yes":"No",
       "json:"+JSON.stringify(b.occurrences||[])]),[],[2]);
+  const hasActivityTrash=activities.some(a=>a.deletedAt);
   makeSheet(wb,"Activities",
-    ["ID","Name","Budget (RM)","Status","Started On","Ended On","Version","User ID"],
+    ["ID","Name","Budget (RM)","Status","Started On","Ended On","Version","User ID",...(hasActivityTrash?["Deleted At"]:[])],
     activities.map(a=>[safeExcelText(a.id),safeExcelText(a.title),
       a.budget==null?"":rm(cents(a.budget)),safeExcelText(a.status),
       safeExcelText(a.startedOn),safeExcelText(a.endedOn||""),Number(a.version),
-      safeExcelText(a.userId)]),[],[2]);
+      safeExcelText(a.userId),...(hasActivityTrash?[safeExcelText(a.deletedAt||"")]:[])]),[],[2]);
   makeSheet(wb,"Activity Links",
     ["ID","Activity ID","Record ID","Removed At","Version","User ID"],
     activityLinks.map(l=>[safeExcelText(l.id),safeExcelText(l.activityId),safeExcelText(l.recordId),
