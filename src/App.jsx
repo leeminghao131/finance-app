@@ -785,7 +785,7 @@ function FinanceVisualizerAppContent() {
   const [activityOpenRequest, setActivityOpenRequest] = useState(0);
   const [openSplitRequest,setOpenSplitRequest]=useState(null);
   const [activityFilterId,setActivityFilterId]=useState("");
-  function openSplitRecord(row){if(activities.find(a=>a.id===row.activityId)?.deletedAt){localizedFinanceAlert(isChinese?"此活动已删除。请先在活动回收站恢复。":"This Activity is deleted. Restore it from the Activity recycle bin first.");return;}setRecordsOpen(false);setOpenSplitRequest({activityId:row.activityId,splitId:row.splitId});setActivityOpenRequest(n=>n+1);}
+  function openSplitRecord(row){if(dataLoading||!initialDataReady){localizedFinanceAlert(isChinese?"正在核对云端数据，请刷新完成后重试。":"Cloud verification in progress. Retry after refresh.");return;}if(activities.find(a=>a.id===row.activityId)?.deletedAt){localizedFinanceAlert(isChinese?"此活动已删除。请先在活动回收站恢复。":"This Activity is deleted. Restore it from the Activity recycle bin first.");return;}setRecordsOpen(false);setOpenSplitRequest({activityId:row.activityId,splitId:row.splitId});setActivityOpenRequest(n=>n+1);}
   const activityStatusTriggerRef = useRef(null);
   const [calculatorOpen, setCalculatorOpen] = useState(false);
   const calculatorTriggerRef = useRef(null);
@@ -3473,7 +3473,7 @@ categoryOptionsFor={categoryOptionsFor}
             <div>
               <h2 className="text-xl font-bold">Recycle Bin / 回收站</h2>
               <p className="mt-1 text-sm text-slate-500">
-                {deletedRecords.length+removedSplitBills.length} saved deleted records · Deleted entries are excluded from all balances and reports.
+                {deletedRecords.length+removedSplitBills.length} saved deleted records · Deleted expenses are excluded; actual split repayments are retained.
               </p>
             </div>
             <button type="button" onClick={() => setTrashOpen((value) => !value)}
@@ -3543,7 +3543,7 @@ categoryOptionsFor={categoryOptionsFor}
             methods:methodBalances,monthRows,budgets,reviewState,bills:recurringBills,
             activities:selectableActivities,activityLinks:personalActivityLinks,goals:savingsGoals,forecastPlans,openingBalanceTotal,
              claimMovements:cashAdjustments,asOfDate:localToday,forecastMonth}}/>
-        <footer className="pb-6 text-center text-xs text-slate-400">记账可视化软件 · Data synced with Supabase cloud · {personalRecords.length+cashOnlySplits.length} total records</footer>
+        <footer className="pb-6 text-center text-xs text-slate-400">记账可视化软件 · Data synced with Supabase cloud · {personalRecords.length+cashOnlySplits.length} total records{isTestEnvironment&&<span> · {isChinese?"TEST：手机电脑请使用同一版本":"TEST: use the same Preview on both devices"}</span>}</footer>
       </div>
     </div>
   );

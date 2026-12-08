@@ -36,7 +36,7 @@ test("Category section has only the original editable selector and custom-catego
   assert.match(app, /<option value=\{ADD_CATEGORY_VALUE\}>/);
   assert.match(app, /<option value=\{DELETE_CATEGORY_VALUE\}>/);
   assert.match(app, /setDeleteOptionPanel\(\{ kind: "category", type: form\.type \}\)/);
-  assert.match(app, /<FinanceQuickNotes records=\{records\}/);
+  assert.match(app, /<FinanceQuickNotes records=\{isTestEnvironment\?personalRecords:records\}/);
 });
 
 test("Currency is selected with ONE accessible dropdown, without a second reveal button",()=>{
