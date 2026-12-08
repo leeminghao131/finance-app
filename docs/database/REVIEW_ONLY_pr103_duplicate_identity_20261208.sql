@@ -28,6 +28,29 @@ begin
   raise exception 'Possible duplicate split or repayment; confirm current matching entries' using errcode='P0001',detail=matches::text;
  end if;
 end $f$;
+create function public.finance_split_validate_payment_correction(own uuid,a uuid,p jsonb) returns void
+language plpgsql security invoker set search_path='' as $f$
+declare party_id text; d date; method text;
+begin
+ if own is distinct from auth.uid() or p->>'activityId' is distinct from a::text then raise exception 'Owner or Activity mismatch' using errcode='42501';end if;
+ if jsonb_typeof(p) is distinct from 'object' or not(p ?& array['activityId','date','from','to','minor','method']) or (select count(*) from jsonb_object_keys(p))<>6
+ or coalesce(p->>'date','')!~'^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+ or p->>'from' is null or p->>'to' is null or p->>'from'=p->>'to' then raise exception 'Invalid repayment correction';end if;
+ d:=(p->>'date')::date;
+ if to_char(d,'YYYY-MM-DD')<>p->>'date' or d>(now() at time zone 'Asia/Kuala_Lumpur')::date or public.finance_activity_split_minor(p->'minor')=0 then raise exception 'Invalid correction date or amount';end if;
+ foreach party_id in array array[p->>'from',p->>'to'] loop
+  if not exists(select 1 from public.finance_activity_split_entries e
+   cross join lateral jsonb_array_elements(case when e.kind='expense' then e.payload->'shares' when e.kind='correction' then e.payload->'replacement'->'shares' else null end) sh
+   where e.user_id=own and e.activity_id=a and sh->>'id'=party_id) then raise exception 'Unknown historical repayment participant';end if;
+ end loop;
+ method:=p->>'method';
+ if p->>'from'='self' or p->>'to'='self' then
+  if jsonb_typeof(p->'method') is distinct from 'string' or length(btrim(method)) not between 1 and 120 or method<>btrim(method) or method~'[[:cntrl:]]' then raise exception 'Actual repayment account required';end if;
+ elsif p->'method' is distinct from 'null'::jsonb then raise exception 'Friend-only settlement must not change my cash';end if;
+end $f$;
+revoke all on function public.finance_split_validate_payment_correction(uuid,uuid,jsonb) from public,anon,authenticated;
+grant execute on function public.finance_split_validate_payment_correction(uuid,uuid,jsonb) to authenticated;
+
 CREATE OR REPLACE FUNCTION public.finance_activity_split_guard()
  RETURNS trigger
  LANGUAGE plpgsql
@@ -50,7 +73,7 @@ begin
  if new.kind='correction' then
   if not(p ?& array['activityId','date','targetId','expectedVersion','action','replacement']) or (select count(*) from jsonb_object_keys(p))<>6 or coalesce(p->>'action','') not in ('edit','void','restore') or d<>(now() at time zone 'Asia/Kuala_Lumpur')::date then raise exception 'Invalid correction';end if;
   edit_action:=p->>'action';
-  select * into target from public.finance_activity_split_effective where id=(p->>'targetId')::uuid and user_id=own and activity_id=new.activity_id and kind='expense';
+  select * into target from public.finance_activity_split_effective where id=(p->>'targetId')::uuid and user_id=own and activity_id=new.activity_id and kind in ('expense','settlement');
   if not found then raise exception 'Split correction target not found' using errcode='42501';end if;
   if public.finance_activity_split_minor(p->'expectedVersion')<>target.effective_version then raise exception 'Split changed; reopen and review' using errcode='40001';end if;
   if (edit_action='restore') is distinct from target.voided then raise exception 'Invalid correction state';end if;
@@ -60,6 +83,10 @@ begin
    return new;
   end if;
   p:=p->'replacement';
+  if target.kind='settlement' then
+   perform public.finance_split_validate_payment_correction(own,new.activity_id,p);
+   return new;
+  end if;
   if jsonb_typeof(p) is distinct from 'object' or p->>'activityId' is distinct from new.activity_id::text or coalesce(p->>'date','')!~'^[0-9]{4}-[0-9]{2}-[0-9]{2}$' then raise exception 'Invalid replacement';end if;
   d:=(p->>'date')::date;
   if d>(now() at time zone 'Asia/Kuala_Lumpur')::date then raise exception 'Replacement date is in future';end if;
@@ -142,4 +169,10 @@ begin
 end $f$;
 revoke all on function public.finance_split_comparable(text,jsonb),public.finance_split_duplicate_state(uuid,text,jsonb),public.finance_split_assert_duplicate_context(uuid,uuid,uuid,text,jsonb),public.finance_activity_split_save_confirmed(uuid,text,jsonb,jsonb) from public,anon,authenticated;
 grant execute on function public.finance_split_comparable(text,jsonb),public.finance_split_duplicate_state(uuid,text,jsonb),public.finance_split_assert_duplicate_context(uuid,uuid,uuid,text,jsonb),public.finance_activity_split_save_confirmed(uuid,text,jsonb,jsonb) to authenticated;
+create function public.finance_split_safety_capability(p_owner uuid) returns boolean
+language sql stable security invoker set search_path='' as $f$
+ select auth.uid() is not null and auth.uid()=p_owner
+$f$;
+revoke all on function public.finance_split_safety_capability(uuid) from public,anon,authenticated;
+grant execute on function public.finance_split_safety_capability(uuid) to authenticated;
 commit;
