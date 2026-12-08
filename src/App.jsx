@@ -2212,9 +2212,7 @@ async function addRecord(e) {
       const marker=await prepareAtomicActivityExpense(user.id,payload,pendingActivity,localStorage,crypto);
       atomicResult=await saveAtomicActivityExpense(supabase,user.id,marker,payload);
       if(liveUserIdRef.current!==user.id)return;
-      markLedgerWriteConfirmed();
-      confirmAtomicActivityExpense(user.id,marker.request.requestId,localStorage);
-      setActivityLinks(rows=>[...rows.filter(r=>r.recordId!==atomicResult.link.recordId),atomicResult.link]);
+      atomicResult={...atomicResult,requestId:marker.request.requestId};
     }
     const requestId = useAtomic?null:await getRecordRequestId(user.id, payload, sessionStorage, crypto);
     const columns = "id,type,amount,category,method,note,date,created_at,updated_at,version,deleted_at,fx_currency,fx_amount,fx_rate,fx_rate_date,fx_provider";
@@ -2237,7 +2235,11 @@ async function addRecord(e) {
     if (liveUserIdRef.current !== user.id) return;
     if(!useAtomic)confirmRecordRequest(user.id, requestId, sessionStorage);
     const insertedRecord = normalizeRecord(data);
-      markLedgerWriteConfirmed();
+    markLedgerWriteConfirmed();
+    if(useAtomic){
+      confirmAtomicActivityExpense(user.id,atomicResult.requestId,localStorage);
+      setActivityLinks(rows=>[...rows.filter(r=>r.recordId!==atomicResult.link.recordId),atomicResult.link]);
+    }
     setRecords((p) => p.some(row => row.id === insertedRecord.id) ? p : [insertedRecord, ...p]);
     setForm((p) => ({ ...p, amount: amountEntryMode === "rm" ? "" : "0.00", note: "", date: today() }));
     if(typeof setFxForeignAmount==="function")setFxForeignAmount("");

@@ -39,6 +39,7 @@ test("double click submits one income/expense while first insert is pending", as
     user:{id:"fake-test-user"},
     recordCreationPendingRef:ref,
     activities:[],activeActivity:()=>null,
+    isTestEnvironment:false,atomicExpenseEnabled:false,
     getRecordRequestId:async()=> "10000000-0000-4000-8000-000000000001",
     confirmRecordRequest:()=>{},
     sessionStorage:{},crypto:{},
