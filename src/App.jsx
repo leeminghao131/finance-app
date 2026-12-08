@@ -22,8 +22,8 @@ import {claimCashMovements,claimCashSenUntil,claimSummary,withClaimMethodBalance
 import {createFinanceClaim,createFinanceClaimRepayment,submitFinanceClaim,cancelFinanceClaim,voidFinanceClaimRepayment} from "./financeClaimService.js";
 import FinanceActivitySplitFields,{newActivitySplitDraft,previewActivitySplitForm} from "./FinanceActivitySplitFields.jsx";
 import {activityAnalysisScope,effectiveActivitySplitEntries,activeActivitySplitEntries,projectActivitySplitReadOnly,withActivitySplitMethodBalances,activitySplitPersonalRecords,activitySplitPersonalLinks,saveActivitySplitEntryTest,prepareActivitySplitRequest,confirmActivitySplitRequest,readPendingActivitySplit} from "./financeActivitySplitService.js";
-import {activeActivity,activityOfRecord} from "./financeActivity.js";
-import {createFinanceActivity,updateFinanceActivity,linkFinanceExpense,unlinkFinanceExpense,currentActiveActivity} from "./financeActivityService.js";
+import {activeActivity,activityOfRecord,visibleActivities} from "./financeActivity.js";
+import {setFinanceActivityDeletedTest,createFinanceActivity,updateFinanceActivity,linkFinanceExpense,unlinkFinanceExpense,currentActiveActivity} from "./financeActivityService.js";
 import FinanceStage2Hub from "./FinanceStage2Hub.jsx";
 import {validateBills,validateReviewState,validateAccountChecks,withBillOccurrence} from "./financeStage2.js";
 import {checkBillPaymentEligibility,createBillPaymentExpense} from "./financeBillPayment.js";
@@ -785,7 +785,7 @@ function FinanceVisualizerAppContent() {
   const [activityOpenRequest, setActivityOpenRequest] = useState(0);
   const [openSplitRequest,setOpenSplitRequest]=useState(null);
   const [activityFilterId,setActivityFilterId]=useState("");
-  function openSplitRecord(row){setRecordsOpen(false);setOpenSplitRequest({activityId:row.activityId,splitId:row.splitId});setActivityOpenRequest(n=>n+1);}
+  function openSplitRecord(row){if(activities.find(a=>a.id===row.activityId)?.deletedAt){localizedFinanceAlert(isChinese?"此活动已删除。请先在活动回收站恢复。":"This Activity is deleted. Restore it from the Activity recycle bin first.");return;}setRecordsOpen(false);setOpenSplitRequest({activityId:row.activityId,splitId:row.splitId});setActivityOpenRequest(n=>n+1);}
   const activityStatusTriggerRef = useRef(null);
   const [calculatorOpen, setCalculatorOpen] = useState(false);
   const calculatorTriggerRef = useRef(null);
@@ -1255,6 +1255,19 @@ useEffect(() => {
       const created=await createFinanceActivity(supabase,owner,draft,today());
       if(liveUserIdRef.current!==owner)throw Error("Account changed.");
       setActivities(rows=>[created,...rows]);return created;
+    }catch(e){if(liveUserIdRef.current===owner)await loadCloudData({background:true});throw e;}
+    finally{activityPendingRef.current=false;}
+  }
+  async function trashActivity(activity,remove){
+    if(!isTestEnvironment||!activityReady()||activityPendingRef.current||splitPendingRef.current||recordCreationPendingRef.current)throw Error("Wait for verified TEST data before changing Activity");
+    activityPendingRef.current=true;const owner=user.id;
+    try{
+      const saved=await setFinanceActivityDeletedTest(supabase,owner,activity,remove);
+      if(liveUserIdRef.current!==owner)throw Error("Account changed");
+      markLedgerWriteConfirmed();
+      await loadCloudData({background:true});
+      if(remove&&activityFilterId===activity.id){setActivityFilterId("");setFilterMode("month");}
+      return saved;
     }catch(e){if(liveUserIdRef.current===owner)await loadCloudData({background:true});throw e;}
     finally{activityPendingRef.current=false;}
   }
@@ -1787,7 +1800,8 @@ const methodOptionsFor = () => expenseMethodOptions;
   const splitProjection=useMemo(()=>projectActivitySplitReadOnly(splitEntries,localToday),[splitEntries,localToday]);
   const personalRecords=useMemo(()=>activitySplitPersonalRecords(records,splitProjection),[records,splitProjection]);
   const personalActivityLinks=useMemo(()=>activitySplitPersonalLinks(activityLinks,splitProjection),[activityLinks,splitProjection]);
-  const scopedActivity=filterMode==="activity"?(activities.find(a=>a.id===activityFilterId)||null):null;
+  const selectableActivities=visibleActivities(activities);
+  const scopedActivity=filterMode==="activity"?(selectableActivities.find(a=>a.id===activityFilterId)||null):null;
   const activityView=filterMode==="activity";
   const activityScope=useMemo(()=>activityView?activityAnalysisScope(scopedActivity?.id??"",records,activityLinks,splitEntries,localToday):null,[activityView,scopedActivity?.id,records,activityLinks,splitEntries,localToday]);
   // The time period is the immutable baseline for real period net movement.
@@ -3020,7 +3034,7 @@ return (
               <div className="mh-analysis-filter flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
                 <h2 className="text-xl font-bold">{isChinese ? "筛选" : "Filters"}</h2>
                 <div className="mh-analysis-filter__controls flex flex-wrap items-center gap-2">
-                  <select value={filterMode} onChange={event => {setFilterMode(event.target.value);if(event.target.value==="activity"&&!activities.some(a=>a.id===activityFilterId))setActivityFilterId(activeActivity(activities)?.id??activities[0]?.id??"");}}
+                  <select value={filterMode} onChange={event => {setFilterMode(event.target.value);if(event.target.value==="activity"&&!selectableActivities.some(a=>a.id===activityFilterId))setActivityFilterId(activeActivity(activities)?.id??selectableActivities[0]?.id??"");}}
                     aria-label={isChinese ? "筛选时间范围" : "Date range"}
                     className="rounded-2xl border border-slate-200 px-3 py-3 outline-none">
                     <option value="all">{isChinese ? "全部" : "All Time"}</option>
@@ -3029,9 +3043,9 @@ return (
                     <option value="recent30">{isChinese ? "最近 30 天" : "Last 30 Days"}</option>
                     <option value="recent7">{isChinese ? "最近 7 天" : "Last 7 Days"}</option>
                     <option value="recent3">{isChinese ? "最近 3 天" : "Last 3 Days"}</option>
-                    {activities.length>0&&<option value="activity">{isChinese?"按活动":"By Activity"}</option>}
+                    {selectableActivities.length>0&&<option value="activity">{isChinese?"按活动":"By Activity"}</option>}
                   </select>
-                  {activityView&&<select value={activityFilterId} aria-label={isChinese?"选择活动":"Choose Activity"} onChange={e=>setActivityFilterId(e.target.value)} className="rounded-2xl border px-3 py-3 outline-none"><option value="">{isChinese?"选择活动":"Choose Activity"}</option>{activities.map(a=><option key={a.id} value={a.id} data-i18n-ignore>{a.title}</option>)}</select>}
+                  {activityView&&<select value={activityFilterId} aria-label={isChinese?"选择活动":"Choose Activity"} onChange={e=>setActivityFilterId(e.target.value)} className="rounded-2xl border px-3 py-3 outline-none"><option value="">{isChinese?"选择活动":"Choose Activity"}</option>{selectableActivities.map(a=><option key={a.id} value={a.id} data-i18n-ignore>{a.title}</option>)}</select>}
                   {filterMode === "month" && <input type="month" value={selectedMonth}
                     onChange={event => setSelectedMonth(event.target.value)}
                     aria-label={isChinese ? "选择月份" : "Choose month"}
@@ -3475,7 +3489,7 @@ categoryOptionsFor={categoryOptionsFor}
           activityOpenRequest={activityOpenRequest} openSplitRequest={openSplitRequest} onOpenSplitHandled={()=>setOpenSplitRequest(null)}
           activityStatusTriggerRef={activityStatusTriggerRef}
           onActivityOpenRequestHandled={()=>setActivityOpenRequest(0)}
-          onCreateActivity={startActivity} onUpdateActivity={changeActivity}
+          onCreateActivity={startActivity} onUpdateActivity={changeActivity} onTrashActivity={trashActivity}
           onLinkActivity={associateActivityExpense} onUnlinkActivity={detachActivityExpense}
           disabled={!initialDataReady||dataLoading}
         />
