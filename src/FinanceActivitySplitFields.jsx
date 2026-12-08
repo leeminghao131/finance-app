@@ -1,7 +1,7 @@
 // Split fields for the EXISTING Expense form. No second page or separate ledger UI.
 import React,{useMemo,useState} from "react";
 import {useFinanceLanguage} from "./FinanceLanguageLayer.jsx";
-import {calculateActivitySplit,splitMinorText,completeSplitAmounts,editSplitAmountDraft,splitPercentValues,adjustSplitPercent,resizeSplitPercent,splitPercentEvidence} from "./financeActivitySplit.js";
+import {splitMinorText,completeSplitAmounts,editSplitAmountDraft,splitPercentValues,adjustSplitPercent,resizeSplitPercent,calculateActivitySplitWithHistory} from "./financeActivitySplit.js";
 import {activitySplitParticipantHistory} from "./financeActivitySplitService.js";
 import {localDateMY} from "./financeCalendar.js";
 import {currencyDigits} from "./financeFx.js";
@@ -19,8 +19,7 @@ export function previewActivitySplitForm({activity,form,currency,foreignAmount,q
  const roster=activitySplitRoster(splits,activity.id,draft);
  const participants=draft.selectedIds.map(id=>roster.find(p=>p.id===id)).filter(Boolean);
  const values=draft.mode==="amount"?completeSplitAmounts(currency==="MYR"?form.amount:foreignAmount,currency,participants.map(p=>p.id),draft.values,draft.remainderId).values:draft.mode==="percent"?splitPercentValues(participants.map(p=>p.id),draft.values):draft.values;
- const bill=calculateActivitySplit({activityId:activity.id,date:form.date,category:form.category,note:form.note.trim(),currency,amount:currency==="MYR"?form.amount:foreignAmount,quote,payerId:draft.payerId,method:draft.payerId==="self"?form.method:null,participants,mode:draft.mode,values});
- return percentEvidence&&bill.mode==="percent"?{...bill,percentBps:splitPercentEvidence(bill,values)}:bill;
+ return calculateActivitySplitWithHistory({activityId:activity.id,date:form.date,category:form.category,note:form.note.trim(),currency,amount:currency==="MYR"?form.amount:foreignAmount,quote,payerId:draft.payerId,method:draft.payerId==="self"?form.method:null,participants,mode:draft.mode,values},draft.percentHistory,percentEvidence);
 }
 export default function FinanceActivitySplitFields({activity,form,currency,foreignAmount,quote,draft,onChange,splits=[],disabled=false}){
  const {language}=useFinanceLanguage(),t=(cn,en)=>language==="zh"?cn:en;
@@ -31,7 +30,7 @@ export default function FinanceActivitySplitFields({activity,form,currency,forei
  const ids=selected.map(p=>p.id);
  const percentValues=draft.mode==="percent"?splitPercentValues(ids,draft.values):{};
  const display=p=>p.id==="self"?t("我","Me"):p.name;
- const edit=patch=>onChange({...draft,...patch});
+ const edit=patch=>onChange({...draft,...patch,...(Object.hasOwn(patch,"mode")||Object.hasOwn(patch,"values")||Object.hasOwn(patch,"selectedIds")?{percentHistory:null}:{})});
  let preview=null,previewError="";
  try{preview=previewActivitySplitForm({activity,form,currency,foreignAmount,quote,draft,splits});}catch(e){previewError=e.message;}
  function add(){
@@ -73,6 +72,7 @@ export default function FinanceActivitySplitFields({activity,form,currency,forei
    <div className="flex flex-wrap justify-between gap-2 text-sm font-bold">{selected.map(p=><span key={p.id}><span data-i18n-ignore>{display(p)}</span> · {Number(percentValues[p.id])}%</span>)}</div>
    {(selected.length===2?selected.filter(p=>p.id==="self"):selected).map(p=><label key={p.id} className="block text-sm"><span data-i18n-ignore>{display(p)}</span> · {Number(percentValues[p.id])}%<input type="range" min={0} max={10000} step={selected.length===2?100:1} value={Math.round(Number(percentValues[p.id])*100)} aria-label={display(p)+(language==="zh"?" 的分摊百分比":" share percentage")} aria-valuetext={percentValues[p.id]+"%"} onChange={e=>edit({values:adjustSplitPercent(ids,percentValues,p.id,Number(e.target.value))})} style={{accentColor:"#14b8a6",touchAction:"pan-y"}} className="block min-h-11 w-full cursor-pointer"/><span className="flex justify-between text-xs text-slate-500"><span>0%</span><span>50%</span><span>100%</span></span></label>)}
    <p className="text-xs text-slate-500">{t("总计 100%，拖动滑条自动调整其他人的份额。","Total 100%. Drag to adjust the other shares automatically.")}</p>
+   {draft.percentHistory&&!draft.percentHistory.percentBps&&<p className="text-xs text-slate-500">{t("旧记录百分比为估算；不改变总金额或滑条时保留原始精确份额。","Old record percentages are estimates; original exact shares stay unchanged until the bill total or sliders change.")}</p>}
   </div>}
   {draft.mode==="percent"&&selected.length<2&&<p className="text-xs text-slate-500">{t("请至少选择两位参与者。","Choose at least two participants.")}</p>}
   {draft.mode&&draft.mode!=="equal"&&draft.mode!=="percent"&&<div className="grid gap-2 sm:grid-cols-2">{selected.map(p=><label className="text-sm" key={p.id}><span data-i18n-ignore>{display(p)}</span> · {draft.mode==="amount"?currency:t("份","parts")}<input className={input} inputMode="decimal" value={remainder.values[p.id]??""} onChange={e=>onChange(editSplitAmountDraft({...draft,values:remainder.values,remainderId:remainder.autoId},selected.map(x=>x.id),p.id,e.target.value))}/></label>)}</div>}

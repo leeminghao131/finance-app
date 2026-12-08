@@ -543,3 +543,27 @@ test("C07: Activity Excel actual confirmed bank debit agrees with summary, keeps
  assert.equal(Object.fromEntries(rows("Activity Summary").slice(1))["Actual cash change RM (through export date)"],-125);
  assert.equal(rows("Split Bills")[1][13],125);assert.equal(rows("Split Bills")[1][15],120);assert.equal(rows("Split Bills")[1][16],"Yes");
 });
+
+import {calculateActivitySplitWithHistory,percentEditHistory} from "../src/financeActivitySplit.js";
+test("C04: old rounded percentages show slider without changing exact historical shares",()=>{
+ const input={activityId,date,currency:"MYR",amount:"1000.03",category:"Food",note:"original",payerId:"self",method:"BANK",participants:[{id:"self",name:"Me"},{id:friend,name:"Friend"},{id:other,name:"Other"}],mode:"amount",values:{self:"333.34",[friend]:"333.34",[other]:"333.35"}};
+ const bill={...calculateActivitySplit(input),mode:"percent"},history=percentEditHistory(bill);
+ const draft={...input,mode:"percent",values:history.sliderValues,note:"updated"};
+ const original=calculateActivitySplitWithHistory(draft,history,true);
+ assert.deepEqual(original.shares,bill.shares);assert.equal(original.mode,"percent");assert.equal(original.percentBps,undefined);
+ const changed=calculateActivitySplitWithHistory({...draft,values:{self:"50",[friend]:"30",[other]:"20"}},null,true);
+ assert.equal(changed.percentBps.self,5000);assert.notDeepEqual(changed.shares,bill.shares);
+ const newBill=calculateActivitySplitWithHistory({...draft,values:{self:"50",[friend]:"30",[other]:"20"}},null,true);
+ const next=calculateActivitySplitWithHistory({...draft,values:percentEditHistory(newBill).sliderValues},percentEditHistory(newBill),true);
+ assert.deepEqual(next.percentBps,newBill.percentBps);
+});
+test("C03/C05/C06/C08: save state and display routes remain separate from money writers",()=>{
+ const read=p=>readFileSync(new URL("../src/"+p,import.meta.url),"utf8");
+ const app=read("App.jsx"),heat=read("FinanceHeatmapDayDetails.jsx"),trend=read("FinanceExpandedTrendOverlay.jsx");
+ assert.match(app,/inert=\{recordSaving\} aria-busy=\{recordSaving\}/);
+ assert.match(app,/if\(splitPendingRef.current\|\|recordCreationPendingRef.current\)return false/);
+ assert.match(app,/event.kind==="split-adjustment"\|\|event.kind==="split-settlement"\?"splitDelta":"claimDelta"/);
+ assert.match(trend,/Split cash adjustment/);assert.match(heat,/item.personalSen-item.actualDebitSen/);
+ assert.match(read("FinanceExcelExportPanel.jsx"),/stats.splitBills\+" split bills/);
+ assert.match(read("FinanceActivityPanel.jsx"),/!splitEnabled&&selected.status!=="finished"/);
+});

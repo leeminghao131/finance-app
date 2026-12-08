@@ -2,7 +2,7 @@ import React,{useState,useRef,useEffect,useMemo} from "react";
 import {useFinanceLanguage} from "./FinanceLanguageLayer.jsx";
 import FinanceActivitySplitFields,{previewActivitySplitForm} from "./FinanceActivitySplitFields.jsx";
 import {effectiveActivitySplitEntries,canCorrectActivitySplit,buildActivitySplitCorrection} from "./financeActivitySplitService.js";
-import {activitySplitPositions,splitMinorText,percentFromSavedShares,actualActivitySplitCashMinor,preserveOriginalSplitMethod,activitySplitPositionsOnDate} from "./financeActivitySplit.js";
+import {activitySplitPositions,splitMinorText,percentFromSavedShares,actualActivitySplitCashMinor,preserveOriginalSplitMethod,activitySplitPositionsOnDate,percentEditHistory} from "./financeActivitySplit.js";
 import {parseEditedAmount} from "./financeData.js";
 import {localDateMY} from "./financeCalendar.js";
 const rm=n=>"RM "+splitMinorText(Math.abs(n));
@@ -41,7 +41,8 @@ export default function FinanceActivitySplitHistory({activity,entries,methods,ca
  function beginEdit(b){
   setPaymentEdit(null);setPaymentDraft(null);setError("");setSelection(null);setEditing(b);
   setEditForm({date:b.date,category:b.category,note:b.note,method:b.method??methods[0]??"",amount:splitMinorText(b.foreignMinor,b.foreignDigits),actualCash:b.actualCashMinor===undefined?"":splitMinorText(b.actualCashMinor)});
-  setEditDraft({payerId:b.payerId,selectedIds:b.shares.map(p=>p.id),mode:b.percentBps&&safetyEnabled?"percent":"amount",values:b.percentBps&&safetyEnabled?Object.fromEntries(Object.entries(b.percentBps).map(([id,n])=>[id,splitMinorText(n)])):Object.fromEntries(b.shares.map(p=>[p.id,splitMinorText(p.foreignMinor,b.foreignDigits)])),remainderId:b.shares.length===2?b.shares.find(p=>p.id!=="self").id:b.shares.at(-1).id,added:[],keepOriginalMethod:true,savedPercent:b.mode==="percent"?percentFromSavedShares(b.shares):null});
+  const percentHistory=percentEditHistory(b);
+  setEditDraft({payerId:b.payerId,selectedIds:b.shares.map(p=>p.id),mode:percentHistory?"percent":"amount",values:percentHistory?percentHistory.sliderValues:Object.fromEntries(b.shares.map(p=>[p.id,splitMinorText(p.foreignMinor,b.foreignDigits)])),percentHistory,remainderId:b.shares.length===2?b.shares.find(p=>p.id!=="self").id:b.shares.at(-1).id,added:[],keepOriginalMethod:true,savedPercent:b.mode==="percent"?percentFromSavedShares(b.shares):null});
  }
  useEffect(()=>{if(editing)editSection.current?.scrollIntoView({block:"nearest",behavior:"auto"});},[editing?.id]);
  const editQuote=editing&&editing.currency!=="MYR"?{currency:editing.currency,requestedDate:editing.date,date:editing.rateDate,rate:editing.rate,source:editing.rateSource}:null;
