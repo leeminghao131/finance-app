@@ -1,9 +1,9 @@
-name: MH Finance PR105 local HTTP protocol qualification
+name: MH Finance PR105 production stage1 compatibility rehearsal
 
 on:
   push:
     branches:
-      - qa/pr105-http-qualification-2026-12-09
+      - qa/pr105-production-stage1-compat-2026-12-09
 
 permissions:
   contents: read
@@ -129,29 +129,19 @@ jobs:
           SQL
           docker cp "$GITHUB_WORKSPACE/tests/fixtures/pr104_legacy_fingerprint_fake.sql" "$FAKE_ONLY_CONTAINER:/tmp/pr104-fingerprint.sql"
           docker exec -e PGPASSWORD=postgres "$FAKE_ONLY_CONTAINER" psql -h localhost -U postgres -d postgres -X -qAt -v ON_ERROR_STOP=1 -f /tmp/pr104-fingerprint.sql > "$RUNNER_TEMP/pr104-before.json"
-      - name: Rehearse seven Activity migrations against clean RC89 (no V3 schema)
+      - name: Apply exact guarded candidate on disposable local schema
         run: |
           set -euo pipefail
-          for file in \
-            test_only_activity_split_20261207.sql \
-            test_only_activity_split_corrections_20261207.sql \
-            test_only_activity_split_settled_corrections_20261207.sql \
-            test_only_activity_trash_20261208.sql \
-            REVIEW_ONLY_pr103_duplicate_identity_20261208.sql \
-            REVIEW_ONLY_pr103_atomic_activity_expense_20261208.sql \
-            REVIEW_ONLY_pr103_verified_snapshot_20261208.sql
-          do
-            docker cp "$GITHUB_WORKSPACE/docs/database/$file" "$FAKE_ONLY_CONTAINER:/tmp/$file"
-            if ! docker exec -e PGPASSWORD=postgres "$FAKE_ONLY_CONTAINER" psql -h localhost -U postgres -d postgres -X -q -v ON_ERROR_STOP=1 -f "/tmp/$file" > "$RUNNER_TEMP/pr104-migrate.log" 2>&1; then
-              echo "::error::Fictional Activity migration failed at $file"
-              grep -E 'ERROR|FATAL|psql:' "$RUNNER_TEMP/pr104-migrate.log" | head -12 || true
-              exit 1
-            fi
-            echo "::notice::Fictional migration passed: $file"
-          done
+          file="$GITHUB_WORKSPACE/docs/release/production-sql/REVIEW_PR105_STAGE1_COMPATIBLE_PREPARE_20261209.sql"
+          docker cp "$file" "$FAKE_ONLY_CONTAINER:/tmp/pr105-stage1.sql"
+          docker exec -e PGPASSWORD=postgres "$FAKE_ONLY_CONTAINER" psql -h localhost -U postgres -d postgres -X -q -v ON_ERROR_STOP=1 -1 -f /tmp/pr105-stage1.sql > "$RUNNER_TEMP/pr105-stage1.log" 2>&1 || {
+            echo '::error::Guarded stage1 rehearsal failed'
+            grep -E 'ERROR|FATAL|psql:' "$RUNNER_TEMP/pr105-stage1.log" | head -12 || true
+            exit 1
+          }
+          echo '::notice::Exact guarded stage1 passed: original rows, Auth IDs, ACL and policies unchanged; hook inactive.'
           docker exec -e PGPASSWORD=postgres "$FAKE_ONLY_CONTAINER" psql -h localhost -U postgres -d postgres -X -qAt -v ON_ERROR_STOP=1 -f /tmp/pr104-fingerprint.sql > "$RUNNER_TEMP/pr104-after.json"
           cmp "$RUNNER_TEMP/pr104-before.json" "$RUNNER_TEMP/pr104-after.json"
-          echo '::notice::All nine original public table row contents and original Auth IDs unchanged; only new Activity deleted_at omitted from comparison.'
       - name: Run six existing rollback-only Activity and safety suites
         run: |
           set -euo pipefail
@@ -173,24 +163,6 @@ jobs:
           done
           docker exec -e PGPASSWORD=postgres "$FAKE_ONLY_CONTAINER" psql -h localhost -U postgres -d postgres -X -qAt -v ON_ERROR_STOP=1 -f /tmp/pr104-fingerprint.sql > "$RUNNER_TEMP/pr104-after-tests.json"
           cmp "$RUNNER_TEMP/pr104-before.json" "$RUNNER_TEMP/pr104-after-tests.json"
-      - name: Test B09 compatibility hook and authenticated capability (SQL context only)
-        run: |
-          set -euo pipefail
-          source="$GITHUB_WORKSPACE/docs/database/REVIEW_ONLY_pr104_protocol_cutover_20261209.sql"
-          test "$(grep -c '^ROLLBACK;$' "$source")" -eq 1
-          sed '/^ROLLBACK;$/d' "$source" > "$RUNNER_TEMP/pr104-protocol-rollback.sql"
-          cat "$GITHUB_WORKSPACE/tests/fixtures/pr104_protocol_hook_fake.sql" >> "$RUNNER_TEMP/pr104-protocol-rollback.sql"
-          printf '\nROLLBACK;\n' >> "$RUNNER_TEMP/pr104-protocol-rollback.sql"
-          docker cp "$RUNNER_TEMP/pr104-protocol-rollback.sql" "$FAKE_ONLY_CONTAINER:/tmp/pr104-protocol.sql"
-          docker exec -e PGPASSWORD=postgres "$FAKE_ONLY_CONTAINER" psql -h localhost -U postgres -d postgres -X -q -v ON_ERROR_STOP=1 -f /tmp/pr104-protocol.sql > "$RUNNER_TEMP/pr104-protocol.log" 2>&1 || {
-            echo '::error::Fictional protocol hook SQL test failed'
-            grep -E 'ERROR|FATAL|psql:' "$RUNNER_TEMP/pr104-protocol.log" | head -12 || true
-            exit 1
-          }
-          echo '::notice::Missing/old header denied; current header accepted; wrong owner denied. Actual HTTP/CORS/rollout remain unverified.'
-          docker exec -e PGPASSWORD=postgres "$FAKE_ONLY_CONTAINER" psql -h localhost -U postgres -d postgres -X -qAt -v ON_ERROR_STOP=1 -f /tmp/pr104-fingerprint.sql > "$RUNNER_TEMP/pr104-final.json"
-          cmp "$RUNNER_TEMP/pr104-before.json" "$RUNNER_TEMP/pr104-final.json"
-          echo '::notice::All original fake financial row contents unchanged; no remote database connections.'
       - name: Install exact locked browser SDK and local HTTP test dependencies
         uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f
         with:

@@ -94,17 +94,39 @@ assert.equal((await oldRequest(a,"records?select=id")).status,200,"Legacy reads 
 assert.equal(ok(await legacy.from("records").select("id"),"Legacy SDK before cutover").length,1);
 console.log("PASS: two actual local Auth sessions; exact locked SDK; legacy reads work before the cutover");
 
-// Activate only inside this proven disposable DB, using the exact reviewed
-// rollback-only candidate, with the documented local configuration reload.
-const candidate=readFileSync(new URL("../../docs/database/REVIEW_ONLY_pr104_protocol_cutover_20261209.sql",import.meta.url),"utf8");
-assert.equal((candidate.match(/^ROLLBACK;$/gm)||[]).length,1);
-assert.match(candidate,/ROLLBACK;\s*$/);
-sql(candidate.replace(/ROLLBACK;\s*$/,()=>[
- "ALTER ROLE authenticator SET pgrst.db_pre_request = 'public.finance_activity_protocol_pre_request';",
- "NOTIFY pgrst, 'reload config';",
- "NOTIFY pgrst, 'reload schema';",
- "COMMIT;"
-].join("\n")));
+// Exercise current production protocol (without the marker) after Stage 1.
+// Separate fictional user keeps the original two-user assertions intact.
+const c=await person(),old=browser({version:false,token:c.token});
+assert.equal(ok(await rpc(c.client,"finance_activity_release_capability",{p_owner:c.id},c.token),"Stage1 capability"),false,"New protocol must remain disabled until cutover");
+const cols="id,user_id,type,amount,category,method,note,date,created_at,updated_at,version,deleted_at,fx_currency,fx_amount,fx_rate,fx_rate_date,fx_provider";
+const oldActCols="id,user_id,title,budget,status,started_on,ended_on,version,created_at,updated_at";
+let act=ok(await old.from("finance_activities").insert({user_id:c.id,title:"Legacy Activity QA",budget:200,status:"active",started_on:date}).select(oldActCols).single(),"Legacy Activity insert");
+let rec=ok(await old.from("records").insert({...payload(c.id,24.55),client_request_id:randomUUID()}).select(cols).single(),"Legacy Expense insert");
+let link=ok(await old.from("finance_activity_links").insert({user_id:c.id,record_id:rec.id,activity_id:act.id}).select("id,version,record_id,activity_id,removed_at").single(),"Legacy link insert");
+rec=ok(await old.from("records").update({amount:25.55}).eq("id",rec.id).eq("user_id",c.id).eq("version",rec.version).is("deleted_at",null).select(cols).single(),"Legacy linked record edit");
+assert.equal(Number(rec.amount),25.55);
+rec=ok(await old.from("records").update({deleted_at:new Date().toISOString()}).eq("id",rec.id).eq("version",rec.version).is("deleted_at",null).select(cols).single(),"Legacy soft delete");
+assert.ok(rec.deleted_at);
+rec=ok(await old.from("records").update({deleted_at:null}).eq("id",rec.id).eq("version",rec.version).not("deleted_at","is",null).select(cols).single(),"Legacy restore");
+assert.equal(rec.deleted_at,null);assert.equal(Number(rec.amount),25.55);
+link=ok(await old.from("finance_activity_links").update({removed_at:new Date().toISOString(),version:link.version+1,updated_at:new Date().toISOString()}).eq("id",link.id).eq("version",link.version).select("id,version,record_id,activity_id,removed_at").single(),"Legacy unlink");
+link=ok(await old.from("finance_activity_links").update({removed_at:null,version:link.version+1,updated_at:new Date().toISOString()}).eq("id",link.id).eq("version",link.version).select("id,version,record_id,activity_id,removed_at").single(),"Legacy relink");
+act=ok(await old.from("finance_activities").update({status:"paused",version:act.version+1,updated_at:new Date().toISOString(),ended_on:null}).eq("id",act.id).eq("version",act.version).select(oldActCols).single(),"Legacy Activity pause");
+act=ok(await old.from("finance_activities").update({status:"finished",version:act.version+1,updated_at:new Date().toISOString(),ended_on:date}).eq("id",act.id).eq("version",act.version).select(oldActCols).single(),"Legacy Activity finish");
+assert.equal(act.status,"finished");
+const inc=ok(await old.from("records").insert({...payload(c.id,100,"income"),client_request_id:randomUUID()}).select(cols).single(),"Legacy Income");
+assert.equal(Number(inc.amount),100);
+const transfer=ok(await old.from("transfers").insert({user_id:c.id,from_method:"CASH",to_method:"BANK",amount:50,date,note:"Fictional legacy transfer",client_request_id:randomUUID()}).select("id,amount,version").single(),"Legacy transfer");
+assert.equal(Number(transfer.amount),50);
+const settings=ok(await old.from("user_settings").insert({user_id:c.id,category_budgets:{"饮食":300}}).select("user_id,version,category_budgets").single(),"Legacy settings insert");
+const saved=ok(await old.from("user_settings").update({category_budgets:{"饮食":350},version:settings.version+1}).eq("user_id",c.id).eq("version",settings.version).select("category_budgets").single(),"Legacy settings edit");
+assert.equal(saved.category_budgets["饮食"],350);
+assert.equal(ok(await old.from("records").select("id"),"Legacy ledger read").length,2);
+assert.deepEqual(ok(await old.from("records").select("id").eq("user_id",a.id),"Legacy owner isolation"),[]);
+console.log("PASS: after exact Stage1, legacy Income/Expense, linked edit, soft delete/restore, unlink/relink, Activity pause/finish, transfer, settings and RLS work; new capability false");
+
+// Stage 2 is deliberately separate; only this disposable fixture activates it.
+sql("BEGIN; ALTER ROLE authenticator SET pgrst.db_pre_request = 'public.finance_activity_protocol_pre_request'; NOTIFY pgrst, 'reload config'; NOTIFY pgrst, 'reload schema'; COMMIT;");
 await poll(async()=>{
  const res=await rpc(a.client,"finance_activity_release_capability",{p_owner:a.id},a.token);
  assert.equal(ok(res,"Activated capability"),true);
