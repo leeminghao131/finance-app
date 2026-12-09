@@ -85,9 +85,9 @@ test("PR52: exported settings larger than a single Excel cell remain lossless an
 test("PR52: current balances exclude future-dated records but report historical periods unmodified",()=>{
   const app=read("App.jsx");
   assert.match(app,/const income = useMemo\(\(\)=>sumType\(records\.filter\(row => row\.date <= localToday\), "income"\)/);
-  assert.match(app,/const expense = useMemo\(\(\)=>sumType\(records\.filter\(row => row\.date <= localToday\), "expense"\)/);
+  assert.match(app,/const expense = useMemo\(\(\)=>sumType\(personalRecords\.filter\(row => row\.date <= localToday\), "expense"\)/);
   assert.match(app,/const currentTransfers = useMemo\(\(\) => transfers\.filter\(row => row\.date <= localToday\)/);
-  assert.match(app,/const earlier = firstDate \? records\.filter\(row => row\.date < firstDate\)/);
+  assert.match(app,/const earlier = firstDate \? personalRecords\.filter\(row => row\.date < firstDate\)/);
   assert.match(app,/if\(date>localToday\)return/);
   assert.match(app,/calculateSavingsAvailable\(totalBalance, savingsBudgetCategories, currentMonthExpenses\)/);
   assert.doesNotMatch(app,/delete nextBudgets\[value\]/);
@@ -123,7 +123,7 @@ test("PR52: full synced snapshot still demands two count-verified passes per own
   const cloud=read("financeCloudService.js"),pagination=read("financeData.js");
   assert.match(cloud,/\[recordRows,transferRows,activityRows,linkRows,claimRows,repaymentRows\] = await Promise\.all\(/);
   for(const name of ["records","transfers","finance_activities","finance_activity_links","finance_claims","finance_claim_repayments"])
-    assert.match(cloud,new RegExp('loadEveryOwnedRow\\(client,"'+name+'"'));
+    assert.match(cloud,new RegExp('loadEveryOwnedRow\\(reads,"'+name+'"'));
   assert.match(cloud,/validateFinanceSnapshotRows\(recordRows,transferRows,settingsRow\)/);
   assert.match(pagination,/const first = await readPass\(\)/);
   assert.match(pagination,/const second = await readPass\(\)/);

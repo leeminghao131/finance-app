@@ -1,0 +1,51 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {webcrypto} from "node:crypto";
+import {prepareAtomicActivityExpense,readAtomicActivityExpense,confirmAtomicActivityExpense,checkAtomicActivityExpenseCapability,saveAtomicActivityExpense,resolveAtomicActivityExpense} from "../src/financeActivityAtomicExpense.js";
+import {FINANCE_TEST_PROJECT_URL} from "../src/financeSupabaseTarget.js";
+const owner="00000000-0000-4000-8000-000000000001",aid="00000000-0000-4000-8000-000000000002",lid="00000000-0000-4000-8000-000000000003";
+const a={id:aid,userId:owner,status:"active",version:1},payload={user_id:owner,type:"expense",amount:100,category:"Food",method:"BANK",note:"synthetic",date:"2026-12-08"};
+const storage=()=>{const m=new Map();return {getItem:k=>m.get(k)??null,setItem:(k,v)=>m.set(k,v),removeItem:k=>m.delete(k)};};
+test("Atomic Expense freezes original Activity across retries and stores only opaque hashes",async()=>{
+ const store=storage(),p=await prepareAtomicActivityExpense(owner,payload,a,store,webcrypto);
+ assert.deepEqual(await prepareAtomicActivityExpense(owner,payload,{...a,version:2,status:"paused"},store,webcrypto),p);
+ assert.ok(!JSON.stringify(p).includes("synthetic"));
+ await assert.rejects(()=>prepareAtomicActivityExpense(owner,{...payload,amount:101},a,store,webcrypto),/unconfirmed/);
+ confirmAtomicActivityExpense(owner,p.request.requestId,store);
+ assert.equal(readAtomicActivityExpense(owner,store),null);
+});
+test("Atomic Expense verifies original record/link and rejects old or wrong-owner server",async()=>{
+ const store=storage(),p=await prepareAtomicActivityExpense(owner,payload,a,store,webcrypto);
+ const record={...payload,id:12,version:1,client_request_id:p.request.requestId,deleted_at:null};
+ const link={id:lid,user_id:owner,activity_id:aid,record_id:12,version:1,removed_at:null,created_at:"2026-12-08T00:00:00Z",updated_at:"2026-12-08T00:00:00Z"};
+ let response={data:null,error:{code:"PGRST202"}};
+ const client={supabaseUrl:FINANCE_TEST_PROJECT_URL,auth:{getSession:async()=>({data:{session:{user:{id:owner},access_token:"synthetic"}}}),getUser:async()=>({data:{user:{id:owner}}})},rpc:()=>({setHeader:async()=>response})};
+ assert.equal(await checkAtomicActivityExpenseCapability(client,owner),false);
+ response={data:true,error:null};assert.equal(await checkAtomicActivityExpenseCapability(client,owner),true);
+ response={data:{record,link},error:null};assert.equal((await saveAtomicActivityExpense(client,owner,p,payload)).link.activityId,aid);
+ response={data:{record,link:{...link,activity_id:lid}},error:null};await assert.rejects(()=>saveAtomicActivityExpense(client,owner,p,payload),/differs/);
+ response={data:{status:"committed",id:p.request.requestId,record,link},error:null};assert.equal((await resolveAtomicActivityExpense(client,owner,p,webcrypto)).status,"committed");
+ response={data:{status:"cancelled",id:p.request.requestId},error:null};assert.equal((await resolveAtomicActivityExpense(client,owner,p,webcrypto)).status,"cancelled");
+ assert.ok(readAtomicActivityExpense(owner,store));
+});
+
+import {probeAtomicActivityExpenseCapability} from "../src/financeActivityAtomicExpense.js";
+test("B08: committed original request can be acknowledged after another device edits, trashes or unlinks it",async()=>{
+ const store=storage(),p=await prepareAtomicActivityExpense(owner,payload,a,store,webcrypto);
+ const record={...payload,id:12,version:2,client_request_id:p.request.requestId,deleted_at:null};
+ const link={id:lid,user_id:owner,activity_id:aid,record_id:12,version:1,removed_at:null,created_at:"2026-12-08T00:00:00Z",updated_at:"2026-12-08T00:00:00Z"};
+ let response={data:{status:"committed",id:p.request.requestId,record:{...record,amount:120},link},error:null};
+ const client={supabaseUrl:FINANCE_TEST_PROJECT_URL,auth:{getSession:async()=>({data:{session:{user:{id:owner},access_token:"synthetic"}}}),getUser:async()=>({data:{user:{id:owner}}})},rpc:()=>({setHeader:async()=>response})};
+ assert.deepEqual(await resolveAtomicActivityExpense(client,owner,p,webcrypto),{status:"committedChanged",recordId:"12"});
+ response.data.record={...record,deleted_at:"2026-12-08T01:00:00Z"};
+ assert.equal((await resolveAtomicActivityExpense(client,owner,p,webcrypto)).status,"committedChanged");
+ response.data.record=record;response.data.link={...link,removed_at:"2026-12-08T01:00:00Z"};
+ assert.equal((await resolveAtomicActivityExpense(client,owner,p,webcrypto)).status,"committedChanged");
+ assert.ok(readAtomicActivityExpense(owner,store));
+ response.data.record={...record,client_request_id:lid};
+ await assert.rejects(()=>resolveAtomicActivityExpense(client,owner,p,webcrypto),/identity differs/);
+ response={error:{code:"PGRST202",message:"Could not find finance_activity_atomic_capability"}};
+ assert.equal(await probeAtomicActivityExpenseCapability(client,owner),"legacy");
+ response={error:{code:"42501",message:"Permission denied"}};assert.equal(await probeAtomicActivityExpenseCapability(client,owner),"unknown");
+ response={data:true,error:null};assert.equal(await probeAtomicActivityExpenseCapability(client,owner),"ready");
+});

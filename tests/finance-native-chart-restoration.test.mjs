@@ -57,7 +57,7 @@ test("existing chart data and popup triggers remain, new SVG is actually mounted
   assert.match(app,/const trendData = useMemo/);
   assert.match(app,/<FinanceNativeChart rows=\{dailyData\} kind="bars"/);
   assert.match(app,/<FinanceNativeChart rows=\{trendData\} kind="expense" compact/);
-  assert.match(app,/<FinanceNativeChart rows=\{trendData\} kind="balance" alertLimit=\{balanceLimit\} compact/);
+  assert.match(app,/<FinanceNativeChart rows=\{trendData\} kind="balance" alertLimit=\{activityView\?0:balanceLimit\} compact/);
   assert.match(modal,/<FinanceNativeChart/);
   assert.match(modal,/selectedDate=\{selected\?\.dateKey \|\| ""\}/);
   assert.match(donut,/<FinanceNativeDonut entries=\{entries\}/);

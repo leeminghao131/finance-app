@@ -182,8 +182,8 @@ test("claim UI is a single drawer overlay with persistent claim bell; no protect
   assert.match(hub,/type:"claim"/);
   assert.match(hub,/claims\.filter\(x=>x\.outstanding>0\)/);
   assert.match(hub,/onOpenClaim\(ref,source\)/);
-  assert.match(cloud,/loadEveryOwnedRow\(client,"finance_claims"/);
-  assert.match(cloud,/loadEveryOwnedRow\(client,"finance_claim_repayments"/);
+  assert.match(cloud,/loadEveryOwnedRow\(reads,"finance_claims"/);
+  assert.match(cloud,/loadEveryOwnedRow\(reads,"finance_claim_repayments"/);
   assert.match(cloud,/validateClaimSnapshot\(claimRows,repaymentRows,userId\)/);
   assert.match(app,/claimCashSenUntil\(claimMovements,localToday\)/);
   assert.match(app,/withClaimMethodBalances\(calculateMethodBalances\(/);

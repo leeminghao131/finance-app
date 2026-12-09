@@ -38,7 +38,7 @@ export default function FinanceExpandedTrendOverlay({
   }, [sourceRecords, selected?.dateKey, category, kind]);
 
   // Keep exactly the same threshold semantics as the existing small graph.
-  const limit = Number(alertLimit || 1500);
+  const limit = Number(alertLimit ?? 1500);
   const limitLabel = "RM" + limit.toLocaleString("en-MY", { maximumFractionDigits: 2 });
   const balance = selected?.balanceGreen ?? selected?.balanceRed;
   const categoryLabel = category === "all" ? "All categories" : builtInFinanceCategory(category, language);
@@ -188,15 +188,19 @@ export default function FinanceExpandedTrendOverlay({
                          <span className="text-slate-600">Claim cash movement</span>
                          <strong className="tabular-nums text-amber-700">{rm(day?.claimDelta)}</strong>
                        </div>
+                       {day?.splitDelta!==undefined&&<div className="flex items-center justify-between gap-3">
+                         <span className="text-slate-600">{language==="zh"?"分账现金调整（含还款）":"Split cash adjustment (incl. repayments)"}</span>
+                         <strong className="tabular-nums text-amber-700">{rm(day.splitDelta)}</strong>
+                       </div>}
                        <div className="flex items-center justify-between gap-3 border-t border-slate-200 pt-2">
-                        <span className="text-slate-600">Actual cash change (incl. claims)</span>
+                        <span className="text-slate-600">{day?.splitDelta!==undefined?(language==="zh"?"实际现金净变化":"Actual cash change (incl. claims & splits)"):"Actual cash change (incl. claims)"}</span>
                         <strong className="tabular-nums text-slate-800">{rm(selected.dailyBalance)}</strong>
                       </div>
                     </div>
                     )}
                     <p className="text-xs leading-relaxed text-slate-500">
                       This is the cumulative balance within the current record filter,
-                      not a verified bank balance. Claims affect cash only, not personal Income or Expense. Planned income is excluded.
+                      not a verified bank balance. Claims affect cash only, not personal Income or Expense. Planned income is excluded. {day?.splitDelta!==undefined&&(language==="zh"?"分账调整将个人份额转换为实际现金流，还款不计入收支。":"Split adjustments reconcile personal shares to actual cash; repayments are not income or expense.")}
                     </p>
                   </>
                 )}

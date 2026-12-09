@@ -12,7 +12,7 @@ const labels={
 };
 export default function FinanceReviewInbox({
   records=[],reviewState={threshold:500,decisions:[]},onSave,optionsFor,
-  onUpdateRecord,onDeleteRecord,onEditFx=()=>{},open=false,selectedId=null,disabled=false,onClose=()=>{},asOfDate=localDateMY(),
+  onUpdateRecord,onDeleteRecord,onEditFx=()=>{},onEditSplit=()=>{},open=false,selectedId=null,disabled=false,onClose=()=>{},asOfDate=localDateMY(),
 }){
   const {language}=useFinanceLanguage(),zh=language==="zh";
   const t=(cn,en)=>zh?cn:en;
@@ -120,7 +120,7 @@ export default function FinanceReviewInbox({
         <div className="flex flex-wrap justify-between gap-2">
           <div className="min-w-0">
             <b className="break-words" data-i18n-ignore>{c.record.category} · {money(c.record.amount)}</b>
-            <p className="mt-1 text-xs text-slate-500">{c.record.date} · {c.record.method} ·
+            <p className="mt-1 text-xs text-slate-500">{c.record.date} · {c.record.method} · {c.record.source==="activity-split"?t("分账（个人份额与账户扣款中较大者；未确认外币使用参考金额）","Split (larger of personal share or account debit; unconfirmed FX uses reference amount)"):""}
               <span data-i18n-ignore> {c.record.note||"—"}</span></p>
           </div>
           <span className={"rounded-full px-2.5 py-1 text-xs font-semibold "+(c.confirmed?"bg-emerald-50 text-emerald-700":"bg-amber-50 text-amber-800")}>
@@ -161,6 +161,7 @@ export default function FinanceReviewInbox({
           <button type="button" disabled={disabled||busy||c.confirmed} onClick={()=>confirm(c)}
             className="rounded-lg bg-emerald-700 px-3 py-2.5 text-xs font-bold text-white disabled:opacity-50">
             {t("确认无误","Confirm correct")}</button>
+          {c.record.source==="activity-split"?<button type="button" disabled={disabled||busy} onClick={()=>onEditSplit(c.record)} className="rounded-lg border px-3 py-2.5 text-xs font-bold">{t("查看／更正分账","View / correct split")}</button>:<>
           <button type="button" disabled={disabled||busy} onClick={()=>startEdit(c)}
             className="rounded-lg border border-slate-300 px-3 py-2.5 text-xs font-bold">{t("修改对应记录","Edit transaction")}</button>
           {c.record.fx_currency&&<button type="button" disabled={disabled||busy} aria-haspopup="dialog"
@@ -169,7 +170,7 @@ export default function FinanceReviewInbox({
             {t("编辑外币金额","FX Edit")}</button>}
           <button type="button" disabled={disabled||busy||!onDeleteRecord} onClick={()=>removeRecord(c)}
             className="min-h-11 rounded-lg border border-red-300 bg-red-50 px-3 py-2.5 text-xs font-bold text-red-700 disabled:opacity-50">
-            {t("删除记录","Delete transaction")}</button>
+            {t("删除记录","Delete transaction")}</button></>}
         </div>}
       </article>)}
       {!displayed.length&&<p className="rounded-xl bg-slate-50 p-4 text-sm text-slate-500">

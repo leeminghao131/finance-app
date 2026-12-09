@@ -1,15 +1,17 @@
 import React,{useEffect,useMemo,useRef,useState} from "react";
+import FinanceActivitySplitHistory from "./FinanceActivitySplitHistory.jsx";
+import {downloadActivityWorkbook} from "./financeActivityExcel.js";
 import FinanceOverlay from "./FinanceOverlay.jsx";
-import {activitySummary,activityRecords,activeActivity} from "./financeActivity.js";
+import {activitySummary,activityRecords,activeActivity,visibleActivities,canRestoreActivity,activityRecoveryDeadline} from "./financeActivity.js";
 import {useFinanceLanguage} from "./FinanceLanguageLayer.jsx";
 
 const money=n=>new Intl.NumberFormat("en-MY",{style:"currency",currency:"MYR"}).format(n);
 const input="w-full min-w-0 rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm";
 const button="min-h-12 min-w-16 touch-manipulation rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-bold active:scale-[.98] disabled:opacity-40";
 export default function FinanceActivityPanel({
-  activities=[],links=[],records=[],onCreate,onUpdate,onLink,onUnlink,
+  activities=[],links=[],records=[],personalRecords=records,personalLinks=links,splitEntries=[],splitEnabled=false,splitSafetyEnabled=false,splitBusy=false,splitMethods=[],splitCategories=[],onSaveSplit,onCreate,onUpdate,onLink,onUnlink,onTrash,
   disabled=false,dockButton=false,
-  activityOpenRequest=0,activityStatusTriggerRef=null,onActivityOpenRequestHandled=()=>{},
+  activityOpenRequest=0,openSplitRequest=null,onOpenSplitHandled=()=>{},activityStatusTriggerRef=null,onActivityOpenRequestHandled=()=>{},
 }){
   const {language}=useFinanceLanguage(),zh=language==="zh",t=(a,b)=>zh?a:b;
   const [open,setOpen]=useState(false),[selectedId,setSelectedId]=useState("");
@@ -23,20 +25,21 @@ export default function FinanceActivityPanel({
   // Open the SAME Activity Mode panel from the active-activity banner.
   // The banner is a launcher only; the existing pause/resume/save logic stays here.
   useEffect(()=>{
-    if(!activityOpenRequest)return;
-    if(!disabled){
-      returnFocusRef.current=activityStatusTriggerRef?.current||triggerRef.current;
-      setOpen(true);
-    }
+    if(!activityOpenRequest||disabled)return;
+    returnFocusRef.current=activityStatusTriggerRef?.current||triggerRef.current;
+    if(openSplitRequest?.activityId)setSelectedId(openSplitRequest.activityId);
+    setOpen(true);
     onActivityOpenRequestHandled();
-  },[activityOpenRequest]);
+  },[activityOpenRequest,disabled,openSplitRequest?.activityId]);
   const active=activeActivity(activities);
-  const selected=activities.find(a=>a.id===selectedId)||active||activities[0]||null;
+  const visible=visibleActivities(activities);
+  const selected=visible.find(a=>a.id===selectedId)||active||visible[0]||null;
+  const trash=activities.filter(a=>a.deletedAt);
   const summary=useMemo(()=>{
     if(!selected)return null;
-    try{return activitySummary(selected,records,links);}
+    try{return activitySummary(selected,personalRecords,personalLinks);}
     catch(e){return {error:e.message};}
-  },[selected,records,links]);
+  },[selected,personalRecords,personalLinks]);
   const eligible=useMemo(()=>{
     const term=search.trim().toLocaleLowerCase();
     return records.filter(r=>r.type==="expense"&&!r.deleted_at &&
@@ -56,6 +59,13 @@ export default function FinanceActivityPanel({
     if(!created)throw Error(t("未确认保存，请刷新云端再重试。","Save not confirmed. Reload cloud first."));
     setTitle("");setBudget("");setSelectedId(created.id);
   });
+  const trashActivity=(a,remove)=>{
+    if(!window.confirm(remove?t("删除整个活动？所有消费、分账和还款原样保留，30 天内可恢复；活动暂时不能编辑。","Remove this Activity? All expenses, splits and repayments stay unchanged. Restore within 30 days; archived contents are read-only."):t("恢复活动及全部原始记录？","Restore this Activity with all original records?")))return;
+    return run(remove?"trash":"restore",async()=>{
+    const saved=await onTrash(a,remove);if(!saved)throw Error(t("操作未确认，请刷新。","Change unconfirmed; refresh."));
+    setSelectedId(remove?"":saved.id);setEditing(false);
+    });
+  };
   const status=next=>{
     if(!selected||pendingRef.current||disabled)return;
     if(next==="finished"&&!window.confirm(t("结束后不会再自动关联新支出。结束的活动保留全部历史。确认结束？",
@@ -81,7 +91,15 @@ export default function FinanceActivityPanel({
       "Remove only the Activity tag? The original Expense will remain.")))return;
     if(!await onUnlink(link))throw Error(t("解除关联未确认，请刷新后重试。","Unlink not confirmed; refresh."));
   });
-  const linked=selected?activityRecords(records,links,selected.id):[];
+  const linked=selected?activityRecords(personalRecords,personalLinks,selected.id):[];
+  const exportActivity=()=>{
+    if(!selected||disabled||busy||splitBusy||pendingRef.current)return;
+    setError("");setSuccess("");
+    try{
+      const result=downloadActivityWorkbook({activity:selected,records,links,splitEntries,language});
+      setSuccess(t("活动 Excel 已核对并导出：","Activity Excel verified and exported: ")+result.sheets+t(" 个工作表。"," worksheets."));
+    }catch(e){setError(t("活动导出失败：","Activity export failed: ")+(e.message||String(e)));}
+  };
   return <>
     <button type="button" disabled={disabled} ref={triggerRef} aria-haspopup="dialog"
       aria-expanded={open} onClick={()=>{returnFocusRef.current=triggerRef.current;setOpen(true);}}
@@ -94,7 +112,7 @@ export default function FinanceActivityPanel({
       
       {busyAction&&<p role="status" aria-live="polite" className="mt-2 rounded-lg bg-blue-50 px-3 py-2 text-sm font-semibold text-blue-800">
         ⏳ {({create:t("正在新建活动…","Creating Activity…"),active:t("正在继续活动…","Resuming Activity…"),
-          paused:t("正在暂停活动…","Pausing Activity…"),finished:t("正在结束活动…","Finishing Activity…"),
+          paused:t("正在暂停活动…","Pausing Activity…"),finished:t("正在结束活动…","Finishing Activity…"),trash:t("正在移入回收站…","Moving to recycle bin…"),restore:t("正在恢复活动…","Restoring Activity…"),
           edit:t("正在保存修改…","Saving changes…"),link:t("正在关联记录…","Linking Expense…"),
           unlink:t("正在取消关联…","Unlinking Expense…")})[busyAction]}
       </p>}
@@ -116,12 +134,12 @@ export default function FinanceActivityPanel({
             {t("＋ 开始活动","＋ Start Activity")}
           </button>
           {active&&<p className="mt-2 text-xs text-amber-800">
-            {t("目前已有一个进行中的活动。请先暂停或结束它，才能开启另一个活动。",
-              "An Activity is currently active. Pause or finish it before starting another.")}
+            {t("目前已有一个进行中的活动。请先暂停它，才能开启另一个活动。",
+              "An Activity is currently active. Pause it before starting another.")}
           </p>}
           <h3 className="mt-4 text-sm font-bold">{t("我的活动","My Activities")}</h3>
           <div className="mt-2 max-h-56 space-y-1 overflow-y-auto">
-            {activities.slice().sort((a,b)=>b.startedOn.localeCompare(a.startedOn)).map(a=>
+            {visible.slice().sort((a,b)=>b.startedOn.localeCompare(a.startedOn)).map(a=>
               <button key={a.id} type="button" disabled={busy} onClick={()=>{setSelectedId(a.id);setEditing(false);}}
                 className={"w-full rounded-lg border px-3 py-2 text-left text-sm "+
                   (selected?.id===a.id?"border-teal-500 bg-teal-50":"border-slate-200")}>
@@ -129,8 +147,9 @@ export default function FinanceActivityPanel({
                 <span className="text-xs text-slate-500">{a.startedOn} · {a.status==="active"?t("进行中","Active"):
                   a.status==="paused"?t("已暂停","Paused"):t("已结束","Finished")}</span>
               </button>)}
-            {!activities.length&&<p className="text-xs text-slate-500">{t("尚无活动。","No activities yet.")}</p>}
+            {!visible.length&&<p className="text-xs text-slate-500">{t("尚无活动。","No activities yet.")}</p>}
           </div>
+          {splitEnabled&&<details className="mt-4 rounded-xl border p-3"><summary className="cursor-pointer text-sm font-bold">{t("活动回收站","Activity recycle bin")} ({trash.filter(a=>canRestoreActivity(a)).length})</summary><p className="mt-2 text-xs">{t("30 天内可恢复；财务记录不会被清除。","Restore within 30 days. Financial records are never erased.")}</p>{trash.map(a=><div key={a.id} className="mt-2 rounded-lg border p-2 text-xs"><b data-i18n-ignore>{a.title}</b><p>{canRestoreActivity(a)?t("恢复期限：","Restore until: ")+new Date(activityRecoveryDeadline(a)).toLocaleString("en-MY",{timeZone:"Asia/Kuala_Lumpur"}):t("恢复期限已过，原始资料仍保留","Recovery expired; original data retained")}</p><button type="button" disabled={busy||disabled||splitBusy||!canRestoreActivity(a)} className={button} onClick={()=>trashActivity(a,false)}>{t("恢复活动","Restore Activity")}</button></div>)}</details>}
         </section>
         <section className="min-w-0 space-y-3">
           {selected&&summary&&!summary.error?<div className="space-y-3">
@@ -141,7 +160,9 @@ export default function FinanceActivityPanel({
               <div className="flex flex-wrap gap-2">
                 {selected.status==="active"&&<button disabled={busy} type="button" onClick={()=>status("paused")} className={button}>{busyAction==="paused"?t("暂停中…","Pausing…"):t("暂停","Pause")}</button>}
                 {selected.status==="paused"&&<button disabled={busy||!!active} type="button" onClick={()=>status("active")} className={button}>{busyAction==="active"?t("继续中…","Resuming…"):t("继续","Resume")}</button>}
-                {selected.status!=="finished"&&<button disabled={busy} type="button" onClick={()=>status("finished")} className={button}>{busyAction==="finished"?t("结束中…","Finishing…"):t("结束","Finish")}</button>}
+                <button type="button" disabled={busy||disabled||splitBusy} onClick={exportActivity} className={button}>{t("导出此活动 Excel","Export Activity Excel")}</button>
+                {!splitEnabled&&selected.status!=="finished"&&<button disabled={busy} type="button" onClick={()=>status("finished")} className={button}>{busyAction==="finished"?t("结束中…","Finishing…"):t("结束","Finish")}</button>}
+                {splitEnabled&&<button type="button" disabled={busy||disabled||splitBusy} onClick={()=>trashActivity(selected,true)} className={button+" text-red-700"}>{t("删除活动","Delete Activity")}</button>}
                 <button type="button" disabled={busy} onClick={()=>{
                   setDraftTitle(selected.title);setDraftBudget(selected.budget===null?"":String(selected.budget));
                   setEditing(v=>!v);
@@ -177,6 +198,7 @@ export default function FinanceActivityPanel({
                 </div>
               </div>
             </div>
+            {splitEnabled&&<FinanceActivitySplitHistory key={selected.id} activity={selected} entries={splitEntries} methods={splitMethods} categories={splitCategories} openSplitRequest={openSplitRequest} onOpenSplitHandled={onOpenSplitHandled} onSave={onSaveSplit} safetyEnabled={splitSafetyEnabled} disabled={busy||disabled||splitBusy}/>}
             <details className="rounded-xl border p-3">
               <summary className="cursor-pointer text-sm font-bold">{t("活动支出记录","Activity Expenses")} ({linked.length})</summary>
               <div className="mt-3 max-h-52 space-y-1 overflow-y-auto">
@@ -184,7 +206,8 @@ export default function FinanceActivityPanel({
                   const l=links.find(x=>x.recordId===String(r.id)&&!x.removedAt);
                   return <div key={r.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-50 p-2 text-xs">
                     <span className="min-w-0 break-words">{r.date} · <span data-i18n-ignore>{r.category} / {r.note}</span> · <b>{money(r.amount)}</b></span>
-                    {l&&<button disabled={busy} type="button" onClick={()=>detach(l)} className={button}>{t("取消关联","Unlink")}</button>}
+                    {r.source==="activity-split"&&<span className="font-semibold">{t("分账 · 我的份额","Split · My share")}</span>}
+                    {r.source!=="activity-split"&&l&&<button disabled={busy} type="button" onClick={()=>detach(l)} className={button}>{t("取消关联","Unlink")}</button>}
                   </div>;
                 })}
               </div>

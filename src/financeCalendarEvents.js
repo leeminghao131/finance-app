@@ -2,12 +2,13 @@ import {inclusiveCalendarDays,requireCalendarDate} from "./financeCalendar.js";
 import {billOccurrences} from "./financeStage2.js";
 import {claimCashMovements} from "./financeClaims.js";
 import {cents} from "./financeStage1Analytics.js";
+import {actualActivitySplitCashMinor} from "./financeActivitySplit.js";
 import {heatmapScopeMonths} from "./financeHeatmapScope.js";
 
 // READ ONLY. Calendar overlays never create/edit a saved finance transaction.
 // All includes dated cash and planning events. An active recurrence has an
 // infinite future in theory; use its anchor, recorded occurrences and today.
-export function financeCalendarAllScope({records=[],transfers=[],claims=[],repayments=[],bills=[],plannedIncomes=[],asOfDate}={}){
+export function financeCalendarAllScope({records=[],transfers=[],claims=[],repayments=[],bills=[],plannedIncomes=[],splitEntries=[],asOfDate}={}){
   requireCalendarDate(asOfDate);
   for(const rows of [records,transfers,claims,repayments,bills,plannedIncomes])
     if(!Array.isArray(rows))throw Error("Incomplete finance calendar snapshot.");
@@ -18,7 +19,7 @@ export function financeCalendarAllScope({records=[],transfers=[],claims=[],repay
     ...records.filter(r=>!r.deleted_at),...transfers.filter(r=>!r.deleted_at),
     ...activeClaims.map(c=>({date:c.paid_on})),
     ...repayments.filter(r=>!r.voided_at&&activeIds.has(r.claim_id)).map(r=>({date:r.received_on})),
-    ...plannedIncomes,
+    ...plannedIncomes,...splitEntries,
     ...activeBills.flatMap(b=>[{date:b.anchorDate},...(b.occurrences||[]).map(o=>({date:o.due}))]),
     ...(activeBills.length?[{date:asOfDate}]:[])
   ]);
@@ -33,7 +34,7 @@ export function financeCalendarDayGrid(days=[]) {
 
 export function financeCalendarEventsForRange({
   records=[],transfers=[],claims=[],repayments=[],bills=[],plannedIncomes=[],
-  first,last,asOfDate
+  splitEntries=[],first,last,asOfDate
 }={}) {
   requireCalendarDate(first);requireCalendarDate(last);requireCalendarDate(asOfDate);
   if(first>last)throw Error("Invalid financial calendar range.");
@@ -75,6 +76,18 @@ export function financeCalendarEventsForRange({
       title:detail?.title||"Claim",method:event.method,
       note:detail?.claimant||"",amountSen:sen,cashSen:real?event.sen:0,
       planned:!real,status:real?"actual":"future-record"});
+  }
+  // Shared expenses keep personal expense and actual cash separate.
+  for(const e of splitEntries){
+    if(!inside(e.date))continue;
+    requireCalendarDate(e.date);
+    const real=e.date<=asOfDate;
+    if(e.kind==="expense"&&(e.personalMinor||e.cashMinor)){
+      const cash=actualActivitySplitCashMinor(e);
+      push({id:"split:"+e.id,sourceId:e.id,date:e.date,kind:e.personalMinor?"expense":"split-payment",title:e.category,method:e.method||"",note:e.note||"",amountSen:e.personalMinor||cash,cashSen:real?-cash:0,splitBill:true,personalSen:e.personalMinor,actualDebitSen:cash,referenceDebitSen:e.cashMinor,bankDebitConfirmed:e.actualCashMinor!==undefined,planned:!real,status:real?"actual":"future-record"});
+    }else if(e.kind==="settlement"&&(e.from==="self"||e.to==="self")){
+      push({id:"split-settlement:"+e.id,sourceId:e.id,date:e.date,kind:"split-payment",title:"Split settlement",method:e.method,amountSen:e.minor,cashSen:real?(e.from==="self"?-e.minor:e.minor):0,planned:!real,status:real?"actual":"future-record"});
+    }
   }
   // Generate only the visible days. A paid bill whose Expense exists is already
   // represented by its actual record; never count/show a second payment.

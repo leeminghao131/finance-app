@@ -102,7 +102,7 @@ test("Stage3 Activity mode UI has create, pause, resume, finish, budget and soft
  const s=source("FinanceActivityPanel.jsx");
  for(const needle of ['onCreate({title,budget})','status("paused")','status("active")','status("finished")',
   'onUpdate(selected,{title:draftTitle,budget:draftBudget})','onUnlink(link)',
-  'onLink(recordId,selected.id)','activitySummary(selected,records,links)','getActivityLabel']){
+  'onLink(recordId,selected.id)','activitySummary(selected,personalRecords,personalLinks)','getActivityLabel']){
   if(needle==="getActivityLabel")continue;
   assert.ok(s.includes(needle),needle);
  }
@@ -129,8 +129,8 @@ test("Stage3 finance read completeness and UI badges without changing protected 
  const cloud=source("financeCloudService.js"),app=source("App.jsx");
  const dock=source("FinanceInsightsDock.jsx"),mobile=source("FinanceMobileRecords.jsx");
  const advanced=source("FinanceAdvancedResults.jsx");
- assert.ok(cloud.includes('loadEveryOwnedRow(client,"finance_activities"'));
- assert.ok(cloud.includes('loadEveryOwnedRow(client,"finance_activity_links"'));
+ assert.ok(cloud.includes('loadEveryOwnedRow(reads,"finance_activities"'));
+ assert.ok(cloud.includes('loadEveryOwnedRow(reads,"finance_activity_links"'));
  assert.ok(cloud.includes("validateActivityLinks(linkRows,activities"));
  assert.ok(app.includes("const pendingActivity=form.type==="));
  assert.ok(app.includes("currentActiveActivity(supabase,user.id,pendingActivity.id)"));
@@ -141,7 +141,7 @@ test("Stage3 finance read completeness and UI badges without changing protected 
  assert.ok(app.includes("function associateActivityExpense("));
  assert.ok(app.includes("function detachActivityExpense("));
  assert.ok(dock.includes('<FinanceActivityPanel activities={activities}'));
- assert.ok(dock.includes('activityLinks={activityLinks}'));
+ assert.ok(dock.includes('activityLinks={personalActivityLinks??activityLinks}'));
  assert.ok(mobile.includes('getActivityLabel(item.id)'));
  assert.ok(advanced.includes('getActivityLabel(r.id)'));
  for(const name of ["addRecord","updateRecord","deleteRecord","loadCloudData","saveBudgets"])

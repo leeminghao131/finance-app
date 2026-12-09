@@ -1,3 +1,4 @@
+import {visibleActivities} from "./financeActivity.js";
 import {localDateMY} from "./financeCalendar.js";
 import React,{useEffect,useLayoutEffect,useRef,useState} from "react";
 import FinanceWrapped from "./FinanceWrapped.jsx";
@@ -34,10 +35,11 @@ export default function FinanceInsightsDock({
   records,monthRows,budgetTemplate,totalBalance,userId,asOfDate=localDateMY(),
   goals=[],onSaveSavingsGoals,savingsAvailability,budgetMonth,calculationError,
   disabled=false,onOpenStage2Tool=()=>{},onOpenDataTool=()=>{},
-  activities=[],activityLinks=[],onCreateActivity,onUpdateActivity,onLinkActivity,onUnlinkActivity,
+  ordinaryRecords=records,personalActivityLinks,splitEntries=[],onSaveSplit,splitEnabled=false,splitSafetyEnabled=false,splitBusy=false,splitCategories=[],
+  activities=[],activityLinks=[],onCreateActivity,onUpdateActivity,onTrashActivity,onLinkActivity,onUnlinkActivity,
   claims=[],claimRepayments=[],methodsForClaims=[],onCreateClaim,onSubmitClaim,onCancelClaim,
   onRepayClaim,onVoidClaimRepayment,claimOpenRequest=null,onClaimOpenRequestHandled=()=>{},
-  activityOpenRequest=0,activityStatusTriggerRef=null,onActivityOpenRequestHandled=()=>{},
+  activityOpenRequest=0,openSplitRequest=null,onOpenSplitHandled=()=>{},activityStatusTriggerRef=null,onActivityOpenRequestHandled=()=>{},
 }){
   const {language}=useFinanceLanguage(),zh=language==="zh";
   const [expanded,setExpanded]=useState(false);
@@ -133,13 +135,13 @@ export default function FinanceInsightsDock({
   const slots=[
     {id:"wrapped",label:zh?"财务回顾":"Finance Wrapped",icon:"🎞️",node:
       <FinanceWrapped records={records} monthRows={monthRows}
-        budgetTemplate={budgetTemplate} activities={activities} activityLinks={activityLinks}
+        budgetTemplate={budgetTemplate} activities={visibleActivities(activities)} activityLinks={personalActivityLinks??activityLinks}
         disabled={disabled} dockButton/>},
     {id:"activity",label:zh?"旅行／活动记账":"Activity Mode",icon:"🎒",node:
       <FinanceActivityPanel activities={activities} links={activityLinks}
-        records={records} onCreate={onCreateActivity} onUpdate={onUpdateActivity}
+        records={ordinaryRecords} personalRecords={records} personalLinks={personalActivityLinks??activityLinks} splitEntries={splitEntries} splitEnabled={splitEnabled} splitSafetyEnabled={splitSafetyEnabled} splitBusy={splitBusy} splitMethods={methodsForClaims} splitCategories={splitCategories} onSaveSplit={onSaveSplit} onCreate={onCreateActivity} onUpdate={onUpdateActivity} onTrash={onTrashActivity}
         onLink={onLinkActivity} onUnlink={onUnlinkActivity} disabled={disabled} dockButton
-        activityOpenRequest={activityOpenRequest} activityStatusTriggerRef={activityStatusTriggerRef}
+        activityOpenRequest={activityOpenRequest} activityStatusTriggerRef={activityStatusTriggerRef} openSplitRequest={openSplitRequest} onOpenSplitHandled={onOpenSplitHandled}
         onActivityOpenRequestHandled={onActivityOpenRequestHandled}/>},
     {id:"simulator",label:zh?"情境模拟":"Scenario Simulator",icon:"🧮",node:
       <FinanceScenarioSimulator records={records} totalBalance={totalBalance}
