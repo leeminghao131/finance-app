@@ -1,0 +1,521 @@
+name: MH Finance TEST encrypted backup and isolated restore
+
+on:
+  push:
+    branches:
+      - backup/secure-test-pr104-2026-12-09
+    paths:
+      - .github/workflows/mh-finance-test-encrypted-backup.yml
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  backup:
+    name: Read-only dump and AES-256 encrypted handoff
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    environment: mh-finance-test-backup
+    steps:
+      - name: Verify owner approval and safely build an encoded session-pooler URL
+        id: guard
+        shell: bash
+        env:
+          DB_URL_TEMPLATE: ${{ secrets.MH_TEST_DB_URL }}
+          DB_PASSWORD: ${{ secrets.MH_TEST_DB_PASSWORD }}
+          GPG_PASSPHRASE: ${{ secrets.MH_TEST_BACKUP_PASSPHRASE }}
+          BACKUP_ARMED: ${{ vars.MH_TEST_BACKUP_ARMED }}
+        run: |
+          set -euo pipefail
+          if [[ "$BACKUP_ARMED" != "YES" ]]; then
+            echo '::error::Backup not armed. No connection attempted.'
+            exit 1
+          fi
+          if [[ -z "$DB_URL_TEMPLATE" || -z "$DB_PASSWORD" || -z "$GPG_PASSPHRASE" ]]; then
+            echo '::error::Missing database connection template, separate password or encryption password. No connection attempted.'
+            exit 1
+          fi
+          python3 - <<'PY'
+          import os, re
+          from urllib.parse import quote, urlsplit
+          ref = 'qrkaxxdwqgffhkalvtby'
+          template = os.environ['DB_URL_TEMPLATE'].strip()
+          password = os.environ['DB_PASSWORD']
+          encryption_password = os.environ['GPG_PASSPHRASE']
+          hosts = r'aws-[0-9]+-ap-southeast-1\.pooler\.supabase\.com'
+          if len(encryption_password) < 32:
+              raise SystemExit('Encryption passphrase too short; no backup attempted.')
+          # Accept a placeholder or an already populated password in the OLD template;
+          # discard that password completely, rather than trying to parse unsafe brackets/@.
+          pattern = (r'postgres(?:ql)?://postgres\.' + re.escape(ref) +
+                     r':.*@(' + hosts + r'):5432/postgres(?:\?sslmode=require)?')
+          match = re.fullmatch(pattern, template)
+          if match is None:
+              raise SystemExit('Template is not the approved TEST Session pooler URL; STOP.')
+          host = match.group(1)
+          safe_url = (f'postgresql://postgres.{ref}:' + quote(password, safe='') +
+                      f'@{host}:5432/postgres?sslmode=require')
+          check = urlsplit(safe_url)
+          if check.hostname != host or check.port != 5432:
+              raise SystemExit('Prepared URL does not point at approved host; STOP.')
+          # Mask both the encoded password and its entire assembled URL in Actions logs.
+          print(f'::add-mask::{quote(password, safe="")}')
+          print(f'::add-mask::{safe_url}')
+          with open(os.environ['GITHUB_ENV'], 'a', encoding='utf-8') as out:
+              out.write(f'SAFE_TEST_DB_URL={safe_url}\n')
+          PY
+          echo 'ready=true' >> "$GITHUB_OUTPUT"
+
+      - name: Install Supabase CLI for logical exports
+        if: steps.guard.outputs.ready == 'true'
+        uses: supabase/setup-cli@v1
+        with:
+          version: 3.4.0
+
+      - name: Read-only database dump, encrypt and verify encrypted archive
+        if: steps.guard.outputs.ready == 'true'
+        id: dump
+        shell: bash
+        env:
+          GPG_PASSPHRASE: ${{ secrets.MH_TEST_BACKUP_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+          umask 077
+          work_dir=$(mktemp -d "$RUNNER_TEMP/mh-finance-test-XXXXXXXX")
+          trap 'rm -rf "$work_dir"' EXIT
+          cd "$work_dir"
+          # Current read-only baseline, kept ONLY inside the encrypted archive.
+          # A change during export aborts the backup rather than claiming consistency.
+          command -v psql >/dev/null || { echo '::error::PostgreSQL client unavailable.'; exit 1; }
+          cat > fingerprint.sql <<'SQL'
+          SELECT
+          (SELECT count(*) FROM public.finance_activities),
+          (SELECT encode(sha256(convert_to(coalesce(jsonb_agg(to_jsonb(r) ORDER BY to_jsonb(r)::text),'[]'::jsonb)::text,'UTF8')),'hex') FROM public.finance_activities r),
+          (SELECT count(*) FROM public.finance_activity_links),
+          (SELECT encode(sha256(convert_to(coalesce(jsonb_agg(to_jsonb(r) ORDER BY to_jsonb(r)::text),'[]'::jsonb)::text,'UTF8')),'hex') FROM public.finance_activity_links r),
+          (SELECT count(*) FROM public.finance_activity_split_entries),
+          (SELECT encode(sha256(convert_to(coalesce(jsonb_agg(to_jsonb(r) ORDER BY to_jsonb(r)::text),'[]'::jsonb)::text,'UTF8')),'hex') FROM public.finance_activity_split_entries r),
+          (SELECT count(*) FROM public.finance_claim_repayments),
+          (SELECT encode(sha256(convert_to(coalesce(jsonb_agg(to_jsonb(r) ORDER BY to_jsonb(r)::text),'[]'::jsonb)::text,'UTF8')),'hex') FROM public.finance_claim_repayments r),
+          (SELECT count(*) FROM public.finance_claims),
+          (SELECT encode(sha256(convert_to(coalesce(jsonb_agg(to_jsonb(r) ORDER BY to_jsonb(r)::text),'[]'::jsonb)::text,'UTF8')),'hex') FROM public.finance_claims r),
+          (SELECT count(*) FROM public.finance_import_items),
+          (SELECT encode(sha256(convert_to(coalesce(jsonb_agg(to_jsonb(r) ORDER BY to_jsonb(r)::text),'[]'::jsonb)::text,'UTF8')),'hex') FROM public.finance_import_items r),
+          (SELECT count(*) FROM public.finance_v3_activity_operations),
+          (SELECT encode(sha256(convert_to(coalesce(jsonb_agg(to_jsonb(r) ORDER BY to_jsonb(r)::text),'[]'::jsonb)::text,'UTF8')),'hex') FROM public.finance_v3_activity_operations r),
+          (SELECT count(*) FROM public.finance_v3_contacts),
+          (SELECT encode(sha256(convert_to(coalesce(jsonb_agg(to_jsonb(r) ORDER BY to_jsonb(r)::text),'[]'::jsonb)::text,'UTF8')),'hex') FROM public.finance_v3_contacts r),
+          (SELECT count(*) FROM public.finance_v3_debt_events),
+          (SELECT encode(sha256(convert_to(coalesce(jsonb_agg(to_jsonb(r) ORDER BY to_jsonb(r)::text),'[]'::jsonb)::text,'UTF8')),'hex') FROM public.finance_v3_debt_events r),
+          (SELECT count(*) FROM public.finance_v3_debt_state_events),
+          (SELECT encode(sha256(convert_to(coalesce(jsonb_agg(to_jsonb(r) ORDER BY to_jsonb(r)::text),'[]'::jsonb)::text,'UTF8')),'hex') FROM public.finance_v3_debt_state_events r),
+          (SELECT count(*) FROM public.finance_v3_fx_confirmations),
+          (SELECT encode(sha256(convert_to(coalesce(jsonb_agg(to_jsonb(r) ORDER BY to_jsonb(r)::text),'[]'::jsonb)::text,'UTF8')),'hex') FROM public.finance_v3_fx_confirmations r),
+          (SELECT count(*) FROM public.finance_v3_legacy_operations),
+          (SELECT encode(sha256(convert_to(coalesce(jsonb_agg(to_jsonb(r) ORDER BY to_jsonb(r)::text),'[]'::jsonb)::text,'UTF8')),'hex') FROM public.finance_v3_legacy_operations r),
+          (SELECT count(*) FROM public.finance_v3_receipts),
+          (SELECT encode(sha256(convert_to(coalesce(jsonb_agg(to_jsonb(r) ORDER BY to_jsonb(r)::text),'[]'::jsonb)::text,'UTF8')),'hex') FROM public.finance_v3_receipts r),
+          (SELECT count(*) FROM public.finance_v3_refunds),
+          (SELECT encode(sha256(convert_to(coalesce(jsonb_agg(to_jsonb(r) ORDER BY to_jsonb(r)::text),'[]'::jsonb)::text,'UTF8')),'hex') FROM public.finance_v3_refunds r),
+          (SELECT count(*) FROM public.finance_v3_settings_operations),
+          (SELECT encode(sha256(convert_to(coalesce(jsonb_agg(to_jsonb(r) ORDER BY to_jsonb(r)::text),'[]'::jsonb)::text,'UTF8')),'hex') FROM public.finance_v3_settings_operations r),
+          (SELECT count(*) FROM public.finance_v3_split_changes),
+          (SELECT encode(sha256(convert_to(coalesce(jsonb_agg(to_jsonb(r) ORDER BY to_jsonb(r)::text),'[]'::jsonb)::text,'UTF8')),'hex') FROM public.finance_v3_split_changes r),
+          (SELECT count(*) FROM public.finance_v3_split_moves),
+          (SELECT encode(sha256(convert_to(coalesce(jsonb_agg(to_jsonb(r) ORDER BY to_jsonb(r)::text),'[]'::jsonb)::text,'UTF8')),'hex') FROM public.finance_v3_split_moves r),
+          (SELECT count(*) FROM public.finance_v3_splits),
+          (SELECT encode(sha256(convert_to(coalesce(jsonb_agg(to_jsonb(r) ORDER BY to_jsonb(r)::text),'[]'::jsonb)::text,'UTF8')),'hex') FROM public.finance_v3_splits r),
+          (SELECT count(*) FROM public.finance_v3_wallet_events),
+          (SELECT encode(sha256(convert_to(coalesce(jsonb_agg(to_jsonb(r) ORDER BY to_jsonb(r)::text),'[]'::jsonb)::text,'UTF8')),'hex') FROM public.finance_v3_wallet_events r),
+          (SELECT count(*) FROM public.monthly_budgets),
+          (SELECT encode(sha256(convert_to(coalesce(jsonb_agg(to_jsonb(r) ORDER BY to_jsonb(r)::text),'[]'::jsonb)::text,'UTF8')),'hex') FROM public.monthly_budgets r),
+          (SELECT count(*) FROM public.records),
+          (SELECT encode(sha256(convert_to(coalesce(jsonb_agg(to_jsonb(r) ORDER BY to_jsonb(r)::text),'[]'::jsonb)::text,'UTF8')),'hex') FROM public.records r),
+          (SELECT count(*) FROM public.transfers),
+          (SELECT encode(sha256(convert_to(coalesce(jsonb_agg(to_jsonb(r) ORDER BY to_jsonb(r)::text),'[]'::jsonb)::text,'UTF8')),'hex') FROM public.transfers r),
+          (SELECT count(*) FROM public.user_settings),
+          (SELECT encode(sha256(convert_to(coalesce(jsonb_agg(to_jsonb(r) ORDER BY to_jsonb(r)::text),'[]'::jsonb)::text,'UTF8')),'hex') FROM public.user_settings r),
+          (SELECT count(*) FROM auth.users),
+          (SELECT encode(sha256(convert_to(coalesce(jsonb_agg(jsonb_build_array(u.id,u.created_at) ORDER BY u.id),'[]'::jsonb)::text,'UTF8')),'hex') FROM auth.users u),
+          (SELECT encode(sha256(convert_to(coalesce(jsonb_agg(c.relname ORDER BY c.relname),'[]'::jsonb)::text,'UTF8')),'hex') FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relkind IN ('r','p')),
+          (SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relkind IN ('r','p') AND c.relrowsecurity),
+          (SELECT count(*) FROM pg_policies WHERE schemaname='public'),
+          (SELECT encode(sha256(convert_to(coalesce(jsonb_agg(to_jsonb(p) ORDER BY p.tablename,p.policyname),'[]'::jsonb)::text,'UTF8')),'hex') FROM pg_policies p WHERE schemaname='public');
+          SQL
+          fingerprint() {
+            PGOPTIONS='-c default_transaction_read_only=on -c timezone=UTC' psql "$SAFE_TEST_DB_URL" -X -qAt -v ON_ERROR_STOP=1 -f fingerprint.sql 2>/dev/null
+          }
+          inventory=$(PGOPTIONS='-c default_transaction_read_only=on' psql "$SAFE_TEST_DB_URL" -X -qAt -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relkind IN ('r','p') AND c.relname IN ('finance_activities','finance_activity_links','finance_activity_split_entries','finance_claim_repayments','finance_claims','finance_import_items','finance_v3_activity_operations','finance_v3_contacts','finance_v3_debt_events','finance_v3_debt_state_events','finance_v3_fx_confirmations','finance_v3_legacy_operations','finance_v3_receipts','finance_v3_refunds','finance_v3_settings_operations','finance_v3_split_changes','finance_v3_split_moves','finance_v3_splits','finance_v3_wallet_events','monthly_budgets','records','transfers','user_settings') AND c.relrowsecurity" 2>/dev/null)
+          total=$(PGOPTIONS='-c default_transaction_read_only=on' psql "$SAFE_TEST_DB_URL" -X -qAt -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relkind IN ('r','p')" 2>/dev/null)
+          if [[ "$inventory" != "23" || "$total" != "23" ]]; then
+            echo '::error::TEST schema inventory changed or RLS is not enabled on every expected table; review before backup.'
+            exit 1
+          fi
+          fingerprint > baseline.txt
+          test -s baseline.txt
+          echo 'Exporting TEST roles, schema, and data to runner temporary storage (no database writes).'
+          supabase db dump --db-url "$SAFE_TEST_DB_URL" -f roles.sql --role-only
+          supabase db dump --db-url "$SAFE_TEST_DB_URL" -f schema.sql
+          supabase db dump --db-url "$SAFE_TEST_DB_URL" -f data.sql --data-only --use-copy -x 'storage.buckets_vectors' -x 'storage.vector_indexes'
+          for file in roles.sql schema.sql data.sql; do
+            test -s "$file" || { echo "::error::$file missing or empty. No artifact will be published."; exit 1; }
+          done
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          sql = Path('data.sql').read_text('utf-8')
+          for schema, table in [('public','finance_activities'),('public','finance_activity_links'),('public','finance_activity_split_entries'),('public','finance_claim_repayments'),('public','finance_claims'),('public','finance_import_items'),('public','finance_v3_activity_operations'),('public','finance_v3_contacts'),('public','finance_v3_debt_events'),('public','finance_v3_debt_state_events'),('public','finance_v3_fx_confirmations'),('public','finance_v3_legacy_operations'),('public','finance_v3_receipts'),('public','finance_v3_refunds'),('public','finance_v3_settings_operations'),('public','finance_v3_split_changes'),('public','finance_v3_split_moves'),('public','finance_v3_splits'),('public','finance_v3_wallet_events'),('public','monthly_budgets'),('public','records'),('public','transfers'),('public','user_settings'),('auth','users')]:
+              pattern = rf'(?m)^COPY\s+(?:"?{schema}"?\.)"?{table}"?\s*\('
+              if re.search(pattern, sql) is None:
+                  raise SystemExit(f'Expected {schema}.{table} data section missing; refusing backup artifact.')
+          PY
+          fingerprint > after.txt
+          if ! cmp -s baseline.txt after.txt; then
+            echo '::error::TEST ledger or policy fingerprint changed during export. No backup published.'
+            exit 1
+          fi
+          echo '::notice::TEST baseline unchanged during export.'
+          sha256sum roles.sql schema.sql data.sql baseline.txt > manifest.sha256
+          printf 'source_project=qrkaxxdwqgffhkalvtby\ncreated_utc=%s\nmethod=supabase-cli-roles-schema-data\nrestoration_status=NOT_YET_VERIFIED\n' "$(date -u +%FT%TZ)" > metadata.txt
+          tar -czf plaintext.tar.gz roles.sql schema.sql data.sql baseline.txt manifest.sha256 metadata.txt
+          output="$RUNNER_TEMP/mh-finance-test-$(date -u +%Y%m%dT%H%M%SZ).tar.gz.gpg"
+          printf %s "$GPG_PASSPHRASE" | gpg --batch --yes --pinentry-mode loopback --passphrase-fd 0 \
+            --symmetric --cipher-algo AES256 --s2k-digest-algo SHA512 --s2k-mode 3 \
+            --output "$output" plaintext.tar.gz
+          test -s "$output"
+          printf %s "$GPG_PASSPHRASE" | gpg --batch --yes --pinentry-mode loopback --passphrase-fd 0 \
+            --decrypt "$output" | tar -tzf - >/dev/null
+          echo "archive=$output" >> "$GITHUB_OUTPUT"
+          echo '::notice::Encrypted backup generated and decrypted archive listing verified. It is NOT a full restore test.'
+
+      - name: Upload only encrypted artifact (temporary, download within 24 hours)
+        if: steps.dump.outputs.archive != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: mh-finance-test-aes256-encrypted-backup
+          path: ${{ steps.dump.outputs.archive }}
+          retention-days: 1
+          if-no-files-found: error
+
+
+
+  restore:
+    needs: backup
+    name: Verify saved encrypted backup in disposable local PostgreSQL
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    environment: mh-finance-test-backup
+    steps:
+      - name: Download the new encrypted artifact from this run
+        uses: actions/download-artifact@v4
+        with:
+          name: mh-finance-test-aes256-encrypted-backup
+          path: ${{ runner.temp }}/mh-finance-restore-input
+
+      - name: Decrypt backup and verify archive checksums privately
+        shell: bash
+        env:
+          GPG_PASSPHRASE: ${{ secrets.MH_TEST_BACKUP_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+          umask 077
+          work="$RUNNER_TEMP/mh-finance-isolated-restore"
+          mkdir -m 700 -p "$work"
+          shopt -s nullglob
+          archives=("$RUNNER_TEMP"/mh-finance-restore-input/*.gpg)
+          if [[ ${#archives[@]} -ne 1 || -z "${GPG_PASSPHRASE:-}" ]]; then
+            echo '::error::Expected exactly one encrypted archive and a protected encryption secret.'
+            exit 1
+          fi
+          printf '%s' "$GPG_PASSPHRASE" | gpg --batch --yes --quiet \
+            --pinentry-mode loopback --passphrase-fd 0 \
+            --output "$work/bundle.tar.gz" --decrypt "${archives[0]}"
+          WORK="$work" python3 - <<'PY'
+          import os, tarfile
+          path = os.path.join(os.environ["WORK"], "bundle.tar.gz")
+          expected = {'roles.sql','schema.sql','data.sql','baseline.txt','manifest.sha256','metadata.txt'}
+          with tarfile.open(path,'r:gz') as t:
+              members=t.getmembers()
+              if {m.name for m in members} != expected:
+                  raise SystemExit('Archive contents do not match the six expected files.')
+              if any(not m.isfile() or m.size > 50_000_000 for m in members):
+                  raise SystemExit('Unsafe archive member type or size.')
+              t.extractall(os.environ['WORK'],filter='data')
+          PY
+          cd "$work"
+          sha256sum -c manifest.sha256 >/dev/null
+          grep -Fqx 'source_project=qrkaxxdwqgffhkalvtby' metadata.txt
+          grep -Fqx 'restoration_status=NOT_YET_VERIFIED' metadata.txt
+          for file in roles.sql schema.sql data.sql; do
+            test -s "$file"
+          done
+          echo '::notice::Encrypted backup decrypts and SQL checksums match. No transaction rows printed.'
+          rm -f "$work/bundle.tar.gz"
+
+      - name: Install Supabase CLI for disposable local database only
+        uses: supabase/setup-cli@v1
+        with:
+          version: 3.4.0
+
+      - name: Create isolated local PostgreSQL 17 (no remote database URL)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/mh-finance-rehearsal-project"
+          cd "$RUNNER_TEMP/mh-finance-rehearsal-project"
+          supabase init --force >/dev/null 2>&1
+          # Supabase CLI 3.4+ defaults to config.jsonc; convert the LOCAL disposable project only.
+          if [[ -f supabase/config.jsonc && ! -f supabase/config.toml ]]; then
+            SUPABASE_YES=1 supabase config convert --to toml --yes >/dev/null 2>&1
+          fi
+          test -f supabase/config.toml || { echo '::error::Local CLI configuration not created.'; exit 1; }
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          f=Path('supabase/config.toml')
+          txt=f.read_text()
+          if re.search(r'(?m)^[ \t]*major_version[ \t]*=[ \t]*\d+',txt):
+              txt=re.sub(r'(?m)^([ \t]*major_version[ \t]*=[ \t]*)\d+',r'\g<1>17',txt,count=1)
+          elif '[db]\n' in txt:
+              txt=txt.replace('[db]\n','[db]\nmajor_version = 17\n',1)
+          else:
+              raise SystemExit('No recognized Supabase db config; refusing restore.')
+          f.write_text(txt)
+          PY
+          if ! supabase db start > "$RUNNER_TEMP/mh-finance-local-db-start.log" 2>&1; then
+            echo '::error::Could not start disposable local Supabase DB. TEST untouched.'
+            exit 1
+          fi
+          mapfile -t dbids < <(docker ps --filter 'name=supabase_db_' --format '{{.ID}}')
+          if [[ ${#dbids[@]} -ne 1 ]]; then
+            echo '::error::Expected exactly one disposable local Postgres container.'
+            exit 1
+          fi
+          echo "LOCAL_RESTORE_DB_CONTAINER=${dbids[0]}" >> "$GITHUB_ENV"
+          echo '::notice::Disposable local PostgreSQL 17 prepared; no shared Supabase project was contacted.'
+
+      - name: Transactional roles, schema and data restore (local container only)
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/mh-finance-isolated-restore"
+          container="$LOCAL_RESTORE_DB_CONTAINER"
+          cd "$work"
+          # Use local loopback inside isolated Postgres Docker. This does not use any TEST DB connection.
+          if ! docker exec -e PGPASSWORD=postgres "$container" \
+            psql -h localhost -U postgres -d postgres -X -qAt -v ON_ERROR_STOP=1 -c 'SELECT 1' \
+              > /dev/null 2>&1; then
+            echo '::error::Disposable local PostgreSQL did not accept its own development credentials; no remote DB touched.'
+            exit 1
+          fi
+          # Read-only privilege boolean checks for the disposable local database.
+          for restore_role in postgres supabase_admin; do
+            probe=$(docker exec -e PGPASSWORD=postgres "$container" \
+              psql -h localhost -U postgres -d postgres -X -qAt -v ON_ERROR_STOP=1 \
+              -c "SELECT rolsuper::text || ',' || rolcreaterole::text FROM pg_roles WHERE rolname = '$restore_role'" 2>/dev/null || true)
+            if [[ "$probe" =~ ^(true|false|t|f),(true|false|t|f)$ ]]; then
+              echo "::notice::Local role ${restore_role} privilege flags: $probe"
+            else
+              echo "::notice::Local role ${restore_role} privilege flags unavailable."
+            fi
+          done
+          # Local-only privilege gate: Supabase-managed postgres role is not a superuser.
+          # Local supabase_admin is a verified superuser; do NOT change privileges in TEST.
+          # Restore unmodified roles.sql and preserve original SQL checksums.
+          if ! docker exec "$container" psql -X -qAt -v ON_ERROR_STOP=1 \
+              -U supabase_admin -d postgres \
+              -c "SELECT rolsuper::text FROM pg_roles WHERE rolname = current_user" \
+              > "$work/private-admin-probe.log" 2>&1; then
+            echo '::error::Disposable local Supabase admin connection unavailable; no restore attempted.'
+            exit 1
+          fi
+          if [[ "$(tr -d '[:space:]' < "$work/private-admin-probe.log")" != "true" ]]; then
+            echo '::error::Disposable local admin role is not verified superuser; stop.'
+            exit 1
+          fi
+          echo '::notice::Verified LOCAL Supabase admin has restore privileges, no TEST connection.'
+          # Local-only built-in Auth schema compatibility: verified against read-only
+          # TEST information_schema metadata; never change TEST or shared TEST.
+          if ! docker exec "$container" psql -U supabase_admin -d postgres -X -q -v ON_ERROR_STOP=1 \
+              -c "ALTER TABLE auth.custom_oauth_providers ADD COLUMN IF NOT EXISTS client_auth_method text NOT NULL DEFAULT 'client_secret', ADD COLUMN IF NOT EXISTS client_assertion_audience text" \
+              > "$work/private-local-auth-compat.log" 2>&1; then
+            echo '::error::Could not prepare missing Auth provider columns on disposable local DB.'
+            exit 1
+          fi
+          echo '::notice::Disposable Auth provider schema now includes the two source-compatible columns (metadata only).'
+          docker cp "$work/roles.sql" "$container:/tmp/mh-restore-roles.sql" >/dev/null
+          for file in schema.sql data.sql; do
+            docker cp "$work/$file" "$container:/tmp/mh-restore-$file" >/dev/null
+          done
+          if docker exec "$container" \
+            psql -U supabase_admin -d postgres -X -q -v ON_ERROR_STOP=1 -v VERBOSITY=sqlstate -1 \
+              -f /tmp/mh-restore-roles.sql -c 'SET session_replication_role = replica' \
+              -c 'SET ROLE postgres' -f /tmp/mh-restore-schema.sql -f /tmp/mh-restore-data.sql \
+              > "$work/private-restore.log" 2>&1; then
+            echo '::notice::All three SQL files restored transactionally to isolated local Postgres.'
+          else
+            echo '::error::Local SQL restore failed. Raw errors remain private.'
+            sqlstate=$(grep -Eom1 '(ERROR|FATAL):[[:space:]]*[A-Z0-9]{5}' "$work/private-restore.log" | grep -Eo '[A-Z0-9]{5}' | tail -1) || true
+            if [[ "$sqlstate" =~ ^[A-Z0-9]{5}$ ]]; then
+              echo "::notice::SQLSTATE (code only, no private values): $sqlstate"
+            fi
+            if grep -Fq 'mh-restore-roles.sql:' "$work/private-restore.log"; then
+              echo '::notice::Sanitized failure stage: roles'
+            elif grep -Fq 'mh-restore-schema.sql:' "$work/private-restore.log"; then
+              echo '::notice::Sanitized failure stage: schema'
+            elif grep -Fq 'mh-restore-data.sql:' "$work/private-restore.log"; then
+              echo '::notice::Sanitized failure stage: data'
+            else
+              echo '::notice::Sanitized failure stage: initial connection or command'
+            fi
+            if grep -Fq 'already exists' "$work/private-restore.log"; then
+              echo '::notice::Sanitized failure category: duplicate object'
+            elif grep -Fq 'does not exist' "$work/private-restore.log"; then
+              echo '::notice::Sanitized failure category: missing object'
+            elif grep -Fq 'permission denied' "$work/private-restore.log"; then
+              echo '::notice::Sanitized failure category: permissions'
+            elif grep -Fq 'must be member' "$work/private-restore.log"; then
+              echo '::notice::Sanitized failure category: role membership'
+            elif grep -Fq 'unrecognized configuration' "$work/private-restore.log"; then
+              echo '::notice::Sanitized failure category: server version setting'
+            else
+              echo '::notice::Sanitized failure category: other'
+            fi
+            # Secure metadata-only diagnosis. SQL rows/errors are private.
+            python3 - <<'PY'
+          from pathlib import Path
+          import os,re,subprocess
+          log=Path("private-restore.log").read_text(errors="replace")
+          for kind in ("roles","schema","data"):
+              match=re.search(r'psql:/tmp/mh-restore-'+kind+r'\.sql:(\d+):\s*(?:ERROR|FATAL):',log)
+              if not match:
+                  continue
+              index=int(match.group(1))
+              print(f'::notice::Sanitized first failing SQL file: {kind}, line {index}.')
+              sql=Path(kind+".sql").read_text(errors="replace").splitlines()
+              if kind=="roles":
+                  near=sql[max(0,index-24):min(index,len(sql))]
+                  first=next((z.strip() for z in reversed(near) if re.match(r'(?i)^(CREATE|ALTER|GRANT|REVOKE|COMMENT|SET|DO)\b',z.strip())),"")
+                  op=re.match(r'(?i)^([A-Z]+)',first)
+                  print('::notice::Sanitized role opcode: '+(op.group(1).upper() if op else "UNKNOWN"))
+              elif kind=="data":
+                  near=sql[max(0,index-120):min(index,len(sql))]
+                  stmt=next((z.strip() for z in reversed(near) if z.strip().startswith("COPY ")),"")
+                  cp=re.match(r'^COPY\s+"?([a-z_]+)"?\."?([a-z_]+)"?\s*\((.*?)\)\s+FROM\s+stdin;',stmt,re.I)
+                  if cp:
+                      schema,table,header=cp.groups()
+                      names=[x.strip(' "') for x in header.split(',')]
+                      if schema in ("auth","storage","public") and re.fullmatch(r'[a-z_]+',table) and all(re.fullmatch(r'[a-z_]+',col) for col in names):
+                          cmd=["docker","exec","-e","PGPASSWORD=postgres",os.environ["LOCAL_RESTORE_DB_CONTAINER"],"psql","-h","localhost","-U","postgres","-d","postgres","-X","-qAt","-v","ON_ERROR_STOP=1","-c","SELECT column_name FROM information_schema.columns WHERE table_schema='"+schema+"' AND table_name='"+table+"'"]
+                          out=subprocess.run(cmd,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True,check=False)
+                          known=set(out.stdout.splitlines()) if out.returncode==0 else set()
+                          missing=[n for n in names if n not in known]
+                          print(f'::notice::Missing column metadata for {schema}.{table}: '+(", ".join(missing[:12]) if missing else "none detected"))
+                          print(f'::notice::Missing column count: {len(missing)} (no row values disclosed).')
+                      else:
+                          print("::notice::COPY header could not be safely parsed.")
+                  else:
+                      print("::notice::No COPY header found around failing data statement.")
+              break
+          PY
+            exit 1
+          fi
+
+      - name: Verify isolated restore against encrypted current TEST baseline
+        shell: bash
+        run: |
+          set -euo pipefail
+          container="$LOCAL_RESTORE_DB_CONTAINER"
+          # Read the current fingerprint from the verified encrypted archive.
+          expected=$(cat "$RUNNER_TEMP/mh-finance-isolated-restore/baseline.txt")
+          test -n "$expected"
+          cat > "$RUNNER_TEMP/mh-finance-isolated-restore/fingerprint-restore.sql" <<'SQL'
+          SELECT
+          (SELECT count(*) FROM public.finance_activities),
+          (SELECT encode(sha256(convert_to(coalesce(jsonb_agg(to_jsonb(r) ORDER BY to_jsonb(r)::text),'[]'::jsonb)::text,'UTF8')),'hex') FROM public.finance_activities r),
+          (SELECT count(*) FROM public.finance_activity_links),
+          (SELECT encode(sha256(convert_to(coalesce(jsonb_agg(to_jsonb(r) ORDER BY to_jsonb(r)::text),'[]'::jsonb)::text,'UTF8')),'hex') FROM public.finance_activity_links r),
+          (SELECT count(*) FROM public.finance_activity_split_entries),
+          (SELECT encode(sha256(convert_to(coalesce(jsonb_agg(to_jsonb(r) ORDER BY to_jsonb(r)::text),'[]'::jsonb)::text,'UTF8')),'hex') FROM public.finance_activity_split_entries r),
+          (SELECT count(*) FROM public.finance_claim_repayments),
+          (SELECT encode(sha256(convert_to(coalesce(jsonb_agg(to_jsonb(r) ORDER BY to_jsonb(r)::text),'[]'::jsonb)::text,'UTF8')),'hex') FROM public.finance_claim_repayments r),
+          (SELECT count(*) FROM public.finance_claims),
+          (SELECT encode(sha256(convert_to(coalesce(jsonb_agg(to_jsonb(r) ORDER BY to_jsonb(r)::text),'[]'::jsonb)::text,'UTF8')),'hex') FROM public.finance_claims r),
+          (SELECT count(*) FROM public.finance_import_items),
+          (SELECT encode(sha256(convert_to(coalesce(jsonb_agg(to_jsonb(r) ORDER BY to_jsonb(r)::text),'[]'::jsonb)::text,'UTF8')),'hex') FROM public.finance_import_items r),
+          (SELECT count(*) FROM public.finance_v3_activity_operations),
+          (SELECT encode(sha256(convert_to(coalesce(jsonb_agg(to_jsonb(r) ORDER BY to_jsonb(r)::text),'[]'::jsonb)::text,'UTF8')),'hex') FROM public.finance_v3_activity_operations r),
+          (SELECT count(*) FROM public.finance_v3_contacts),
+          (SELECT encode(sha256(convert_to(coalesce(jsonb_agg(to_jsonb(r) ORDER BY to_jsonb(r)::text),'[]'::jsonb)::text,'UTF8')),'hex') FROM public.finance_v3_contacts r),
+          (SELECT count(*) FROM public.finance_v3_debt_events),
+          (SELECT encode(sha256(convert_to(coalesce(jsonb_agg(to_jsonb(r) ORDER BY to_jsonb(r)::text),'[]'::jsonb)::text,'UTF8')),'hex') FROM public.finance_v3_debt_events r),
+          (SELECT count(*) FROM public.finance_v3_debt_state_events),
+          (SELECT encode(sha256(convert_to(coalesce(jsonb_agg(to_jsonb(r) ORDER BY to_jsonb(r)::text),'[]'::jsonb)::text,'UTF8')),'hex') FROM public.finance_v3_debt_state_events r),
+          (SELECT count(*) FROM public.finance_v3_fx_confirmations),
+          (SELECT encode(sha256(convert_to(coalesce(jsonb_agg(to_jsonb(r) ORDER BY to_jsonb(r)::text),'[]'::jsonb)::text,'UTF8')),'hex') FROM public.finance_v3_fx_confirmations r),
+          (SELECT count(*) FROM public.finance_v3_legacy_operations),
+          (SELECT encode(sha256(convert_to(coalesce(jsonb_agg(to_jsonb(r) ORDER BY to_jsonb(r)::text),'[]'::jsonb)::text,'UTF8')),'hex') FROM public.finance_v3_legacy_operations r),
+          (SELECT count(*) FROM public.finance_v3_receipts),
+          (SELECT encode(sha256(convert_to(coalesce(jsonb_agg(to_jsonb(r) ORDER BY to_jsonb(r)::text),'[]'::jsonb)::text,'UTF8')),'hex') FROM public.finance_v3_receipts r),
+          (SELECT count(*) FROM public.finance_v3_refunds),
+          (SELECT encode(sha256(convert_to(coalesce(jsonb_agg(to_jsonb(r) ORDER BY to_jsonb(r)::text),'[]'::jsonb)::text,'UTF8')),'hex') FROM public.finance_v3_refunds r),
+          (SELECT count(*) FROM public.finance_v3_settings_operations),
+          (SELECT encode(sha256(convert_to(coalesce(jsonb_agg(to_jsonb(r) ORDER BY to_jsonb(r)::text),'[]'::jsonb)::text,'UTF8')),'hex') FROM public.finance_v3_settings_operations r),
+          (SELECT count(*) FROM public.finance_v3_split_changes),
+          (SELECT encode(sha256(convert_to(coalesce(jsonb_agg(to_jsonb(r) ORDER BY to_jsonb(r)::text),'[]'::jsonb)::text,'UTF8')),'hex') FROM public.finance_v3_split_changes r),
+          (SELECT count(*) FROM public.finance_v3_split_moves),
+          (SELECT encode(sha256(convert_to(coalesce(jsonb_agg(to_jsonb(r) ORDER BY to_jsonb(r)::text),'[]'::jsonb)::text,'UTF8')),'hex') FROM public.finance_v3_split_moves r),
+          (SELECT count(*) FROM public.finance_v3_splits),
+          (SELECT encode(sha256(convert_to(coalesce(jsonb_agg(to_jsonb(r) ORDER BY to_jsonb(r)::text),'[]'::jsonb)::text,'UTF8')),'hex') FROM public.finance_v3_splits r),
+          (SELECT count(*) FROM public.finance_v3_wallet_events),
+          (SELECT encode(sha256(convert_to(coalesce(jsonb_agg(to_jsonb(r) ORDER BY to_jsonb(r)::text),'[]'::jsonb)::text,'UTF8')),'hex') FROM public.finance_v3_wallet_events r),
+          (SELECT count(*) FROM public.monthly_budgets),
+          (SELECT encode(sha256(convert_to(coalesce(jsonb_agg(to_jsonb(r) ORDER BY to_jsonb(r)::text),'[]'::jsonb)::text,'UTF8')),'hex') FROM public.monthly_budgets r),
+          (SELECT count(*) FROM public.records),
+          (SELECT encode(sha256(convert_to(coalesce(jsonb_agg(to_jsonb(r) ORDER BY to_jsonb(r)::text),'[]'::jsonb)::text,'UTF8')),'hex') FROM public.records r),
+          (SELECT count(*) FROM public.transfers),
+          (SELECT encode(sha256(convert_to(coalesce(jsonb_agg(to_jsonb(r) ORDER BY to_jsonb(r)::text),'[]'::jsonb)::text,'UTF8')),'hex') FROM public.transfers r),
+          (SELECT count(*) FROM public.user_settings),
+          (SELECT encode(sha256(convert_to(coalesce(jsonb_agg(to_jsonb(r) ORDER BY to_jsonb(r)::text),'[]'::jsonb)::text,'UTF8')),'hex') FROM public.user_settings r),
+          (SELECT count(*) FROM auth.users),
+          (SELECT encode(sha256(convert_to(coalesce(jsonb_agg(jsonb_build_array(u.id,u.created_at) ORDER BY u.id),'[]'::jsonb)::text,'UTF8')),'hex') FROM auth.users u),
+          (SELECT encode(sha256(convert_to(coalesce(jsonb_agg(c.relname ORDER BY c.relname),'[]'::jsonb)::text,'UTF8')),'hex') FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relkind IN ('r','p')),
+          (SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relkind IN ('r','p') AND c.relrowsecurity),
+          (SELECT count(*) FROM pg_policies WHERE schemaname='public'),
+          (SELECT encode(sha256(convert_to(coalesce(jsonb_agg(to_jsonb(p) ORDER BY p.tablename,p.policyname),'[]'::jsonb)::text,'UTF8')),'hex') FROM pg_policies p WHERE schemaname='public');
+          SQL
+          docker cp "$RUNNER_TEMP/mh-finance-isolated-restore/fingerprint-restore.sql" "$container:/tmp/mh-fingerprint-restore.sql"
+          if ! actual=$(docker exec "$container" psql -X -qAt -v ON_ERROR_STOP=1 -U postgres -d postgres -c "SET TIME ZONE 'UTC'" -f /tmp/mh-fingerprint-restore.sql 2>/dev/null); then
+            echo '::error::Restore fingerprint query failed; no remote writes.'
+            exit 1
+          fi
+          if [[ "$actual" != "$expected" ]]; then
+            echo '::error::Restored backup does not match the current baseline; do not release.'
+            exit 1
+          fi
+          for table in finance_activities finance_activity_links finance_activity_split_entries finance_claim_repayments finance_claims finance_import_items finance_v3_activity_operations finance_v3_contacts finance_v3_debt_events finance_v3_debt_state_events finance_v3_fx_confirmations finance_v3_legacy_operations finance_v3_receipts finance_v3_refunds finance_v3_settings_operations finance_v3_split_changes finance_v3_split_moves finance_v3_splits finance_v3_wallet_events monthly_budgets records transfers user_settings; do
+            # Some private-protocol tables deliberately deny SELECT altogether.
+            # That is safe; every granted table must return zero without an owner.
+            granted=$(docker exec "$container" psql -X -qAt -v ON_ERROR_STOP=1 -U postgres -d postgres -c "SELECT has_table_privilege('authenticated','public.$table','SELECT')" 2>/dev/null)
+            if [[ "$granted" == "t" ]]; then
+              no_owner=$(docker exec "$container" psql -X -qAt -v ON_ERROR_STOP=1 -U postgres -d postgres -c "SET ROLE authenticated; SELECT count(*) FROM public.$table;" 2>/dev/null | tail -1)
+              [[ "$no_owner" == "0" ]] || { echo '::error::Restored no-owner RLS check failed.'; exit 1; }
+            elif [[ "$granted" != "f" ]]; then
+              echo '::error::Unknown restored SELECT privilege state.'
+              exit 1
+            fi
+          done
+          echo '::notice::All 23 public tables, full SHA-256 content fingerprints, original account identity fingerprint, RLS/policy fingerprints and no-owner access checks match the encrypted TEST baseline.'
+          echo '::notice::External Auth/email settings, storage objects and live sessions are not covered by this database verification.'
+
+      - name: Cleanup disposable unencrypted data
+        if: always()
+        shell: bash
+        run: |
+          rm -rf "$RUNNER_TEMP/mh-finance-isolated-restore" "$RUNNER_TEMP/mh-finance-restore-input"
+          if [[ -n "${LOCAL_RESTORE_DB_CONTAINER:-}" ]]; then
+            docker rm -f "$LOCAL_RESTORE_DB_CONTAINER" >/dev/null 2>&1 || true
+          fi
+          echo '::notice::Temporary plaintext and local container cleanup attempted; no restored database artifact uploaded.'
+
