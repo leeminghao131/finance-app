@@ -171,15 +171,7 @@ jobs:
         run: |
           set -euo pipefail
           source="$GITHUB_WORKSPACE/docs/database/REVIEW_ONLY_pr104_protocol_cutover_20261209.sql"
-          test "$(grep -c '^ROLLBACK;
-        if: always()
-        run: |
-          if [[ -n "$FAKE_ONLY_CONTAINER" ]]; then
-            docker rm -f "$FAKE_ONLY_CONTAINER" >/dev/null 2>&1 || true
-          fi
-          rm -rf "$RUNNER_TEMP/finance-fake-db"
-          echo '::notice::Disposable database removed; original Production remains unchanged.'
- "$source")" -eq 1
+          test "$(grep -c '^ROLLBACK;$' "$source")" -eq 1
           sed '/^ROLLBACK;$/d' "$source" > "$RUNNER_TEMP/pr104-protocol-rollback.sql"
           cat "$GITHUB_WORKSPACE/tests/fixtures/pr104_protocol_hook_fake.sql" >> "$RUNNER_TEMP/pr104-protocol-rollback.sql"
           printf '\nROLLBACK;\n' >> "$RUNNER_TEMP/pr104-protocol-rollback.sql"
