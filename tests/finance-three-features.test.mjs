@@ -97,7 +97,7 @@ test("four requested UI changes are placed correctly and never overwrite ledger 
  assert.match(quick,/overflow-x-auto/);
  assert.ok(!quick.includes("FinanceOverlay"),"Quick Add remains inline");
  assert.ok(!app.includes("quickNotesOpen"),"no popup state");
- assert.match(app,/<FinanceQuickNotes records=\{isTestEnvironment\?personalRecords:records\} type=\{form.type\} category=\{form.category\}/);
+ assert.match(app,/<FinanceQuickNotes records=\{isActivityProtocolEnvironment\?personalRecords:records\} type=\{form.type\} category=\{form.category\}/);
  assert.match(app,/calculateSavingsAvailable\(totalBalance, savingsBudgetCategories, currentMonthExpenses\)/);
  assert.match(app,/monthRows.find\(row => row.month === savingsBudgetMonth\)/);
  assert.match(goalUI,/savingsGoalProgress\(g,autoContext\)/);

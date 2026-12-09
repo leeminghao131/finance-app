@@ -103,7 +103,7 @@ export async function currentActiveActivity(client,userId,activityId){
 }
 
 export async function setFinanceActivityDeletedTest(client,userId,activity,remove){
- if(!isFinanceActivityProtocolClient(client)||!validId(userId)||activity?.userId!==userId||typeof remove!=="boolean"||Boolean(activity.deletedAt)===remove)throw Error("Invalid Activity trash request");
+ if(!isFinanceActivityProtocolClient(client)||!validId(userId)||activity?.userId!==userId||typeof remove!=="boolean"||Boolean(activity.deletedAt)===remove)throw Error("Invalid Activity trash request: TEST or verified production release required");
  let token=null;
  if(isProductionActivityClient(client)){
   const session=await client.auth.getSession();token=session.data?.session?.access_token;

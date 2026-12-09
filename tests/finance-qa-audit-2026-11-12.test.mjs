@@ -23,7 +23,7 @@ test("QA: network-rejected add-record keeps draft and warns result is uncertain"
     form:{type:"expense",amount:"123.45",category:"Food",method:"BANK",note:"unconfirmed",date:"2026-11-12"},
     recordCreationPendingRef:ref,
     activities:[],activeActivity:()=>null,
-    isTestEnvironment:false,atomicExpenseEnabled:false,
+    isTestEnvironment:false,isProductionEnvironment:false,isActivityProtocolEnvironment:false,atomicExpenseEnabled:false,
     getRecordRequestId:async()=> "10000000-0000-4000-8000-000000000001",
     confirmRecordRequest:()=>{},
     sessionStorage:{},crypto:{},

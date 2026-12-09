@@ -60,7 +60,7 @@ test("P1 all six cross-table revision checks plus settings/budgets fail closed o
 test("P1 cloud snapshot only applies a complete cross-table revision-verified result",()=>{
   const cloud=src("financeCloudService.js");
   const check=src("financeSnapshotConsistency.js");
-  assert.match(cloud,/verifyFinanceSnapshotRevisions\(client,userId/);
+  assert.match(cloud,/verifyFinanceSnapshotRevisions\(reads,userId/);
   assert.match(cloud,/error\.financeSnapshotDrift=true/);
   assert.match(cloud,/for\(let attempt=0;attempt<2;attempt\+\+\)/);
   assert.match(cloud,/Totals are withheld/);

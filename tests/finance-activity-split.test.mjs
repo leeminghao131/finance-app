@@ -478,7 +478,7 @@ test("B07/B10: capability probe distinguishes old server, temporary failure, and
  response={error:{code:"503",message:"temporary failure"}};assert.equal(await probeActivitySplitSafetyCapability(client,owner),"unknown");
  response={data:true,error:null};assert.equal(await probeActivitySplitSafetyCapability(client,owner),"ready");
  const app=readFileSync(new URL("../src/App.jsx",import.meta.url),"utf8");
- assert.match(app,/protocol==="unknown"\|\|splitSafetyEnabled&&protocol!=="ready"/);
+ assert.match(app,/protocol==="unknown"\|\|\(isProductionEnvironment\|\|splitSafetyEnabled\)&&protocol!=="ready"/);
  assert.match(app,/window.addEventListener\("online",refresh\)/);
 });
 

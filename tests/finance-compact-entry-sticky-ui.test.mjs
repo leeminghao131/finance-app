@@ -61,7 +61,7 @@ test("Category dropdown stays clean and custom options and note suggestions rema
   assert.doesNotMatch(css, /mh-entry-category-chips/);
   assert.match(app, /value=\{form\.category\}/);
   assert.match(app, /setForm\(\(previous\) => \(\{ \.\.\.previous, category: value \}\)\)/);
-  assert.match(app, /<FinanceQuickNotes records=\{isTestEnvironment\?personalRecords:records\} type=\{form\.type\} category=\{form\.category\}/);
+  assert.match(app, /<FinanceQuickNotes records=\{isActivityProtocolEnvironment\?personalRecords:records\} type=\{form\.type\} category=\{form\.category\}/);
   assert.match(app, /<option value=\{ADD_CATEGORY_VALUE\}>/);
   assert.match(app, /<option value=\{DELETE_CATEGORY_VALUE\}>/);
   assert.match(app, /<option value=\{ADD_METHOD_VALUE\}>/);
