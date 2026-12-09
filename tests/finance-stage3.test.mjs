@@ -129,7 +129,7 @@ test("Stage3 finance read completeness and UI badges without changing protected 
  const cloud=source("financeCloudService.js"),app=source("App.jsx");
  const dock=source("FinanceInsightsDock.jsx"),mobile=source("FinanceMobileRecords.jsx");
  const advanced=source("FinanceAdvancedResults.jsx");
- assert.ok(cloud.includes('loadEveryOwnedRow(client,"finance_activities"'));
+ assert.ok(cloud.includes('loadEveryOwnedRow(reads,"finance_activities"'));
  assert.ok(cloud.includes('loadEveryOwnedRow(reads,"finance_activity_links"'));
  assert.ok(cloud.includes("validateActivityLinks(linkRows,activities"));
  assert.ok(app.includes("const pendingActivity=form.type==="));
