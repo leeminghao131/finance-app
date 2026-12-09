@@ -1,6 +1,6 @@
 // TEST-only atomic ordinary Expense + Activity association. No legacy writer
 // changes; the persistent marker contains UUIDs, version, and opaque hashes.
-import {FINANCE_TEST_PROJECT_URL} from "./financeSupabaseTarget.js";
+import {isFinanceActivityProtocolClient,requireProductionActivityRelease} from "./financeActivityReleaseTarget.js";
 import {getRecordRequestId,assertRecoveredRecordMatchesPayload} from "./financeSaveIdempotency.js";
 import {normalizeActivityLink} from "./financeActivity.js";
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -32,11 +32,12 @@ export function confirmAtomicActivityExpense(owner,id,storage){
  if(readAtomicActivityExpense(owner,storage)?.request.requestId===id)storage.removeItem(key(owner));
 }
 async function ownerToken(client,owner){
- if(client?.supabaseUrl!==FINANCE_TEST_PROJECT_URL||!uuid.test(owner))throw Error("Atomic Activity Expense is TEST only");
+ if(!isFinanceActivityProtocolClient(client)||!uuid.test(owner))throw Error("Atomic Activity Expense is TEST only unless the production release target is verified");
  const s=await client.auth.getSession(),token=s.data?.session?.access_token;
  if(s.error||s.data?.session?.user?.id!==owner||!token)throw Error("Unverified TEST login");
  const u=await client.auth.getUser(token);
  if(u.error||u.data?.user?.id!==owner)throw Error("Account changed");
+ await requireProductionActivityRelease(client,owner,token);
  return token;
 }
 async function rpc(client,owner,name,args){

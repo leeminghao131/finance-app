@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import FinanceCosmicLoadingScreen from "./FinanceCosmicLoadingScreen.jsx";
-import { supabase, hasSupabaseEnv, isTestEnvironment } from "./supabaseClient";
+import { supabase, hasSupabaseEnv, isTestEnvironment, isProductionEnvironment, isActivityProtocolEnvironment } from "./supabaseClient";
 import { parseEditedAmount } from "./financeData";
 import { localDateMY, localMonthMY, localYearMY, shiftCalendarDay, calendarDaysRange, previousCalendarDays, calendarMonthDays, requireCalendarDate } from "./financeCalendar";
 import { normalizeBudgetsInput } from "./financeInsights.js";
@@ -808,14 +808,14 @@ function FinanceVisualizerAppContent() {
   const [splitBusy,setSplitBusy]=useState(false);
   const [splitSafetyOwner,setSplitSafetyOwner]=useState(null);
   const [atomicExpenseOwner,setAtomicExpenseOwner]=useState(null);
-  const atomicExpenseEnabled=isTestEnvironment&&!!user?.id&&atomicExpenseOwner===user.id;
-  const splitSafetyEnabled=isTestEnvironment&&!!user?.id&&splitSafetyOwner===user.id;
+  const atomicExpenseEnabled=isActivityProtocolEnvironment&&!!user?.id&&atomicExpenseOwner===user.id;
+  const splitSafetyEnabled=isActivityProtocolEnvironment&&!!user?.id&&splitSafetyOwner===user.id;
   // Refresh on reconnect/focus as well as login. A transient probe failure
   // cannot revoke an already observed capability and silently downgrade writes.
   useEffect(()=>{
     const owner=user?.id;let active=true,sequence=0;
     setAtomicExpenseOwner(null);setSplitSafetyOwner(null);
-    if(!isTestEnvironment||!owner||!supabase)return;
+    if(!isActivityProtocolEnvironment||!owner||!supabase)return;
     const refresh=async()=>{const n=++sequence;const [atomic,split]=await Promise.all([probeAtomicActivityExpenseCapability(supabase,owner),probeActivitySplitSafetyCapability(supabase,owner)]);
       if(!active||n!==sequence||liveUserIdRef.current!==owner)return;
       if(atomic==="ready")setAtomicExpenseOwner(owner);
@@ -825,7 +825,7 @@ function FinanceVisualizerAppContent() {
     void refresh();window.addEventListener("online",refresh);window.addEventListener("focus",refresh);document.addEventListener("visibilitychange",visible);
     const timer=window.setInterval(visible,60000);
     return()=>{active=false;window.clearInterval(timer);window.removeEventListener("online",refresh);window.removeEventListener("focus",refresh);document.removeEventListener("visibilitychange",visible);};
-  },[isTestEnvironment,user?.id]);
+  },[isActivityProtocolEnvironment,user?.id]);
   const splitPendingRef=useRef(false);
   const [claims,setClaims]=useState([]);
   const [claimRepayments,setClaimRepayments]=useState([]);
@@ -1058,7 +1058,7 @@ function FinanceVisualizerAppContent() {
       clearTimeout(reloadDebounceRef.current);
       const refreshWhenIdle=()=>{
         if(liveUserIdRef.current!==accountId)return;
-        if(isTestEnvironment&&activeCloudReadRef.current!==null){reloadDebounceRef.current=setTimeout(refreshWhenIdle,350);return;}
+        if(isActivityProtocolEnvironment&&activeCloudReadRef.current!==null){reloadDebounceRef.current=setTimeout(refreshWhenIdle,350);return;}
         loadCloudData({ background: true });
       };
       reloadDebounceRef.current=setTimeout(refreshWhenIdle,350);
@@ -1069,7 +1069,7 @@ function FinanceVisualizerAppContent() {
         event: "*", schema: "public", table, filter: "user_id=eq." + accountId,
       }, scheduleRefresh);
     }
-    if(isTestEnvironment)channel.on("postgres_changes",{event:"*",schema:"public",table:"finance_activity_split_entries",filter:"user_id=eq."+accountId},scheduleRefresh);
+    if(isActivityProtocolEnvironment)channel.on("postgres_changes",{event:"*",schema:"public",table:"finance_activity_split_entries",filter:"user_id=eq."+accountId},scheduleRefresh);
     channel.subscribe((status) => {
       if (status === "SUBSCRIBED") scheduleRefresh();
       if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
@@ -1159,7 +1159,7 @@ useEffect(() => {
       const snapshot=await loadSnapshotAfterWriteStability(
         ()=>fetchFinanceSnapshot(supabase,accountId,(loaded,total,table)=>{
           if(isCurrent())setSyncProgress(table+": "+loaded+" / "+total);
-        },{atomicTest:isTestEnvironment}),
+        },{atomicTest:isActivityProtocolEnvironment}),
         ()=>ledgerMutationEpochRef.current,isCurrent
       );
       if(!snapshot||!isCurrent())return;
@@ -1195,7 +1195,7 @@ useEffect(() => {
       setSyncProgress("");setInitialDataReady(true);setDataLoading(false);
       // Apply the entire verified snapshot synchronously. Receipt hashing is
       // post-commit and cannot delay or overwrite the verified ledger.
-      if(isTestEnvironment&&!splitPendingRef.current){try{
+      if(isActivityProtocolEnvironment&&!splitPendingRef.current){try{
         // Read only here: marker migration/release belongs inside the write lock.
         const pendingSplit=readPendingActivitySplit(accountId,localStorage)??readPendingActivitySplit(accountId,sessionStorage);
         const entry=pendingSplit&&snapshot.splitEntries?.find(x=>x.id===pendingSplit.id);
@@ -1287,13 +1287,13 @@ useEffect(() => {
     try{
       const created=await createFinanceActivity(supabase,owner,draft,today());
       if(liveUserIdRef.current!==owner)throw Error("Account changed.");
-      if(isTestEnvironment)markLedgerWriteConfirmed();
+      if(isActivityProtocolEnvironment)markLedgerWriteConfirmed();
       setActivities(rows=>rows.some(a=>a.id===created.id)?rows:[created,...rows]);return created;
     }catch(e){if(liveUserIdRef.current===owner)await loadCloudData({background:true});throw e;}
     finally{activityPendingRef.current=false;}
   }
   async function trashActivity(activity,remove){
-    if(!isTestEnvironment||!activityReady()||activityPendingRef.current||splitPendingRef.current||recordCreationPendingRef.current)throw Error("Wait for verified TEST data before changing Activity");
+    if(!isActivityProtocolEnvironment||!activityReady()||activityPendingRef.current||splitPendingRef.current||recordCreationPendingRef.current)throw Error("Wait for verified Activity data before changing Activity");
     activityPendingRef.current=true;const owner=user.id;
     try{
       const saved=await setFinanceActivityDeletedTest(supabase,owner,activity,remove);
@@ -1313,7 +1313,7 @@ useEffect(() => {
     try{
       const saved=await updateFinanceActivity(supabase,owner,activity,changes);
       if(liveUserIdRef.current!==owner)throw Error("Account changed.");
-      if(isTestEnvironment)markLedgerWriteConfirmed();
+      if(isActivityProtocolEnvironment)markLedgerWriteConfirmed();
       setActivities(rows=>rows.map(a=>a.id===saved.id?saved:a));return saved;
     }catch(e){if(liveUserIdRef.current===owner)await loadCloudData({background:true});throw e;}
     finally{activityPendingRef.current=false;}
@@ -1327,7 +1327,7 @@ useEffect(() => {
     try{
       const saved=await linkFinanceExpense(supabase,owner,key,activityId);
       if(liveUserIdRef.current!==owner)throw Error("Account changed.");
-      if(isTestEnvironment)markLedgerWriteConfirmed();
+      if(isActivityProtocolEnvironment)markLedgerWriteConfirmed();
       setActivityLinks(rows=>[...rows.filter(r=>r.recordId!==key),saved]);return saved;
     }catch(e){if(liveUserIdRef.current===owner)await loadCloudData({background:true});throw e;}
     finally{activityLinkPendingRef.current.delete(key);}
@@ -1338,7 +1338,7 @@ useEffect(() => {
     try{
       const saved=await unlinkFinanceExpense(supabase,owner,link);
       if(liveUserIdRef.current!==owner)throw Error("Account changed.");
-      if(isTestEnvironment)markLedgerWriteConfirmed();
+      if(isActivityProtocolEnvironment)markLedgerWriteConfirmed();
       setActivityLinks(rows=>rows.map(r=>r.id===saved.id?saved:r));return saved;
     }catch(e){if(liveUserIdRef.current===owner)await loadCloudData({background:true});throw e;}
     finally{activityLinkPendingRef.current.delete(link.recordId);}
@@ -1438,7 +1438,7 @@ useEffect(() => {
         if(liveUserIdRef.current!==accountId)throw Error("Account changed during reconciliation.");
         // Full count-verified read, including soft-deleted rows, before each INSERT.
         // Compare all accounts with the ledger expected after our preceding steps.
-        const latest=await fetchFinanceSnapshot(supabase,accountId,undefined,{atomicTest:isTestEnvironment});
+        const latest=await fetchFinanceSnapshot(supabase,accountId,undefined,{atomicTest:isActivityProtocolEnvironment});
         // Compare the SAME as-of-date cash ledger used by Dashboard preview.
         // Future-dated records/transfers exist in cloud history but are not yet cash.
         const remote=withActivitySplitMethodBalances(withClaimMethodBalances(calculateMethodBalances(
@@ -1833,7 +1833,7 @@ const incomeMethodOptions = useMemo(
 const categoryOptionsFor = (type) => (type === "expense" ? expenseCategoryOptions : incomeCategoryOptions);
 const methodOptionsFor = () => expenseMethodOptions;
   const splitActivity=activeActivity(activities);
-  const splitMode=Boolean(isTestEnvironment&&splitForActivity);
+  const splitMode=Boolean(isActivityProtocolEnvironment&&splitForActivity);
   const splitActivityChanged=splitMode&&(splitActivity?.id!==splitForActivity||form.type!=="expense");
   useEffect(()=>{if(splitForActivity){setForm(p=>({...p,amount:"",note:""}));setFxForeignAmount("");}setSplitForActivity(null);setSplitDraft(newActivitySplitDraft());},[user?.id]);
   const effectiveSplits=useMemo(()=>effectiveActivitySplitEntries(splitEntries),[splitEntries]);
@@ -1848,7 +1848,7 @@ const methodOptionsFor = () => expenseMethodOptions;
   const selectableActivities=useMemo(()=>visibleActivities(activities),[activities]);
   const scopedActivity=filterMode==="activity"?(selectableActivities.find(a=>a.id===activityFilterId)||null):null;
   const activityView=filterMode==="activity";
-  useEffect(()=>{if(isTestEnvironment&&activityView&&activityFilterId&&!scopedActivity){setActivityFilterId("");setFilterMode("month");}},[isTestEnvironment,activityView,activityFilterId,scopedActivity?.id]);
+  useEffect(()=>{if(isActivityProtocolEnvironment&&activityView&&activityFilterId&&!scopedActivity){setActivityFilterId("");setFilterMode("month");}},[isActivityProtocolEnvironment,activityView,activityFilterId,scopedActivity?.id]);
   const activityScope=useMemo(()=>activityView?activityAnalysisScope(scopedActivity?.id??"",records,activityLinks,activeSplits,localToday):null,[activityView,scopedActivity?.id,records,activityLinks,activeSplits,localToday]);
   // The time period is the immutable baseline for real period net movement.
   // Category and text search are read-only analysis filters, not account balances.
@@ -2134,7 +2134,7 @@ async function saveSplitCommand(kind,payload){
     return withActivitySplitRequestLock(owner,navigator.locks,()=>saveSplitCommandLocked(owner,kind,payload));
   }
 async function saveSplitCommandLocked(owner,kind,payload){
-    if(!isTestEnvironment||!activityReady()||splitPendingRef.current||recordCreationPendingRef.current||reconciliationPendingRef.current)throw Error("Wait for verified TEST data before saving");
+    if(!isActivityProtocolEnvironment||!activityReady()||splitPendingRef.current||recordCreationPendingRef.current||reconciliationPendingRef.current)throw Error("Wait for verified Activity data before saving");
     splitPendingRef.current=true;setSplitBusy(true);
     let id,storage;
     try{
@@ -2151,7 +2151,7 @@ async function saveSplitCommandLocked(owner,kind,payload){
         throw Error("A prior split request is unconfirmed. Retry its exact draft or resolve it first.");
       }
       const protocol=await probeActivitySplitSafetyCapability(supabase,owner);
-      if(liveUserIdRef.current!==owner||protocol==="unknown"||splitSafetyEnabled&&protocol!=="ready")throw Error("Split server capability not verified. Reconnect and retry; nothing saved.");
+      if(liveUserIdRef.current!==owner||protocol==="unknown"||(isProductionEnvironment||splitSafetyEnabled)&&protocol!=="ready")throw Error("Split server capability not verified. Reconnect and retry; nothing saved.");
       if(protocol==="ready")setSplitSafetyOwner(owner);
       // Check current cloud entries, not just the cached screen. This is a
       // warning, not an atomic cross-device uniqueness constraint.
@@ -2255,18 +2255,18 @@ async function addRecord(e) {
     const payload={...toRecordPayload({...form,amount,note:form.note.trim()},user.id),...(fxMeta||{})};
     // Existing ordinary pending requests keep the legacy recovery route. New
     // TEST Activity expenses freeze the original association in a separate marker.
-    const atomicPending=isTestEnvironment?readAtomicActivityExpense(user.id,localStorage):null;
+    const atomicPending=isActivityProtocolEnvironment?readAtomicActivityExpense(user.id,localStorage):null;
     let atomicProtocol="legacy";
-    if(isTestEnvironment&&(atomicPending||pendingActivity)&&!sessionStorage.getItem("mh-finance-pending-record-v1:"+user.id)){
+    if(isActivityProtocolEnvironment&&(atomicPending||pendingActivity)&&!sessionStorage.getItem("mh-finance-pending-record-v1:"+user.id)){
       atomicProtocol=await probeAtomicActivityExpenseCapability(supabase,user.id);
       if(liveUserIdRef.current!==user.id)return;
-      if(atomicProtocol==="unknown"||atomicExpenseEnabled&&atomicProtocol!=="ready"||atomicPending&&atomicProtocol!=="ready")throw Error("Activity Expense server capability not verified. Reconnect and retry; nothing saved.");
+      if(atomicProtocol==="unknown"||(isProductionEnvironment||atomicExpenseEnabled||atomicPending)&&atomicProtocol!=="ready")throw Error("Activity Expense server capability not verified. Reconnect and retry; nothing saved.");
       if(atomicProtocol==="ready")setAtomicExpenseOwner(user.id);
     }
     const useAtomic=Boolean(atomicPending||atomicProtocol==="ready"&&pendingActivity&&!sessionStorage.getItem("mh-finance-pending-record-v1:"+user.id));
     let atomicResult=null;
     if(useAtomic){
-      if(atomicProtocol!=="ready"||!activityReady())throw Error("Wait for verified TEST Activity Expense support; prior request remains protected");
+      if(atomicProtocol!=="ready"||!activityReady())throw Error("Wait for verified Activity Expense support; prior request remains protected");
       atomicResult=await withActivitySplitRequestLock(user.id,navigator.locks,async()=>{
         if(liveUserIdRef.current!==user.id)throw Error("Account changed");
         const marker=await prepareAtomicActivityExpense(user.id,payload,pendingActivity,localStorage,crypto);
@@ -2315,7 +2315,7 @@ async function addRecord(e) {
         if(stillActive&&liveUserIdRef.current===user.id){
           const linked=await linkFinanceExpense(supabase,user.id,String(insertedRecord.id),pendingActivity.id);
           if(liveUserIdRef.current===user.id){
-            if(isTestEnvironment)markLedgerWriteConfirmed();
+            if(isActivityProtocolEnvironment)markLedgerWriteConfirmed();
             setActivityLinks(rows=>[...rows.filter(r=>r.recordId!==linked.recordId),linked]);
           }
         }else if(liveUserIdRef.current===user.id){
@@ -2788,7 +2788,7 @@ async function addRecord(e) {
     return <AuthScreen />;
   }
   const suspendVerifiedDashboard=!initialDataReady||verifiedDataOwnerId!==user?.id;
-  if ((!initialDataReady || verifiedDataOwnerId!==user?.id) && !(isTestEnvironment&&mountedDataOwnerId===user?.id)) {
+  if ((!initialDataReady || verifiedDataOwnerId!==user?.id) && !(isActivityProtocolEnvironment&&mountedDataOwnerId===user?.id)) {
     return <FinanceCosmicLoadingScreen phase={dataLoading?"loading":"waiting"}
       status={syncStatus} progress={syncProgress} onRetry={()=>loadCloudData()}
       onSignOut={signOut} isTestEnvironment={isTestEnvironment}/>;
@@ -3039,7 +3039,7 @@ return (
 >
   💰 Income
 </button></div>
-{isTestEnvironment&&(splitMode||splitActivity&&form.type==="expense")&&<button type="button" disabled={splitBusy||dataLoading||!initialDataReady} onClick={()=>{if(splitMode){if(!window.confirm(isChinese?"取消分账草稿？":"Discard this split draft?"))return;setForm(p=>({...p,amount:"",note:""}));setFxForeignAmount("");}setSplitDraft(newActivitySplitDraft());setSplitForActivity(splitMode?null:splitActivity.id);}} aria-pressed={splitMode} style={{gridColumn:"1 / -1"}} className="mh-entry-split-toggle min-h-10 rounded-xl border px-3 py-2 text-sm font-semibold">{splitMode?(isChinese?"返回普通支出":"Ordinary Expense"):(isChinese?"👥 分账":"👥 Split Expense")}</button>}
+{isActivityProtocolEnvironment&&(splitMode||splitActivity&&form.type==="expense")&&<button type="button" disabled={splitBusy||dataLoading||!initialDataReady} onClick={()=>{if(splitMode){if(!window.confirm(isChinese?"取消分账草稿？":"Discard this split draft?"))return;setForm(p=>({...p,amount:"",note:""}));setFxForeignAmount("");}setSplitDraft(newActivitySplitDraft());setSplitForActivity(splitMode?null:splitActivity.id);}} aria-pressed={splitMode} style={{gridColumn:"1 / -1"}} className="mh-entry-split-toggle min-h-10 rounded-xl border px-3 py-2 text-sm font-semibold">{splitMode?(isChinese?"返回普通支出":"Ordinary Expense"):(isChinese?"👥 分账":"👥 Split Expense")}</button>}
 <label className={"mh-entry-amount " + (fxCurrency==="MYR"?"block":"hidden")}>
   <span className="flex flex-wrap items-center justify-between gap-2 text-sm font-medium text-slate-600">
     <span>Amount (RM)</span>
@@ -3157,7 +3157,7 @@ return (
               <label className="mh-entry-date block"><span className="text-sm font-medium text-slate-600">Date</span><DateInput value={form.date} onChange={(date) => {if(!splitBusy)setForm((p) => ({ ...p, date }));}} /></label>
               <label className="mh-entry-note block"><span className="text-sm font-medium text-slate-600">Note</span><input disabled={splitBusy} value={form.note} onChange={(e) => setForm((p) => ({ ...p, note: e.target.value }))} className="mt-1 w-full rounded-2xl border border-slate-200 px-4 py-3 outline-none" /></label>
 <div className="mh-entry-note-quick">
-  <FinanceQuickNotes records={isTestEnvironment?personalRecords:records} type={form.type} category={form.category}
+  <FinanceQuickNotes records={isActivityProtocolEnvironment?personalRecords:records} type={form.type} category={form.category}
     onChoose={note=>{if(!splitBusy)setForm(previous=>({...previous,note}));}} />
 </div>
 <div className="mh-entry-tools">
@@ -3399,7 +3399,7 @@ return (
                 <div className="mt-4 rounded-2xl bg-slate-50 p-3 ring-1 ring-slate-200">
                   <div className="mb-2 flex flex-wrap justify-between gap-2">
                     <p className="text-sm font-bold text-slate-700">Method Ratio</p>
-                    {isTestEnvironment&&splitProjection.personalRows.length>0&&<p className="text-xs text-slate-500">{isChinese?"按个人支出份额统计，包含朋友代付；非实际账户扣款。":"Personal expense shares, including friend-paid expenses; not actual account debits."}</p>}
+                    {isActivityProtocolEnvironment&&splitProjection.personalRows.length>0&&<p className="text-xs text-slate-500">{isChinese?"按个人支出份额统计，包含朋友代付；非实际账户扣款。":"Personal expense shares, including friend-paid expenses; not actual account debits."}</p>}
                     
                   </div>
                   <div className="mt-3 min-w-0">
@@ -3439,7 +3439,7 @@ return (
 
   </div>
 
-  {isTestEnvironment&&cashOnlySplits.some(b=>(!activityView||b.activityId===activityFilterId))&&<details className="mt-2 rounded-xl border p-2 text-sm"><summary className="cursor-pointer">{isChinese?"全部零份额垫付记录（不计个人支出，不受日期筛选影响）":"All zero-share advances (not personal expense; outside date filter)"}</summary>{cashOnlySplits.filter(b=>!activityView||b.activityId===activityFilterId).map(b=><div key={b.id} className="flex flex-wrap items-center justify-between gap-2 border-t py-2"><span data-i18n-ignore>{b.date} · {b.category} · {money((b.actualCashMinor??b.cashMinor)/100)} · {b.method}</span><button type="button" className="rounded-lg border px-2 py-1 text-xs" onClick={()=>openSplitRecord({activityId:b.activityId,splitId:b.id})}>{isChinese?"查看分账":"View split"}</button></div>)}</details>}
+  {isActivityProtocolEnvironment&&cashOnlySplits.some(b=>(!activityView||b.activityId===activityFilterId))&&<details className="mt-2 rounded-xl border p-2 text-sm"><summary className="cursor-pointer">{isChinese?"全部零份额垫付记录（不计个人支出，不受日期筛选影响）":"All zero-share advances (not personal expense; outside date filter)"}</summary>{cashOnlySplits.filter(b=>!activityView||b.activityId===activityFilterId).map(b=><div key={b.id} className="flex flex-wrap items-center justify-between gap-2 border-t py-2"><span data-i18n-ignore>{b.date} · {b.category} · {money((b.actualCashMinor??b.cashMinor)/100)} · {b.method}</span><button type="button" className="rounded-lg border px-2 py-1 text-xs" onClick={()=>openSplitRecord({activityId:b.activityId,splitId:b.id})}>{isChinese?"查看分账":"View split"}</button></div>)}</details>}
   <FinanceAdvancedFilters
     active={advancedFilter} onApply={setAdvancedFilter}
     savedFilters={savedFilters} onSave={saveSavedFilters}
@@ -3632,7 +3632,7 @@ categoryOptionsFor={categoryOptionsFor}
           </div>
           {trashOpen && (
             <div className="mt-4 space-y-2">
-              {isTestEnvironment&&removedSplitBills.map(b=><div key={b.id} className="flex flex-wrap justify-between gap-2 rounded-xl border p-3 text-sm"><span data-i18n-ignore>{b.date} · {b.category} · {money(b.totalMinor/100)}</span><button type="button" className="rounded-lg border px-2 py-1 text-xs" onClick={()=>openSplitRecord({activityId:b.activityId,splitId:b.id})}>{isChinese?"在活动回收站查看／恢复":"View / restore in Activity"}</button></div>)}
+              {isActivityProtocolEnvironment&&removedSplitBills.map(b=><div key={b.id} className="flex flex-wrap justify-between gap-2 rounded-xl border p-3 text-sm"><span data-i18n-ignore>{b.date} · {b.category} · {money(b.totalMinor/100)}</span><button type="button" className="rounded-lg border px-2 py-1 text-xs" onClick={()=>openSplitRecord({activityId:b.activityId,splitId:b.id})}>{isChinese?"在活动回收站查看／恢复":"View / restore in Activity"}</button></div>)}
               {deletedRecords.length === 0 && removedSplitBills.length===0 ? (
                 <p className="rounded-xl bg-slate-50 p-4 text-sm text-slate-500">The Recycle Bin is empty.</p>
               ) : deletedRecords.slice().sort((a, b) => new Date(b.deleted_at) - new Date(a.deleted_at)).map((record) => (
@@ -3675,7 +3675,7 @@ categoryOptionsFor={categoryOptionsFor}
             setImportOpen(kind==="import");setExportOpen(kind==="export");
           }}
           activities={activities} activityLinks={activityLinks} personalActivityLinks={personalActivityLinks}
-          splitEntries={splitEntries} onSaveSplit={saveSplitCommand} splitEnabled={isTestEnvironment} splitSafetyEnabled={splitSafetyEnabled} splitBusy={splitBusy} splitCategories={expenseCategoryOptions}
+          splitEntries={splitEntries} onSaveSplit={saveSplitCommand} splitEnabled={isActivityProtocolEnvironment} splitSafetyEnabled={splitSafetyEnabled} splitBusy={splitBusy} splitCategories={expenseCategoryOptions}
           activityOpenRequest={activityOpenRequest} openSplitRequest={openSplitRequest} onOpenSplitHandled={()=>setOpenSplitRequest(null)}
           activityStatusTriggerRef={activityStatusTriggerRef}
           onActivityOpenRequestHandled={()=>setActivityOpenRequest(0)}

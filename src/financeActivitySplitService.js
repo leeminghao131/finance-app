@@ -1,5 +1,5 @@
 // Only this small service reads/writes the new split table. Existing writers stay untouched.
-import {FINANCE_TEST_PROJECT_URL} from "./financeSupabaseTarget.js";
+import {isFinanceActivityProtocolClient,requireProductionActivityRelease} from "./financeActivityReleaseTarget.js";
 import {loadEveryOwnedRow} from "./financeData.js";
 import {requireCalendarDate} from "./financeCalendar.js";
 import {calculateActivitySplit,splitMinorText,activitySplitPositions,activitySplitTotals,actualActivitySplitCashMinor,verifySplitPercentEvidence} from "./financeActivitySplit.js";
@@ -78,12 +78,13 @@ export function buildActivitySplitCorrection(entry,action,replacement,date,entri
  return {activityId:current.activityId,date,targetId:current.id,expectedVersion:current.version,action,replacement};
 }
 async function verifyOwner(client,ownerId){
- if(client?.supabaseUrl!==FINANCE_TEST_PROJECT_URL||!uuid.test(ownerId))throw Error("Split development is TEST only");
+ if(!isFinanceActivityProtocolClient(client)||!uuid.test(ownerId))throw Error("Split development is TEST only unless the production release target is verified");
  const {data:session,error:sessionError}=await client.auth.getSession();
  if(sessionError||session?.session?.user?.id!==ownerId||!session.session.access_token)throw Error("Split login not verified");
  const token=session.session.access_token;
  const {data,error}=await client.auth.getUser(token);
  if(error||data?.user?.id!==ownerId)throw Error("Split owner changed");
+ await requireProductionActivityRelease(client,ownerId,token);
  return token;
 }
 export async function fetchActivitySplitEntriesTest(client,ownerId,activities,onProgress){

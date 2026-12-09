@@ -1,9 +1,9 @@
-import {FINANCE_TEST_PROJECT_URL} from "./financeSupabaseTarget.js";
+import {isFinanceActivityProtocolClient,isProductionActivityClient,requireProductionActivityRelease} from "./financeActivityReleaseTarget.js";
 import {normalizeActivity,normalizeActivityLink,validActivityTitle,validActivityBudget} from "./financeActivity.js";
 import {requireCalendarDate,localDateMY} from "./financeCalendar.js";
 
 const activityColumns="id,user_id,title,budget,status,started_on,ended_on,version,created_at,updated_at";
-const activitySelect=client=>activityColumns+(client.supabaseUrl===FINANCE_TEST_PROJECT_URL?",deleted_at":"");
+const activitySelect=client=>activityColumns+(isFinanceActivityProtocolClient(client)?",deleted_at":"");
 const linkColumns="id,user_id,activity_id,record_id,removed_at,version,created_at,updated_at";
 const validId=v=>/^[\da-f]{8}-[\da-f]{4}-[1-8][\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i.test(String(v||""));
 export async function createFinanceActivity(client,userId,{title,budget},date=localDateMY()){
@@ -103,12 +103,21 @@ export async function currentActiveActivity(client,userId,activityId){
 }
 
 export async function setFinanceActivityDeletedTest(client,userId,activity,remove){
- if(client?.supabaseUrl!==FINANCE_TEST_PROJECT_URL||!validId(userId)||activity?.userId!==userId||typeof remove!=="boolean"||Boolean(activity.deletedAt)===remove)throw Error("Invalid TEST Activity trash request");
+ if(!isFinanceActivityProtocolClient(client)||!validId(userId)||activity?.userId!==userId||typeof remove!=="boolean"||Boolean(activity.deletedAt)===remove)throw Error("Invalid Activity trash request");
+ let token=null;
+ if(isProductionActivityClient(client)){
+  const session=await client.auth.getSession();token=session.data?.session?.access_token;
+  if(session.error||session.data?.session?.user?.id!==userId||!token)throw Error("Activity owner not verified");
+  const verified=await client.auth.getUser(token);if(verified.error||verified.data?.user?.id!==userId)throw Error("Activity owner changed");
+  await requireProductionActivityRelease(client,userId,token);
+ }
  const update={version:activity.version+1,deleted_at:remove?new Date().toISOString():null};
  if(remove&&activity.status==="active")update.status="paused";
- const {data,error}=await client.from("finance_activities").update(update)
+ const request=client.from("finance_activities").update(update)
   .eq("user_id",userId).eq("id",activity.id).eq("version",activity.version)
-  .select(activitySelect(client)).maybeSingle();
+  .select(activitySelect(client));
+ if(token&&typeof request.setHeader!=="function")throw Error("Cannot bind Activity trash login");
+ const {data,error}=await (token?request.setHeader("Authorization","Bearer "+token):request).maybeSingle();
  if(error)throw error;
  if(!data)throw Error("Activity changed on another device; refresh first");
  const saved=normalizeActivity(data);

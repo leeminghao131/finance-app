@@ -339,7 +339,7 @@ import {readFileSync} from "node:fs";
 test("PR102 stale split draft never falls through to ordinary write and review cannot edit projected record IDs",()=>{
  const read=p=>readFileSync(new URL("../src/"+p,import.meta.url),"utf8");
  const app=read("App.jsx"),review=read("FinanceReviewInbox.jsx"),hub=read("FinanceStage2Hub.jsx");
- assert.match(app,/const splitMode=Boolean\(isTestEnvironment&&splitForActivity\)/);
+ assert.match(app,/const splitMode=Boolean\(isActivityProtocolEnvironment&&splitForActivity\)/);
  assert.match(app,/onSubmit=\{splitMode\?submitActivitySplit:addRecord\}/);
  assert.match(app,/if\(splitActivityChanged\)\{localizedFinanceAlert/);
  assert.match(app,/disabled=\{splitBusy\|\|\(splitMode&&\(dataLoading\|\|splitActivityChanged\|\|form\.date>localToday\)\)\}/);

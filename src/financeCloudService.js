@@ -1,4 +1,5 @@
-import {FINANCE_TEST_PROJECT_URL} from "./financeSupabaseTarget.js";
+import {FINANCE_PRODUCTION_PROJECT_URL} from "./financeSupabaseTarget.js";
+import {isFinanceActivityProtocolClient,isProductionActivityClient,requireProductionActivityRelease,pinFinanceReadClient} from "./financeActivityReleaseTarget.js";
 import {fetchActivitySplitEntriesTest,validateActivitySplitEntries} from "./financeActivitySplitService.js";
 import { loadEveryOwnedRow,splitRecordStatus } from "./financeData.js";
 import { normalizeRecord,normalizeTransfer } from "./financeRecords.js";
@@ -9,43 +10,43 @@ import {financeRevisionSignature,verifyFinanceSnapshotRevisions} from "./finance
 
 // Fetch one coherent, count-checked cloud snapshot without mutating the source DB.
 // All visible totals are replaced only after the caller receives this full result.
-async function readFinanceSnapshotOnce(client,userId,onProgress) {
+async function readFinanceSnapshotOnce(client,userId,onProgress,reads=client) {
   if(!userId)throw new Error("Authentication is required to fetch finance data.");
   // Independent, read-only, owner-filtered table scans can overlap.
   // Each loader still paginates and count-verifies ALL rows; no cache, RLS or
   // partial result can ever be presented as a complete cloud snapshot.
   const [recordRows,transferRows,activityRows,linkRows,claimRows,repaymentRows] = await Promise.all([
-    loadEveryOwnedRow(client,"records",
+    loadEveryOwnedRow(reads,"records",
       "id,type,amount,category,method,note,date,created_at,updated_at,version,deleted_at,fx_currency,fx_amount,fx_rate,fx_rate_date,fx_provider",
       userId,onProgress),
-    loadEveryOwnedRow(client,"transfers",
+    loadEveryOwnedRow(reads,"transfers",
       "id,from_method,to_method,amount,note,date,created_at,updated_at,version,deleted_at",
       userId,onProgress),
-    loadEveryOwnedRow(client,"finance_activities",
-      "id,user_id,title,budget,status,started_on,ended_on,version,created_at,updated_at"+(client.supabaseUrl===FINANCE_TEST_PROJECT_URL?",deleted_at":""),
+    loadEveryOwnedRow(reads,"finance_activities",
+      "id,user_id,title,budget,status,started_on,ended_on,version,created_at,updated_at"+(isFinanceActivityProtocolClient(client)?",deleted_at":""),
       userId,onProgress),
-    loadEveryOwnedRow(client,"finance_activity_links",
+    loadEveryOwnedRow(reads,"finance_activity_links",
       "id,user_id,activity_id,record_id,removed_at,version,created_at,updated_at",
       userId,onProgress),
-    loadEveryOwnedRow(client,"finance_claims",
+    loadEveryOwnedRow(reads,"finance_claims",
       "id,user_id,client_request_id,title,claimant,amount,method,paid_on,note,submitted_on,cancelled_at,version,created_at,updated_at",
       userId,onProgress),
-    loadEveryOwnedRow(client,"finance_claim_repayments",
+    loadEveryOwnedRow(reads,"finance_claim_repayments",
       "id,user_id,claim_id,client_request_id,amount,method,received_on,note,voided_at,version,created_at,updated_at",
       userId,onProgress),
   ]);
-  const {data:settingsRow,error:settingsError}=await client.from("user_settings")
+  const {data:settingsRow,error:settingsError}=await reads.from("user_settings")
     .select("category_budgets,custom_options,version,forecast_plans,opening_balances,savings_goals,saved_filters,recurring_bills,review_state,account_checks")
     .eq("user_id",userId).maybeSingle();
   if(settingsError)throw settingsError;
-  const {data:savedMonths,error:monthError}=await client.from("monthly_budgets")
+  const {data:savedMonths,error:monthError}=await reads.from("monthly_budgets")
     .select("user_id,month,category_budgets,version,updated_at")
     .eq("user_id",userId).order("month",{ascending:false}).limit(1000);
   if(monthError)throw monthError;
   if((savedMonths||[]).length===1000)
     throw new Error("Monthly budget history reached the read cap; refusing incomplete data.");
   validateFinanceSnapshotRows(recordRows,transferRows,settingsRow);
-  const revisionsStable=await verifyFinanceSnapshotRevisions(client,userId,{
+  const revisionsStable=await verifyFinanceSnapshotRevisions(reads,userId,{
     records:recordRows,transfers:transferRows,
     finance_activities:activityRows,finance_activity_links:linkRows,
     finance_claims:claimRows,finance_claim_repayments:repaymentRows,
@@ -64,14 +65,14 @@ async function readFinanceSnapshotOnce(client,userId,onProgress) {
   const {claims,repayments}=validateClaimSnapshot(claimRows,repaymentRows,userId);
   const activities=validateActivities(activityRows);
   const activityLinks=validateActivityLinks(linkRows,activities,[...records,...deletedRecords]);
-  // Only the independent TEST target loads the new table. Original production
-  // reads remain exactly as before. Recheck old revisions after the new read.
+  // Both approved protocol targets include splits. Production fallback pins
+  // the authenticated token for every read; no split-free total is accepted.
   let splitEntries=[];
-  if(client.supabaseUrl===FINANCE_TEST_PROJECT_URL){
-    splitEntries=await fetchActivitySplitEntriesTest(client,userId,activities,onProgress);
-    const splitRevisionRows=await loadEveryOwnedRow(client,"finance_activity_split_entries","id,version",userId);
+  if(isFinanceActivityProtocolClient(client)){
+    splitEntries=reads===client?await fetchActivitySplitEntriesTest(client,userId,activities,onProgress):validateActivitySplitEntries(await loadEveryOwnedRow(reads,"finance_activity_split_entries","id,user_id,activity_id,kind,payload,version,created_at",userId,onProgress),userId,activities);
+    const splitRevisionRows=await loadEveryOwnedRow(reads,"finance_activity_split_entries","id,version",userId);
     if(financeRevisionSignature(splitEntries)!==financeRevisionSignature(splitRevisionRows)){const error=Error("Activity split data changed during synchronization");error.financeSnapshotDrift=true;throw error;}
-    if(!await verifyFinanceSnapshotRevisions(client,userId,{records:recordRows,transfers:transferRows,finance_activities:activityRows,finance_activity_links:linkRows,finance_claims:claimRows,finance_claim_repayments:repaymentRows},settingsRow,savedMonths)){
+    if(!await verifyFinanceSnapshotRevisions(reads,userId,{records:recordRows,transfers:transferRows,finance_activities:activityRows,finance_activity_links:linkRows,finance_claims:claimRows,finance_claim_repayments:repaymentRows},settingsRow,savedMonths)){
       const error=Error("Finance data changed while reading Activity splits");error.financeSnapshotDrift=true;throw error;
     }
   }
@@ -117,16 +118,19 @@ async function atomicOwnerToken(client,owner){
  return token;
 }
 export async function tryAtomicFinanceSnapshotTest(client,userId,now=Date.now){
- if(client?.supabaseUrl!==FINANCE_TEST_PROJECT_URL||typeof client.rpc!=="function")return null;
+ if(!isFinanceActivityProtocolClient(client)||typeof client.rpc!=="function")return null;
+ const production=isProductionActivityClient(client);
  const missingUntil=unsupportedAtomic.get(client)?.get(userId)??0;
- if(now()<missingUntil)return null;
+ if(!production&&now()<missingUntil)return null;
  const token=await atomicOwnerToken(client,userId);
+ await requireProductionActivityRelease(client,userId,token);
  const rpc=client.rpc("finance_pr103_verified_snapshot",{p_owner:userId});
  if(typeof rpc?.setHeader!=="function")throw Error("Cannot bind original snapshot login");
  const {data,error}=await rpc.setHeader("Authorization","Bearer "+token);
  await atomicOwnerToken(client,userId);
  if(error){
   if(error.code==="PGRST202"&&String(error.message||"").includes("finance_pr103_verified_snapshot")){
+   if(production)throw Error("Required production Activity snapshot is missing; totals withheld.");
    let owners=unsupportedAtomic.get(client);if(!owners){owners=new Map();unsupportedAtomic.set(client,owners);}owners.set(userId,now()+60000);return null;
   }
   if(error.code==="54000"&&error.message==="PR103 atomic snapshot capacity exceeded")return null;
@@ -139,9 +143,15 @@ export async function tryAtomicFinanceSnapshotTest(client,userId,now=Date.now){
 // database, permissions, or network errors fail closed immediately.
 // The caller updates visible totals ONLY after a complete verified result.
 export async function fetchFinanceSnapshot(client,userId,onProgress,{atomicTest=false}={}) {
-  if(atomicTest){const atomic=await tryAtomicFinanceSnapshotTest(client,userId);if(atomic)return atomic;}
+  const production=isProductionActivityClient(client);
+  if(client?.supabaseUrl===FINANCE_PRODUCTION_PROJECT_URL&&!production)throw Error("Unverified production Activity client");
+  if(production&&typeof client.rpc!=="function")throw Error("Required production Activity snapshot is unavailable");
+  if(atomicTest||production){const atomic=await tryAtomicFinanceSnapshotTest(client,userId);if(atomic)return atomic;}
+  const token=production?await atomicOwnerToken(client,userId):null;
+  if(production)await requireProductionActivityRelease(client,userId,token);
+  const reads=production?pinFinanceReadClient(client,token):client;
   for(let attempt=0;attempt<2;attempt++){
-    try{return await readFinanceSnapshotOnce(client,userId,onProgress);}
+    try{const snapshot=await readFinanceSnapshotOnce(client,userId,onProgress,reads);if(production)await atomicOwnerToken(client,userId);return snapshot;}
     catch(error){
       if(!error?.financeSnapshotDrift)throw error;
       if(attempt===1)throw new Error(
