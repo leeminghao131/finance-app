@@ -65,11 +65,11 @@ test("Stage 2.3: bell remains animated; notification list opens the correspondin
  const hub=source("FinanceStage2Hub.jsx"),css=source("financeUi.css");
  assert.match(hub,/mh-stage2-notifications__bell/);
  assert.match(hub,/mh-stage2-notifications__count/);
- assert.match(hub,/mh-stage2-notifications__toast/);
- assert.match(hub,/prioritized\.slice\(0,3\)\.map/);
+ assert.doesNotMatch(hub,/mh-stage2-notifications__toast/);
+ assert.match(hub,/\{menu&&<div className="mh-stage2-notifications__menu"/);
  assert.match(hub,/prioritized\.map\(item=><button/);
  const calls=hub.match(/open\(item\.type,item\.ref,e\.currentTarget\)/g)||[];
- assert.equal(calls.length,2,"both per-record toast and full notification list must open actual item");
+ assert.equal(calls.length,1,"the expanded notification list must open the actual item");
  assert.match(hub,/setSelectedBillId\(type==="bill"\?ref:null\)/);
  assert.match(hub,/setSelectedRecordId\(type==="review"\?ref:null\)/);
  assert.doesNotMatch(hub,/onOpenAccountCheck\?\.\(ref,source\)/);
@@ -79,7 +79,7 @@ test("Stage 2.3: bell remains animated; notification list opens the correspondin
  assert.match(css,/@keyframes mh-stage2-jump/);
  assert.match(css,/mh-stage2-notifications__alert-list/);
  assert.match(css,/max-height: min\(52dvh, 430px\)/);
- assert.match(css,/\.mh-stage2-notifications__toast \{ animation: none !important; \}/);
+ assert.match(css,/button\.mh-stage2-notifications__bell\[data-has-alerts="true"\] \{ animation: none !important; \}/);
 });
 
 test("Stage 2.6: Balance Check dock still opens its original floating dialog without Method notifications",()=>{

@@ -116,7 +116,7 @@ test("Stage2 UI has top-right bounce, review mini-popup, account manual prefill,
  assert.match(app,/saveStage2Field\("account_checks"/);
  assert.match(cloud,/saved_filters,recurring_bills,review_state,account_checks/);
  assert.match(css,/mh-stage2-jump/);assert.match(css,/prefers-reduced-motion:reduce/);
- assert.match(hub,/mh-stage2-notifications__toast/);
+ assert.doesNotMatch(hub,/mh-stage2-notifications__toast/);
  assert.match(hub,/selectedId=\{selectedRecordId\}/);
  assert.match(bills,/Confirm paid & add Expense/);
  assert.match(bills,/withBillOccurrence/);

@@ -84,8 +84,8 @@ test("Stage 2.4: all-balance reconciliation is accessible ONLY as a floating pop
 
 test("Stage 2.6: specific BILL and REVIEW notifications open targets, balance dock stays available",()=>{
  const hub=src("FinanceStage2Hub.jsx"),dock=src("FinanceInsightsDock.jsx"),app=src("App.jsx");
- assert.match(hub,/prioritized\.slice\(0,3\)\.map/);
- assert.equal((hub.match(/open\(item\.type,item\.ref,e\.currentTarget\)/g)||[]).length,2);
+ assert.match(hub,/\{menu&&<div className="mh-stage2-notifications__menu"/);
+ assert.equal((hub.match(/open\(item\.type,item\.ref,e\.currentTarget\)/g)||[]).length,1);
  assert.match(hub,/setSelectedBillId\(type==="bill"\?ref:null\)/);
  assert.match(hub,/setSelectedRecordId\(type==="review"\?ref:null\)/);
  assert.doesNotMatch(hub,/reconciliationAlerts/);
@@ -93,7 +93,7 @@ test("Stage 2.6: specific BILL and REVIEW notifications open targets, balance do
  assert.match(app,/function openStage2AccountCheck\(method=null,source=null\)/);
  assert.match(app,/if\(type==="accounts"\)\{openStage2AccountCheck\(null,source\);return;\}/);
  assert.match(dock,/onOpenStage2Tool\("accounts",e\.currentTarget\)/);
- assert.match(hub,/mh-stage2-notifications__toast/);
+ assert.doesNotMatch(hub,/mh-stage2-notifications__toast/);
  assert.match(src("financeUi.css"),/@keyframes mh-stage2-jump/);
 });
 
