@@ -83,7 +83,7 @@ test("Notification emblem is a decorative animated SVG and reuses existing actio
   assert.match(stage2, /const alertCount=alerts.length/);
   assert.match(stage2, /billOccurrences\(/);
   assert.match(stage2, /findReviewCandidates\(/);
-  assert.match(stage2, /mh-stage2-notifications__toast/);
+  assert.doesNotMatch(stage2,/mh-stage2-notifications__toast/);
   assert.match(stage2, /onClick=\{e=>open\(item\.type,item\.ref,e\.currentTarget\)\}/);
   assert.match(emblem, /useId\(\)/);
   assert.match(emblem, /<svg viewBox="0 0 52 52"/);

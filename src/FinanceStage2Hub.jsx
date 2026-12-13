@@ -23,30 +23,6 @@ export default function FinanceStage2Hub({
   const [selectedAccountMethod,setSelectedAccountMethod]=useState(null);
   const triggerRef=useRef(null);
   const handledRequestRef=useRef(null);
-  const hoverCloseTimerRef=useRef(null);
-  const cancelHoverClose=()=>{
-    if(hoverCloseTimerRef.current!==null){
-      window.clearTimeout(hoverCloseTimerRef.current);
-      hoverCloseTimerRef.current=null;
-    }
-  };
-  const isDesktopHover=event=>event.pointerType==="mouse" &&
-    window.matchMedia?.("(hover: hover) and (pointer: fine)")?.matches;
-  const hoverOpen=event=>{
-    if(!isDesktopHover(event)||disabled)return;
-    cancelHoverClose();
-    setMenu(true);
-  };
-  const hoverLeave=event=>{
-    if(!isDesktopHover(event))return;
-    cancelHoverClose();
-    // Bridge the visual gap between the bell and the menu without flicker.
-    hoverCloseTimerRef.current=window.setTimeout(()=>{
-      hoverCloseTimerRef.current=null;
-      setMenu(false);
-    },150);
-  };
-  useEffect(()=>()=>{if(hoverCloseTimerRef.current!==null)window.clearTimeout(hoverCloseTimerRef.current);},[]);
   const today=asOfDate;
   const billsDue=useMemo(()=>billOccurrences(bills,today,records,70,35,true).filter(x=>x.visible),[bills,records,today]);
   const candidates=useMemo(()=>findReviewCandidates(reviewRecords,reviewState,today).filter(x=>!x.confirmed),
@@ -67,7 +43,7 @@ export default function FinanceStage2Hub({
   const open=(type,ref=null,source=null)=>{
     if(disabled)return;
     if(type==="claim"){
-      setMenu(false);cancelHoverClose();
+      setMenu(false);
       onOpenClaim(ref,source);
       return;
     }
@@ -76,7 +52,6 @@ export default function FinanceStage2Hub({
     setSelectedBillId(type==="bill"?ref:null);
     setSelectedRecordId(type==="review"?ref:null);
     setMenu(false);
-    cancelHoverClose();
   };
   // Dock launchers reuse the SAME popup and handlers as the existing
   // actionable notifications; never mount a second copy of review/bill data.
@@ -107,23 +82,14 @@ export default function FinanceStage2Hub({
     :t("异常记录复查","Review Transactions");
   return <>
     <div className="mh-stage2-notifications" data-menu-open={menu?"true":"false"}
-      aria-label={t("财务动态通知","Financial notifications")}
-      onPointerLeave={hoverLeave}>
+      aria-label={t("财务动态通知","Financial notifications")}>
       <button type="button" disabled={disabled} aria-expanded={menu} aria-haspopup="menu" aria-label={t("查看财务提醒","Open finance reminders")} title={t("查看财务提醒","Open finance reminders")}
-        onPointerEnter={hoverOpen}
-        onClick={event=>{
-          cancelHoverClose();
-          if(event.nativeEvent?.pointerType==="touch" ||
-            !window.matchMedia?.("(hover: hover) and (pointer: fine)")?.matches)
-            setMenu(value=>!value);
-          else setMenu(true);
-        }} className="mh-stage2-notifications__bell">
+        data-has-alerts={alertCount>0?"true":"false"}
+        onClick={()=>setMenu(value=>!value)} className="mh-stage2-notifications__bell">
         <FinanceNotificationEmblem active={alertCount>0} />
         {alertCount>0&&<span className="mh-stage2-notifications__count">{alertCount>99?"99+":alertCount}</span>}
       </button>
       {menu&&<div className="mh-stage2-notifications__menu"
-        onPointerEnter={event=>{if(isDesktopHover(event))cancelHoverClose();}}
-        onPointerLeave={hoverLeave}
         aria-label={t("逐条待处理通知","Individual pending notifications")}>
         <p className="px-2 py-1 text-xs font-semibold text-slate-500">
           {t("待处理提醒","Pending reminders")} · {alertCount}
@@ -146,22 +112,6 @@ export default function FinanceStage2Hub({
           </p>}
         </div>
       </div>}
-      {!menu&&prioritized.slice(0,3).map(item=><button type="button" key={item.type+":"+item.id} aria-haspopup="dialog"
-        onClick={e=>open(item.type,item.ref,e.currentTarget)}
-        className="mh-stage2-notifications__toast" title={t("点开查看并处理","Open to review and act")}>
-        <span aria-hidden="true">{item.type==="bill"?"🗓️":item.type==="claim"?"🧾":"🔎"}</span>
-        <span className="min-w-0">
-          <b>{item.type==="bill"?t("账单到期提醒","Bill due"):item.type==="claim"?t("等待报销","Claim outstanding"):
-              t("交易待确认","Review transaction")}</b>
-          <span className="block truncate text-xs" data-i18n-ignore>{item.title} · {item.extra}</span>
-        </span>
-        <span aria-hidden="true">›</span>
-      </button>)}
-      {!menu&&alerts.length>3&&<button type="button" aria-haspopup="menu"
-        onClick={()=>setMenu(true)}
-        className="mh-stage2-notifications__more">
-        {t("另外还有 ","Another ")}{alerts.length-3}{t(" 条待处理提醒"," alerts")}
-      </button>}
     </div>
     <FinanceOverlay open={!!mode} title={title} onClose={close} triggerRef={triggerRef}
       widthClass={mode==="review"?"max-w-2xl":"max-w-4xl"}>

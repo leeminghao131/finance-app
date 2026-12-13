@@ -349,8 +349,13 @@
   .mh-stage2-notifications__bell {min-height: 42px;}
   .mh-stage2-notifications__toast {min-height: 56px;padding: 8px 10px;}
 }
+/* Pending reminders animate only the bell; collapsed alerts never cover the dashboard. */
+.mh-stage2-notifications button.mh-stage2-notifications__bell[data-has-alerts="true"]:not(:disabled) {
+  animation: mh-stage2-jump 1.45s ease-in-out infinite;
+}
 @media (prefers-reduced-motion:reduce) {
-  .mh-stage2-notifications__toast { animation: none !important; }
+  .mh-stage2-notifications__toast,
+  .mh-stage2-notifications button.mh-stage2-notifications__bell[data-has-alerts="true"] { animation: none !important; }
 }
 
 

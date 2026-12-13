@@ -7,22 +7,17 @@ const assistant=read("FinanceRuleAssistant.jsx");
 const dock=read("FinanceInsightsDock.jsx");
 const css=read("financeUi.css");
 
-test("Bell opens on desktop mouse hover, stays open across its panel and closes on leaving",()=>{
-  assert.match(notifications,/const hoverCloseTimerRef=useRef\(null\)/);
-  assert.match(notifications,/event\.pointerType==="mouse"/);
-  assert.match(notifications,/\(hover: hover\) and \(pointer: fine\)/);
-  assert.match(notifications,/const hoverOpen=event=>/);
-  assert.match(notifications,/setMenu\(true\)/);
-  assert.match(notifications,/onPointerEnter=\{hoverOpen\}/);
-  assert.match(notifications,/onPointerLeave=\{hoverLeave\}/);
-  assert.match(notifications,/onPointerEnter=\{event=>\{if\(isDesktopHover\(event\)\)cancelHoverClose\(\);\}\}/);
-  assert.match(notifications,/setMenu\(false\)/);
-  assert.match(notifications,/window\.setTimeout\(\(\)=>\{/);
-  assert.match(notifications,/\,150\)/);
-  assert.match(notifications,/window\.clearTimeout\(hoverCloseTimerRef\.current\)/);
-  assert.match(notifications,/event\.nativeEvent\?\.pointerType==="touch"/);
-  assert.match(notifications,/setMenu\(value=>!value\)/);
+test("Bell is collapsed initially and toggles on click or tap without hover opening",()=>{
+  assert.match(notifications,/\[menu,setMenu\]=useState\(false\)/);
+  assert.match(notifications,/onClick=\{\(\)=>setMenu\(value=>!value\)\}/);
+  assert.match(notifications,/aria-expanded=\{menu\}/);
+  assert.match(notifications,/\{menu&&<div className="mh-stage2-notifications__menu"/);
+  assert.doesNotMatch(notifications,/onPointerEnter|onPointerLeave|hoverCloseTimerRef|!menu&&|mh-stage2-notifications__toast/);
   assert.match(notifications,/data-menu-open=\{menu\?"true":"false"\}/);
+  assert.match(notifications,/data-has-alerts=\{alertCount>0\?"true":"false"\}/);
+  assert.match(notifications,/\{alertCount>0&&<span className="mh-stage2-notifications__count"/);
+  assert.match(css,/button\.mh-stage2-notifications__bell\[data-has-alerts="true"\]:not\(:disabled\) \{\s*animation: mh-stage2-jump 1\.45s ease-in-out infinite;/);
+  assert.match(css,/@media \(prefers-reduced-motion:reduce\) \{[\s\S]*?button\.mh-stage2-notifications__bell\[data-has-alerts="true"\] \{ animation: none !important; \}/);
   assert.match(css,/\.mh-stage2-notifications\[data-menu-open="true"\] \{ pointer-events: auto; \}/);
   assert.match(notifications,/onClick=\{e=>open\(item\.type,item\.ref,e\.currentTarget\)\}/);
   assert.match(notifications,/onConfirmPayment=\{onConfirmBillPayment\}/);

@@ -16,19 +16,19 @@ test("Stage 2.6: notifications retain due bills and pending reviews, and add out
   assert.doesNotMatch(hub,/账户有差额|Balance difference/);
 });
 
-test("Stage 2.6: bell count and jumping toasts cover bills, reviews and outstanding claims",()=>{
+test("Stage 2.6: bell count and jumping bell cover bills, reviews and outstanding claims",()=>{
   const hub=source("FinanceStage2Hub.jsx"),css=source("financeUi.css");
   assert.match(hub,/const firstOfType=\["claim","bill","review"\]/);
   assert.match(hub,/const prioritized=\[\.\.\.firstOfType/);
   assert.match(hub,/const alertCount=alerts\.length/);
   assert.match(hub,/mh-stage2-notifications__bell/);
   assert.match(hub,/mh-stage2-notifications__count/);
-  assert.match(hub,/mh-stage2-notifications__toast/);
-  assert.match(hub,/prioritized\.slice\(0,3\)\.map/);
+  assert.doesNotMatch(hub,/mh-stage2-notifications__toast/);
+  assert.match(hub,/\{menu&&<div className="mh-stage2-notifications__menu"/);
   assert.match(hub,/prioritized\.map\(item=><button/);
   assert.match(hub,/item\.type==="bill"\?t\("账单到期提醒","Bill due"\)/);
   assert.match(hub,/t\("交易待确认","Review transaction"\)/);
-  assert.equal((hub.match(/open\(item\.type,item\.ref,e\.currentTarget\)/g)||[]).length,2);
+  assert.equal((hub.match(/open\(item\.type,item\.ref,e\.currentTarget\)/g)||[]).length,1);
   assert.match(css,/@keyframes mh-stage2-jump/);
   assert.match(css,/prefers-reduced-motion:reduce/);
 });
