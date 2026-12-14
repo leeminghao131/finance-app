@@ -159,6 +159,7 @@
 .mh-claim-repayment-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px;border-top:1px solid #ffffff15}
 .mh-claim-repayment-row p{font-size:12px;font-weight:800}
 .mh-claim-repayment-row small{font-size:10px;color:#afbec8}
+.mh-claim-repayment-row p.mh-claim-repayment-note{margin-top:5px;color:#c6d2d9;font-size:12px;font-weight:400;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere}
 .mh-claim-repayment-row .is-void{text-decoration:line-through;opacity:.55}
 .mh-claim-repayment-row button{min-width:60px}
 .mh-claim-error,.mh-claim-success{padding:10px;border-radius:9px;font-size:12px;line-height:1.5;margin-bottom:12px}

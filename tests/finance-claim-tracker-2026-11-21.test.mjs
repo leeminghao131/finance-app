@@ -196,3 +196,19 @@ test("claim UI is a single drawer overlay with persistent claim bell; no protect
   assert.ok(!service.includes('from("transfers")'));
   assert.match(src("financeClaimTracker.css"),/prefers-reduced-motion:reduce/);
 });
+
+test("reimbursement history displays saved notes as plain original text, including voided rows",()=>{
+  const panel=src("FinanceClaimTracker.jsx"),css=src("financeClaimTracker.css");
+  const history=panel.slice(panel.indexOf('{paidRows.length>0&&<details'),panel.indexOf('</details>',panel.indexOf('{paidRows.length>0&&<details')));
+  assert.match(history,/paidRows\.map\(r=>/);
+  assert.match(history,/<small>\{r\.received_on\}/);
+  assert.match(history,/\{typeof r\.note==="string"&&r\.note\.trim\(\)&&<p className="mh-claim-repayment-note">/);
+  assert.match(history,/\{t\("备注：","Note: "\)\}<span data-i18n-ignore>\{r\.note\}<\/span>/);
+  assert.doesNotMatch(history,/dangerouslySetInnerHTML/);
+  assert.match(history,/\{!r\.voided_at&&<button/);
+  assert.match(css,/\.mh-claim-repayment-row p\.mh-claim-repayment-note\{[^}]*white-space:pre-wrap;overflow-wrap:anywhere/);
+  const note="原文 · lunch <test> & payment";
+  const saved={...repayment,note,voided_at:"2026-11-21T00:00:00Z"};
+  assert.equal(validateClaimSnapshot([baseClaim],[saved],owner).repayments[0].note,note);
+  assert.deepEqual(claimCashMovements([baseClaim],[saved]),claimCashMovements([baseClaim],[{...saved,note:""}]));
+});

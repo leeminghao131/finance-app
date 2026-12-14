@@ -286,6 +286,9 @@ export default function FinanceClaimTracker({
                   <div className="min-w-0">
                     <p className={r.voided_at?"is-void":""}>{money(r.amount)} · <span data-i18n-ignore>{r.method}</span></p>
                     <small>{r.received_on} {r.voided_at?t("· 已撤销","· Voided"):""}</small>
+                    {typeof r.note==="string"&&r.note.trim()&&<p className="mh-claim-repayment-note">
+                      {t("备注：","Note: ")}<span data-i18n-ignore>{r.note}</span>
+                    </p>}
                   </div>
                   {!r.voided_at&&<button type="button" disabled={busy||disabled}
                     onClick={()=>voidPayment(r)}>{t("撤销错误收款","Void")}</button>}
